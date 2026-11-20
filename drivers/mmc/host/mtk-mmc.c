@@ -47,6 +47,14 @@
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <mt-plat/mtk_blocktag.h>
 
+#if IS_ENABLED(CONFIG_SEC_MMC_FEATURE)
+#include "mmc-sec-feature.h"
+#endif
+
+/*+dunweichao.wt,2024.8.24,add proc file for sdcard slot detect*/
+#include <linux/proc_fs.h>
+#include <linux/gpio.h>
+/*-dunweichao.wt,2024.8.24,add proc file for sdcard slot detect*/
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_MMC_MTK_SW_CQHCI)
 #include "mtk-mmc-swcqhci.h"
 #endif
@@ -1530,6 +1538,11 @@ static void msdc_request_done(struct msdc_host *host, struct mmc_request *mrq)
 		mmc_mtk_biolog_check(mmc_from_priv(host), 0);
 	}
 #endif
+
+#if IS_ENABLED(CONFIG_SEC_MMC_FEATURE)
+	mmc_sd_sec_check_req_err(host, mrq);
+#endif
+
 	mmc_request_done(mmc_from_priv(host), mrq);
 	if (host->dev_comp->recheck_sdio_irq)
 		msdc_recheck_sdio_irq(host);
@@ -3827,6 +3840,10 @@ static void msdc_ops_card_event(struct mmc_host *mmc)
 	host->is_skip_hs200_tune = 0;
 	msdc_reset_bad_sd_detecter(host);
 	msdc_get_cd(mmc);
+
+#if IS_ENABLED(CONFIG_SEC_MMC_FEATURE)
+	sd_sec_card_event(mmc);
+#endif
 }
 
 static void msdc_hs400_enhanced_strobe(struct mmc_host *mmc,
@@ -4069,6 +4086,8 @@ static int request_sdio_eint_irq(struct msdc_host *host)
 	return ret;
 }
 
+static int cd_gpio = 0;//dunweichao.wt,2024.8.24,add proc file for sdcard slot detect
+
 static void msdc_of_property_parse(struct platform_device *pdev,
 				   struct msdc_host *host)
 {
@@ -4090,6 +4109,8 @@ static void msdc_of_property_parse(struct platform_device *pdev,
 			     &host->hs400_cmd_int_delay);
 
 	of_property_read_u32(pdev->dev.of_node, "host-index", &host->id);
+
+	cd_gpio = of_get_named_gpio(pdev->dev.of_node,"cd-gpios",0);//dunweichao.wt,2024.8.24,add proc file for sdcard slot detect
 
 	host->dvfsrc_vcore_power =
 		devm_regulator_get_optional(&pdev->dev, "dvfsrc-vcore");
@@ -4262,6 +4283,40 @@ static void sdcard_oc_handler(struct work_struct *work)
 
 	msdc_sd_power_off(host);
 }
+
+//+dunweichao.wt,2024.4.8,add proc file for sdcard slot detect
+static int sim_card_status_show(struct seq_file *m, void *v)
+{
+    int gpio_value = 0;
+    gpio_value = gpio_get_value_cansleep(cd_gpio);
+    pr_err("%s: cd_gpio is %d gpio_value is %d\n", __func__,cd_gpio, gpio_value);
+    seq_printf(m, "%d\n", gpio_value);
+    return 0;
+}
+static int sim_card_status_proc_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, sim_card_status_show, NULL);
+}
+static const struct proc_ops sim_card_status_fops = {
+    .proc_open       = sim_card_status_proc_open,
+    .proc_read       = seq_read,
+    .proc_lseek     = seq_lseek,
+    .proc_release    = single_release
+};
+static int sim_card_tray_create_proc(void)
+{
+    struct proc_dir_entry *status_entry;
+    status_entry = proc_create("sd_tray_gpio_value", 0, NULL, &sim_card_status_fops);
+    if (!status_entry) {
+        return -ENOMEM;
+    }
+    return 0;
+}
+static void sim_card_tray_remove_proc(void)
+{
+    remove_proc_entry("sd_tray_gpio_value", NULL);
+}
+//-dunweichao.wt,2024.4.8,add proc file for sdcard slot detect
 
 #if IS_ENABLED(CONFIG_DEVICE_MODULES_MMC_MTK_SW_CQHCI)
 static void msdc_swcq_dump(struct mmc_host *mmc)
@@ -4669,6 +4724,13 @@ skip_hwcq:
 	pm_runtime_use_autosuspend(host->dev);
 	pm_runtime_enable(host->dev);
 	ret = mmc_add_host(mmc);
+	//+dunweichao.wt,2024.8.24,add proc file for sdcard slot detect
+	if(sim_card_tray_create_proc()) {
+		dev_err(&pdev->dev, "creat proc sim_card_status failed\n");
+	} else {
+		dev_err(&pdev->dev, "creat proc sim_card_status successed\n");
+	}
+	//-dunweichao.wt,2024.8.24,add proc file for sdcard slot detect
 
 	if (ret)
 		goto end;
@@ -4682,6 +4744,14 @@ skip_hwcq:
 #if IS_ENABLED(CONFIG_RPMB)
 	ret = mmc_rpmb_register(mmc);
 #endif
+
+#if IS_ENABLED(CONFIG_SEC_MMC_FEATURE)
+	if (host->id == MSDC_EMMC)
+		mmc_sec_set_features(mmc);
+	else if (host->id == MSDC_SD)
+		sd_sec_set_features(mmc);
+#endif
+
 	msdc_install_tracepoints(host);
 	dev_info(&pdev->dev, "[%s %d]ret=%d\n", __func__, __LINE__, ret);
 	return 0;
@@ -4709,6 +4779,8 @@ host_free:
 		iounmap(host->infra_ack_vaddr);
 	mmc_free_host(mmc);
 	dev_info(&pdev->dev, "[%s %d]ret=%d\n", __func__, __LINE__, ret);
+	if(!strcmp(mmc_hostname(mmc),"mmc1"))
+		sim_card_tray_remove_proc(); //dunweichao.wt,2024.8.24,add proc file for sdcard slot detect
 	return ret;
 }
 

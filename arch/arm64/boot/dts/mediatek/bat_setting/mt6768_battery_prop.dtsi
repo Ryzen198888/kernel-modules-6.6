@@ -69,5 +69,8 @@
 /* Multi gauge0 enable*/
 	rbat-pull-up-volt = <(2800)>;
 /* Rbat pull up voltage*/
-#include "mt6768_battery_table.dtsi"
+//#include "mt6768_battery_table.dtsi"
+#include "battery_N28_BYD_4V4_5000mAh.dtsi"
+#include "battery_N28_ATL_4V4_5000mAh.dtsi"
+#include "battery_N28_GF_4V4_5000mAh.dtsi"
 };

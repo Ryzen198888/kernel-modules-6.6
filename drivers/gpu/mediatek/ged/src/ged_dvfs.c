@@ -38,8 +38,9 @@
 #include <gpu_bm.h>
 #endif /* MTK_GPU_BM_2 */
 
-#if !IS_ENABLED(CONFIG_MTK_LEGACY_THERMAL)
-//#include "thermal_interface.h"
+#if !IS_ENABLED(CONFIG_MTK_LEGACY_THERMAL) && !IS_ENABLED(CONFIG_MTK_PLAT_POWER_6781) && \
+	!IS_ENABLED(CONFIG_MTK_GPU_MT6771_SUPPORT)
+#include "thermal_interface.h"
 #endif
 #define MTK_DEFER_DVFS_WORK_MS          10000
 #define MTK_DVFS_SWITCH_INTERVAL_MS     50
@@ -140,6 +141,10 @@ unsigned int gpu_block;
 unsigned int gpu_idle;
 atomic_t g_gpu_loading_log = ATOMIC_INIT(0);
 unsigned long g_um_gpu_tar_freq;
+
+atomic_t g_gpu_loading_avg_log = ATOMIC_INIT(0);
+unsigned int gpu_loading_avg;
+#define GPU_LOADING_AVG_WINDOW_SIZE 10
 
 spinlock_t g_sSpinLock;
 /* calculate loading reset time stamp */
@@ -908,10 +913,15 @@ bool ged_dvfs_cal_gpu_utilization_ex(unsigned int *pui32Loading,
 	unsigned int cur_opp_idx = 0;
 	u32 opp_loading = 0;
 
+	unsigned int window_size_us = GPU_LOADING_AVG_WINDOW_SIZE*1000;
+	static unsigned long long sum_delta_time;	 // unit: us
+	static unsigned long long sum_loading ;   // unit: % * us
+	unsigned long long delta_time;
+
 	if (ged_dvfs_cal_gpu_utilization_ex_fp != NULL) {
 		ged_dvfs_cal_gpu_utilization_ex_fp(pui32Loading, pui32Block,
 			pui32Idle, (void *) Util_Ex);
-		Util_Ex->freq = ged_get_cur_freq();
+		Util_Ex->freq = ged_get_cur_stack_freq();
 
 		gpu_util_history_update(Util_Ex);
 
@@ -935,6 +945,23 @@ bool ged_dvfs_cal_gpu_utilization_ex(unsigned int *pui32Loading,
 				ged_dvfs_early_force_fallback(Util_Ex);
 			else
 				early_force_fallback = 0 ;
+
+			delta_time = Util_Ex->delta_time / 1000;
+			gpu_loading_avg = *pui32Loading;
+			sum_loading += gpu_loading_avg * delta_time;
+			sum_delta_time += delta_time;
+
+			if (sum_delta_time >= window_size_us) {
+				if (sum_delta_time != 0)
+					gpu_loading_avg = sum_loading / sum_delta_time;
+
+				if (gpu_loading_avg > 100)
+					gpu_loading_avg = 100;
+
+				atomic_set(&g_gpu_loading_avg_log, gpu_loading_avg);
+				sum_loading = 0;
+				sum_delta_time = 0;
+			}
 
 			gpu_av_loading = *pui32Loading;
 			atomic_set(&g_gpu_loading_log, gpu_av_loading);
@@ -1252,9 +1279,8 @@ bool ged_dvfs_gpu_freq_commit(unsigned long ui32NewFreqID,
 		ged_commit_freq = ui32NewFreq;
 		ged_commit_opp_freq = ged_get_freq_by_idx(ui32NewFreqID);
 
-		if (ui32NewFreqID != ui32CurFreqID ||
-			ui32NewFreqID != (ged_dvfs_get_last_commit_dual_idx() & 0xFF) ||
-			dcs_get_setting_dirty()) {
+		/* do change */
+		if (ui32NewFreqID != ui32CurFreqID || dcs_get_setting_dirty()) {
 			/* call to ged gpufreq wrapper module */
 			ged_gpufreq_commit(ui32NewFreqID, eCommitType, &bCommited);
 
@@ -1400,7 +1426,6 @@ bool ged_dvfs_gpu_freq_dual_commit(unsigned long stackNewFreqID,
 	/* do change, top change or stack change */
 	if (stackNewFreqID != ui32CurFreqID ||
 		newTopFreq != ged_get_cur_top_freq() ||
-		stackNewFreqID != (ged_dvfs_get_last_commit_dual_idx() & 0xFF) ||
 		dcs_get_setting_dirty()) {
 		if (FORCE_OPP >= 0)
 			stackNewFreqID = FORCE_OPP;
@@ -2598,35 +2623,33 @@ void set_api_sync_flag(int flag)
 	} else if (flag == 6) {
 		dcs_set_fix_num(2);
 		start_mewtwo_timer();
-	} else if (((flag & 0xFFFF0000) == 0x60000) || ((flag & 0xFFFF0000) == 0x70000)) {
+	} else if (((flag & 0xFFFF0000) == 0x60000) || ((flag & 0xFFFF0000) == 0x70000) ||
+		((flag & 0xFF000000) == 0x39000000)) {
 		if (api_sync_flag != flag)
 			api_sync_flag = flag;
 	} else if (flag == 8) {
 		MTKGPUQoS_mode_ratio(0);
 	} else if (flag == 9) {
 		MTKGPUQoS_mode_ratio(6080);
-#if !IS_ENABLED(CONFIG_MTK_LEGACY_THERMAL)
-	} else if ((flag & 0xFFFF0000) == 0x55660000) {
+#if !IS_ENABLED(CONFIG_MTK_LEGACY_THERMAL) && !IS_ENABLED(CONFIG_MTK_PLAT_POWER_6781) && \
+	!IS_ENABLED(CONFIG_MTK_GPU_MT6771_SUPPORT)
+	} else if ((flag & 0xFFF00000) == 0x55600000) {
 		// pre-throttle cases
 		if ((flag & 0x0000FFFF) == 0xFFFF) {
-			// reset default
-			//set_gpu_pre_throttle(0x27BC86AA);
-			//set_gpu_pre_throttle_opp(0x27BC86AA);
+			set_gpu_pre_throttle(0x27BC86AA, (flag & 0x000F0000) >> 16);
+			set_gpu_pre_throttle_opp(0x27BC86AA, (flag & 0x000F0000) >> 16);
 		} else {
 			if ((flag & 0x0000FF00) > 0) {
 				// set preferred temp.
-				//set_gpu_pre_throttle(((flag & 0x0000FF00)>>8)*1000);
+				set_gpu_pre_throttle(((flag & 0x0000FF00)>>8)*1000, (flag & 0x000F0000) >> 16);
 			}
 
 			if ((flag & 0x000000FF) > 0) {
 				// set preferred opp.
-				//set_gpu_pre_throttle_opp((flag & 0x000000FF)-1);
+				set_gpu_pre_throttle_opp((flag & 0x000000FF)-1, (flag & 0x000F0000) >> 16);
 			}
 		}
-		GED_LOGE("new gpu_pre_throttle temp");
-		//GED_LOGE("%s@%d (0x%08x)new gpu_pre_throttle temp: %d / opp: %d",
-		//	__func__, __LINE__, (flag & 0x0000FFFF),
-		//	get_gpu_pre_throttle_temp(), get_gpu_pre_throttle_opp());
+		GED_LOGI("GPT: 0x%08x", (flag & 0x000FFFFF));
 #endif
 	}
 }
@@ -3285,6 +3308,16 @@ static void ged_dvfs_custom_ceiling_gpu_freq(unsigned int ui32FreqLevel)
 	GED_LOGD("set_cmd %s", buffer);
 }
 
+static unsigned long ged_dvfs_get_gpu_custom_upbound_freq(void)
+{
+	return ged_get_freq_by_idx(g_cust_upbound_freq_id);
+}
+
+static unsigned long ged_dvfs_get_gpu_custom_boost_freq(void)
+{
+	return ged_get_freq_by_idx(g_cust_boost_freq_id);
+}
+
 static unsigned int ged_dvfs_get_bottom_gpu_freq(void)
 {
 	unsigned int ui32MaxLevel;
@@ -3793,6 +3826,18 @@ unsigned int ged_dvfs_get_gpu_loading(void)
 	return loading;
 }
 
+unsigned int ged_dvfs_get_gpu_loading_avg(void)
+{
+	unsigned int loading = 0;
+
+	loading = (unsigned int)atomic_read(&g_gpu_loading_avg_log);
+
+	if (g_curr_pwr_state != GED_POWER_ON)
+		loading = 0;
+
+	return loading;
+}
+
 unsigned int ged_dvfs_get_gpu_blocking(void)
 {
 	return gpu_block;
@@ -4192,7 +4237,10 @@ GED_ERROR ged_dvfs_system_init(void)
 		ged_dvfs_get_gpu_freq_level_count;
 	mtk_custom_boost_gpu_freq_fp = ged_dvfs_custom_boost_gpu_freq;
 	mtk_custom_upbound_gpu_freq_fp = ged_dvfs_custom_ceiling_gpu_freq;
+	mtk_get_custom_upbound_gpu_freq_fp = ged_dvfs_get_gpu_custom_upbound_freq;
+	mtk_get_custom_boost_gpu_freq_fp = ged_dvfs_get_gpu_custom_boost_freq;
 	mtk_get_gpu_loading_fp = ged_dvfs_get_gpu_loading;
+	mtk_get_gpu_loading_avg_fp = ged_dvfs_get_gpu_loading_avg;
 	mtk_get_gpu_block_fp = ged_dvfs_get_gpu_blocking;
 	mtk_get_gpu_idle_fp = ged_dvfs_get_gpu_idle;
 

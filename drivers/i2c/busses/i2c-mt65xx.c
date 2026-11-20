@@ -842,7 +842,6 @@ err_main:
 
 static void mtk_i2c_clock_disable(struct mtk_i2c *i2c)
 {
-
 	if (i2c->clk_arb)
 		clk_disable_unprepare(i2c->clk_arb);
 

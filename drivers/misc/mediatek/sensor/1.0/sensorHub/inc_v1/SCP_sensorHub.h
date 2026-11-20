@@ -25,6 +25,7 @@ enum {
 	CONFIG_CMD_CFG_DATA     = 3,
 	CONFIG_CMD_CALIBRATE    = 4,
 	CONFIG_CMD_SELF_TEST    = 5,
+	CONFIG_CMD_SET_LCDNAME  = 6,//Bug725045,wangyun4.wt,MOD,20220308,S96516SA1  add Distinguish als parmeter according to lcd type
 };
 
 struct ConfigCmd {
@@ -546,6 +547,7 @@ int sensor_flush_to_hub(uint8_t sensorType);
 int sensor_cfg_to_hub(uint8_t sensorType, uint8_t *data, uint8_t count);
 int sensor_calibration_to_hub(uint8_t sensorType);
 int sensor_selftest_to_hub(uint8_t sensorType);
+int sensor_set_lcdname_to_hub(uint8_t sensorType, uint8_t *data, uint8_t count);
 
 extern int __init nanohub_init(void);
 extern void __exit nanohub_cleanup(void);

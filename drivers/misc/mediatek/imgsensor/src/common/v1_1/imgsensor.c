@@ -56,16 +56,113 @@
 #endif
 
 #include "seninf_drv.h"
-
+#ifdef __CONFIG_WING_CAM_CAL__
+#include <linux/hardware_info.h>
+kal_uint32 main_sensor_id = 0xffffffff;
+#endif
 static DEFINE_MUTEX(gimgsensor_mutex);
 static DEFINE_MUTEX(gimgsensor_open_mutex);
 
 struct IMGSENSOR gimgsensor;
 MUINT32 last_id;
 
+#if defined(__CONFIG_CAM_SC1300CS_LEAK__)
+#include <linux/pinctrl/pinctrl.h>
+#include <linux/pinctrl/consumer.h>
+
 /******************************************************************************
  * Profiling
  ******************************************************************************/
+//+bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix front sc1300mcs sensor current leak
+struct mutex cam1_pinctrl_mutex;
+struct pinctrl       *cam1_pinctrl = NULL;
+struct pinctrl_state *cam1_vcamd_1v2_pin_en0 = NULL;
+struct pinctrl_state *cam1_vcamd_1v1_pin_en1 = NULL;
+struct pinctrl_state *cam1_vcamd_pin_en0 = NULL;
+struct pinctrl_state *cam1_vcamd_pin_en1 = NULL;
+struct pinctrl_state *cam1_rst_pin_en0 = NULL;
+struct pinctrl_state *cam1_rst_pin_en1 = NULL;
+int sc1300mcs_is_alive = 0;
+
+int sc1300mcs_power_off(enum IMGSENSOR_SENSOR_IDX sensor_idx)
+{
+    int ret = -1;
+    pr_info("sc1300mcs_power_off enter\n");
+    if(!IS_ERR(cam1_pinctrl))
+    {
+        if(sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN3)
+        {
+            if(!IS_ERR(cam1_vcamd_1v2_pin_en0))
+            {
+                ret = pinctrl_select_state(cam1_pinctrl, cam1_vcamd_1v2_pin_en0);
+                if(ret < 0){
+                    pr_err("%s pinctrl_select_state cam1_vcamd_1v2_pin_en0  failed ! \n", __func__);
+                    return ret;
+                } else {
+                    PK_DBG("%s pinctrl_select_state cam1_vcamd_1v2_pin_en0 succeed ! \n", __func__);
+                }
+            }
+            if(!IS_ERR(cam1_vcamd_pin_en1))
+            {
+                ret = pinctrl_select_state(cam1_pinctrl, cam1_vcamd_pin_en1);
+                if(ret < 0){
+                    pr_err("%s pinctrl_select_state cam1_vcamd_pin_en1  failed ! \n", __func__);
+                    return ret;
+                } else {
+                    PK_DBG("%s pinctrl_select_state cam1_vcamd_pin_en1 succeed ! \n", __func__);
+                }
+            }
+            mdelay(1);
+        }
+        if(!IS_ERR(cam1_rst_pin_en1))
+        {
+            ret = pinctrl_select_state(cam1_pinctrl, cam1_rst_pin_en1);
+            if(ret < 0){
+                pr_err("%s pinctrl_select_state cam1_rst_pin_en1  failed ! \n", __func__);
+                return ret;
+            } else {
+                PK_DBG("%s pinctrl_select_state cam1_rst_pin_en1 succeed ! \n", __func__);
+            }
+        }
+        mdelay(2);
+        if(!IS_ERR(cam1_rst_pin_en0))
+        {
+            ret = pinctrl_select_state(cam1_pinctrl, cam1_rst_pin_en0);
+            if(ret < 0){
+                pr_err("%s pinctrl_select_state cam1_rst_pin_en0  failed ! \n", __func__);
+                return ret;
+            } else {
+                PK_DBG("%s pinctrl_select_state cam1_rst_pin_en0 succeed ! \n", __func__);
+            }
+        }
+        mdelay(1);
+        if(sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN3)
+        {
+            if(!IS_ERR(cam1_vcamd_pin_en0))
+            {
+                ret = pinctrl_select_state(cam1_pinctrl, cam1_vcamd_pin_en0);
+                if(ret < 0){
+                    pr_err("%s pinctrl_select_state cam1_vcamd_pin_en0  failed ! \n", __func__);
+                    return ret;
+                } else {
+                    PK_DBG("%s pinctrl_select_state cam1_vcamd_pin_en0 succeed ! \n", __func__);
+                }
+            }
+        }
+        mdelay(1);
+        if(ret < 0){
+        pr_err("sc1300mcs_power_off failed\n");
+        }else{
+            pr_info("sc1300mcs_power_off succeed\n");
+        }
+    }else{
+        pr_err("sc1300mcs_power_off failed\n");
+    }
+    return ret;
+}
+//-bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix front sc1300mcs sensor current leak
+#endif
+
 #define IMGSENSOR_PROF 1
 #if IMGSENSOR_PROF
 void IMGSENSOR_PROFILE_INIT(struct timespec64 *ptv)
@@ -172,11 +269,24 @@ MINT32 imgsensor_sensor_open(struct IMGSENSOR_SENSOR *psensor)
 
 		/* turn on power */
 		IMGSENSOR_PROFILE_INIT(&psensor_inst->profile_time);
-
+#if defined(__CONFIG_CAM_SC1300CS_LEAK__)
+		//+bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix ANR problems caused by poweron
+		mutex_lock(&cam1_pinctrl_mutex);
+#endif
 		ret = imgsensor_hw_power(&pimgsensor->hw,
 				psensor,
 				IMGSENSOR_HW_POWER_STATUS_ON);
-
+#if defined(__CONFIG_CAM_SC1300CS_LEAK__)
+		mutex_unlock(&cam1_pinctrl_mutex);
+		//-bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix ANR problems caused by poweron
+        //+bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix front sc1300mcs sensor current leak
+		if(psensor_inst->sensor_idx != IMGSENSOR_SENSOR_IDX_SUB && (sc1300mcs_is_alive == 1)){
+			mutex_lock(&cam1_pinctrl_mutex);
+			sc1300mcs_power_off(psensor_inst->sensor_idx);
+			mutex_unlock(&cam1_pinctrl_mutex);
+		}
+        //-bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix front sc1300mcs sensor current leak
+#endif
 		if (ret != IMGSENSOR_RETURN_SUCCESS) {
 			PK_PR_ERR("[%s]", __func__);
 			return ret;
@@ -532,10 +642,24 @@ static inline int imgsensor_check_is_alive(struct IMGSENSOR_SENSOR *psensor)
 	struct IMGSENSOR_SENSOR_INST *psensor_inst = &psensor->inst;
 
 	IMGSENSOR_PROFILE_INIT(&psensor_inst->profile_time);
+#if defined(__CONFIG_CAM_SC1300CS_LEAK__)
+	//+bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix ANR problems caused by poweron
+	mutex_lock(&cam1_pinctrl_mutex);
+#endif
 	ret = imgsensor_hw_power(&pimgsensor->hw,
 			psensor,
 			IMGSENSOR_HW_POWER_STATUS_ON);
-
+#if defined(__CONFIG_CAM_SC1300CS_LEAK__)
+	mutex_unlock(&cam1_pinctrl_mutex);
+	//-bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix ANR problems caused by poweron
+    //+bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix front sc1300mcs sensor current leak
+	if(psensor_inst->sensor_idx != IMGSENSOR_SENSOR_IDX_SUB && (sc1300mcs_is_alive == 1)){
+		mutex_lock(&cam1_pinctrl_mutex);
+		sc1300mcs_power_off(psensor_inst->sensor_idx);
+		mutex_unlock(&cam1_pinctrl_mutex);
+	}
+    //-bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix front sc1300mcs sensor current leak
+#endif
 	if (ret != IMGSENSOR_RETURN_SUCCESS)
 		return ERROR_SENSOR_CONNECT_FAIL;
 
@@ -548,8 +672,65 @@ static inline int imgsensor_check_is_alive(struct IMGSENSOR_SENSOR *psensor)
 		PK_DBG("Fail to get sensor ID %x\n", sensorID);
 		err = ERROR_SENSOR_CONNECT_FAIL;
 	} else {
-		PK_DBG("Sensor found ID = 0x%x\n", sensorID);
+		pr_info("Sensor found ID = 0x%x\n", sensorID);
 		err = ERROR_NONE;
+#ifdef __CONFIG_WING_CAM_CAL__
+		if ((W2S5KJN1REARTRULY_SENSOR_ID == sensorID) || (W2S5KJN1REARST_SENSOR_ID == sensorID) || (W2HI5022QREARTXD_SENSOR_ID == sensorID)) {
+			main_sensor_id = sensorID;
+			pr_info("the deveice main_sensor_id:0x%x",main_sensor_id);
+		}
+
+		pr_info("using the S96901AA1 camera module info for mmigroup senso_name:%s\n", psensor_inst->psensor_list->name);
+		if (psensor_inst->sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN) {
+			hardwareinfo_set_prop(HARDWARE_BACK_CAM, psensor_inst->psensor_list->name);
+			if (!strcmp(psensor_inst->psensor_list->name, "w2s5kjn1reartruly_mipi_raw"))
+				hardwareinfo_set_prop(HARDWARE_BACK_CAM_MOUDULE_ID, "TRULY");
+			else if (!strcmp(psensor_inst->psensor_list->name, "w2s5kjn1rearst_mipi_raw"))
+				hardwareinfo_set_prop(HARDWARE_BACK_CAM_MOUDULE_ID, "SHENGTAI");
+			else if (!strcmp(psensor_inst->psensor_list->name, "w2hi5022qreartxd_mipi_raw"))
+				hardwareinfo_set_prop(HARDWARE_BACK_CAM_MOUDULE_ID, "TXD");
+		} else if (psensor_inst->sensor_idx == IMGSENSOR_SENSOR_IDX_SUB) {
+			hardwareinfo_set_prop(HARDWARE_FRONT_CAM, psensor_inst->psensor_list->name);
+			if (!strcmp(psensor_inst->psensor_list->name, "w2hi1336fronttruly_mipi_raw")) {
+				hardwareinfo_set_prop(HARDWARE_FRONT_CAM_MOUDULE_ID, "TRULY");
+#if defined(__CONFIG_CAM_SC1300CS_LEAK__)
+				sc1300mcs_is_alive = 0;
+#endif
+            }
+			else if (!strcmp(psensor_inst->psensor_list->name, "w2sc1300mcsfronttxd_mipi_raw")) {
+				hardwareinfo_set_prop(HARDWARE_FRONT_CAM_MOUDULE_ID, "TXD");
+#if defined(__CONFIG_CAM_SC1300CS_LEAK__)
+				sc1300mcs_is_alive = 1;
+#endif
+            }
+			else if (!strcmp(psensor_inst->psensor_list->name, "w2sc1300mcsfrontst_mipi_raw")) {
+				hardwareinfo_set_prop(HARDWARE_FRONT_CAM_MOUDULE_ID, "SHENGTAI");
+#if defined(__CONFIG_CAM_SC1300CS_LEAK__)
+				sc1300mcs_is_alive = 1;
+#endif
+            }
+		} else if (psensor_inst->sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN2) {
+			hardwareinfo_set_prop(HARDWARE_BACK_SUB_CAM, psensor_inst->psensor_list->name);
+			if (!strcmp(psensor_inst->psensor_list->name, "w2sc202csdeplh_mipi_mono"))
+				hardwareinfo_set_prop(HARDWARE_BACK_SUBCAM_MOUDULE_ID, "LHYX");
+			else if (!strcmp(psensor_inst->psensor_list->name, "w2sc202csdeplh2_mipi_mono"))
+				hardwareinfo_set_prop(HARDWARE_BACK_SUBCAM_MOUDULE_ID, "LHYX");
+			else if (!strcmp(psensor_inst->psensor_list->name, "w2c2519depcxt_mipi_mono"))
+				hardwareinfo_set_prop(HARDWARE_BACK_SUBCAM_MOUDULE_ID, "CXT");
+			else if (!strcmp(psensor_inst->psensor_list->name, "w2c2519depcxt2_mipi_mono"))
+				hardwareinfo_set_prop(HARDWARE_BACK_SUBCAM_MOUDULE_ID, "CXT");
+			else if (!strcmp(psensor_inst->psensor_list->name, "w2gc02m1depsj_mipi_raw"))
+				hardwareinfo_set_prop(HARDWARE_BACK_SUBCAM_MOUDULE_ID, "SHIJIA");
+		} else if (psensor_inst->sensor_idx == IMGSENSOR_SENSOR_IDX_MAIN3) {
+			hardwareinfo_set_prop(HARDWARE_MICRO_CAM, psensor_inst->psensor_list->name);
+			if (!strcmp(psensor_inst->psensor_list->name, "w2sc202csmicrolh_mipi_raw"))
+				hardwareinfo_set_prop(HARDWARE_MICRO_CAM_MOUDULE_ID, "LHYX");
+			else if (!strcmp(psensor_inst->psensor_list->name, "w2gc02m1microcxt_mipi_raw"))
+				hardwareinfo_set_prop(HARDWARE_MICRO_CAM_MOUDULE_ID, "CXT");
+			else if (!strcmp(psensor_inst->psensor_list->name, "w2bf2253lmicrosj_mipi_raw"))
+				hardwareinfo_set_prop(HARDWARE_MICRO_CAM_MOUDULE_ID, "SHIJIA");
+		}
+#endif
 	}
 
 	imgsensor_hw_power(&pimgsensor->hw,
@@ -2459,7 +2640,60 @@ static int imgsensor_probe(struct platform_device *pplatform_device)
 	}
 
 	phw->common.pplatform_device = pplatform_device;
-
+#if defined(__CONFIG_CAM_SC1300CS_LEAK__)
+    //+bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix front sc1300mcs sensor current leak
+    mutex_init(&cam1_pinctrl_mutex);
+    cam1_pinctrl = devm_pinctrl_get(&(phw->common.pplatform_device->dev));
+    if(IS_ERR(cam1_pinctrl)){
+        pr_err("cam1_pinctrl get pinctrl failed !");
+        //return -1;
+    } else {
+        PK_DBG("cam1_pinctrl get pinctrl succeed");
+        cam1_vcamd_1v2_pin_en0 = pinctrl_lookup_state(cam1_pinctrl, "cam1_pnd0");
+        if (IS_ERR(cam1_vcamd_1v2_pin_en0)) {
+            pr_err("cam1_pinctrl pinctrl_lookup_state cam1_vcamd_1v2_pin_en0 failed !");
+            //return -1;
+        } else {
+            PK_DBG("cam1_pinctrl pinctrl_lookup_state cam1_vcamd_1v2_pin_en0 succeed");
+        }
+        cam1_vcamd_1v1_pin_en1 = pinctrl_lookup_state(cam1_pinctrl, "cam1_pnd1");
+        if (IS_ERR(cam1_vcamd_1v1_pin_en1)) {
+            pr_err("cam1_pinctrl pinctrl_lookup_state cam1_vcamd_1v1_pin_en1 failed !");
+            //return -1;
+        } else {
+            PK_DBG("cam1_pinctrl pinctrl_lookup_state cam1_vcamd_1v1_pin_en1 succeed");
+        }
+        cam1_vcamd_pin_en0 = pinctrl_lookup_state(cam1_pinctrl, "cam1_ldo_vcamd_0");
+        if (IS_ERR(cam1_vcamd_pin_en0)) {
+            pr_err("cam1_pinctrl pinctrl_lookup_state cam1_vcamd_pin_en0 failed !");
+            //return -1;
+        } else {
+            PK_DBG("cam1_pinctrl pinctrl_lookup_state cam1_vcamd_pin_en0 succeed");
+        }
+        cam1_vcamd_pin_en1 = pinctrl_lookup_state(cam1_pinctrl, "cam1_ldo_vcamd_1");
+        if (IS_ERR(cam1_vcamd_pin_en1)) {
+            pr_err("cam1_pinctrl pinctrl_lookup_state cam1_vcamd_pin_en1 failed !");
+            //return -1;
+        } else {
+            PK_DBG("cam1_pinctrl pinctrl_lookup_state cam1_vcamd_pin_en1 succeed");
+        }
+        cam1_rst_pin_en0 = pinctrl_lookup_state(cam1_pinctrl, "cam1_rst0");
+        if (IS_ERR(cam1_rst_pin_en0)) {
+            pr_err("cam1_pinctrl pinctrl_lookup_state cam1_rst_pin_en0 failed !");
+            //return -1;
+        } else {
+            PK_DBG("cam1_pinctrl pinctrl_lookup_state cam1_rst_pin_en0 succeed");
+        }
+        cam1_rst_pin_en1 = pinctrl_lookup_state(cam1_pinctrl, "cam1_rst1");
+        if (IS_ERR(cam1_rst_pin_en1)) {
+            pr_err("cam1_pinctrl pinctrl_lookup_state cam1_rst_pin_en1 failed !");
+            //return -1;
+        } else {
+            PK_DBG("cam1_pinctrl pinctrl_lookup_state cam1_rst_pin_en1 succeed");
+        }
+    }
+    //-bugS96901AA5-742,daizheng.wt,ADD,2024/09/07,fix front sc1300mcs sensor current leak
+#endif
 	imgsensor_hw_init(phw);
 	imgsensor_i2c_create();
 	imgsensor_proc_init();

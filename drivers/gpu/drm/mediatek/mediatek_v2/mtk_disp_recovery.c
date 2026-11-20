@@ -17,6 +17,7 @@
 #include <linux/delay.h>
 #include <uapi/linux/sched/types.h>
 #include <linux/pinctrl/consumer.h>
+#include <asm/setup.h>
 
 #ifndef DRM_CMDQ_DISABLE
 #include <linux/soc/mediatek/mtk-cmdq-ext.h>
@@ -472,6 +473,8 @@ static int mtk_drm_esd_recover(struct drm_crtc *crtc)
 	struct cmdq_pkt *cmdq_handle = NULL;
 	int index = drm_crtc_index(crtc);
 	struct mtk_dsi *dsi = NULL;
+	unsigned int last_backlight;
+	struct mtk_panel_ext *panel_ext;
 
 	CRTC_MMP_EVENT_START(index, esd_recovery, 0, 0);
 	if (crtc->state && !crtc->state->active) {
@@ -486,6 +489,14 @@ static int mtk_drm_esd_recover(struct drm_crtc *crtc)
 		ret = -EINVAL;
 		goto done;
 	}
+
+	panel_ext = mtk_crtc->panel_ext;
+	if (!(panel_ext && panel_ext->params)) {
+		DDPMSG("can't find panel_ext handle\n");
+		return -EINVAL;
+	}
+	last_backlight = panel_ext->params->last_backlight;
+
 	mtk_drm_trace_begin("esd recover");
 	mtk_drm_idlemgr_kick(__func__, &mtk_crtc->base, 0);
 
@@ -549,6 +560,12 @@ static int mtk_drm_esd_recover(struct drm_crtc *crtc)
 	if (is_bdg_supported())
 		mtk_output_bdg_enable(dsi, false);
 	mtk_ddp_comp_io_cmd(output_comp, NULL, CONNECTOR_PANEL_ENABLE, NULL);
+	msleep(100);
+	mtk_crtc_pkt_create(&cmdq_handle, crtc, mtk_crtc->gce_obj.client[CLIENT_CFG]);
+	mtk_ddp_comp_io_cmd(output_comp, cmdq_handle, DSI_SET_BL, &last_backlight);
+	pr_err("esd set backlight: %d\n", last_backlight);
+	cmdq_pkt_flush(cmdq_handle);
+	cmdq_pkt_destroy(cmdq_handle);
 
 	CRTC_MMP_MARK(index, esd_recovery, 0, 4);
 
@@ -580,6 +597,12 @@ done:
 	return 0;
 }
 
+// u8 rec_esd = 1;	//LCM ESD recover flag global value
+// EXPORT_SYMBOL_GPL(rec_esd);
+extern char wt_saved_command_line[COMMAND_LINE_SIZE];
+
+int gcore_tp_esd_fail = 0;
+EXPORT_SYMBOL(gcore_tp_esd_fail);
 int mtk_drm_esd_testing_process(struct mtk_drm_esd_ctx *esd_ctx, bool need_lock)
 {
 		struct mtk_drm_private *private = NULL;
@@ -622,11 +645,21 @@ int mtk_drm_esd_testing_process(struct mtk_drm_esd_ctx *esd_ctx, bool need_lock)
 		do {
 			mtk_drm_trace_begin("esd loop:%d", i);
 			ret = mtk_drm_esd_check(crtc);
-			if (!ret) /* success */
+			if (strstr(wt_saved_command_line,"n28_gc7272_dsi_vdo_hdp_txd_sharp")){
+				DDPPR_ERR("[ESD] check TP gcore_tp_esd\n");
+				if(gcore_tp_esd_fail){
+					ret = 1;
+					printk("<GTP>check gcore_tp_esd_fail\n");
+				}
+			}
+			if (!ret){ /* success */
+				// rec_esd = 0;
 				break;
+			}
 
 			DDPPR_ERR("[ESD%u]esd check fail, will do esd recovery. try=%d\n",
 				crtc_idx, i);
+			//rec_esd = 1;
 			mtk_drm_esd_recover(crtc);
 			recovery_flg = 1;
 			mtk_drm_trace_end();
@@ -698,6 +731,7 @@ static int mtk_drm_esd_check_worker_kthread(void *data)
 	int ret = 0, index = 0;
 
 	sched_setscheduler(current, SCHED_RR, &param);
+	DDPPR_ERR("[ESD]ESD check begin\n");
 
 	if (!esd_ctx) {
 		DDPPR_ERR("%s invalid ESD context, stop thread\n", __func__);
@@ -886,14 +920,11 @@ void mtk_disp_chk_recover_init(struct drm_crtc *crtc)
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_ddp_comp *output_comp;
-	bool mode = true;
 
 	output_comp = (mtk_crtc) ? mtk_ddp_comp_request_output(mtk_crtc) : NULL;
-	if (priv->data->mmsys_id == MMSYS_MT6991 && output_comp)
-		mode = mtk_dsi_is_cmd_mode(output_comp);
 
 	/* only support ESD check for DSI output interface */
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_ESD_CHECK_RECOVERY) &&
-			output_comp && mtk_ddp_comp_get_type(output_comp->id) == MTK_DSI && mode)
+			output_comp && mtk_ddp_comp_get_type(output_comp->id) == MTK_DSI)
 		mtk_disp_esd_chk_init(crtc);
 }

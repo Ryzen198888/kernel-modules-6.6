@@ -49,9 +49,10 @@ static struct device *apscp_ssmr_dev;
 static struct SSMR_HEAP_INFO _ssmr_heap_info[__MAX_NR_SSMR_FEATURES];
 
 
-#if IS_ENABLED(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT) || \
-	IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT) || \
-	IS_ENABLED(CONFIG_MICROTRUST_TEE_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)                              \
+	|| IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT)                            \
+	|| IS_ENABLED(CONFIG_MICROTRUST_TEE_SUPPORT)                           \
+	|| IS_ENABLED(CONFIG_TEEGRIS_TEE_SUPPORT)
 static void set_svp_reserve_memory(void)
 {
 	struct device_node *rmem_node;
@@ -62,7 +63,8 @@ static void set_svp_reserve_memory(void)
 	feature = &_ssmr_feats[SSMR_FEAT_SVP_REGION];
 
 	/* Get reserved memory */
-	rmem_node = of_find_compatible_node(NULL, NULL, SVP_STATIC_RESERVED_DT_UNAME);
+	rmem_node = of_find_compatible_node(NULL, NULL,
+					    SVP_STATIC_RESERVED_DT_UNAME);
 	if (!rmem_node)
 		return;
 
@@ -244,9 +246,9 @@ static int get_reserved_memory(struct device *dev)
 	return 0;
 }
 
-static int ssmr_reserved_mem_alloc(struct SSMR_Feature *feature, phys_addr_t *pa,
-						unsigned long *size, u64 upper_limit,
-						struct device *ssmr_dev)
+static int ssmr_reserved_mem_alloc(struct SSMR_Feature *feature,
+				   phys_addr_t *pa, unsigned long *size,
+				   u64 upper_limit, struct device *ssmr_dev)
 {
 	*pa = feature->phy_addr;
 	*size = feature->req_size;
@@ -258,8 +260,8 @@ static int ssmr_reserved_mem_alloc(struct SSMR_Feature *feature, phys_addr_t *pa
 }
 
 static int ssmr_dma_alloc(struct SSMR_Feature *feature, phys_addr_t *pa,
-						unsigned long *size, u64 upper_limit,
-						struct device *ssmr_dev)
+			  unsigned long *size, u64 upper_limit,
+			  struct device *ssmr_dev)
 {
 	size_t alloc_size;
 	int offline_retry = 0;
@@ -278,9 +280,9 @@ static int ssmr_dma_alloc(struct SSMR_Feature *feature, phys_addr_t *pa,
 	of_reserved_mem_device_init_by_idx(ssmr_dev, ssmr_dev->of_node, 0);
 
 	while (!feature->phy_addr && offline_retry < 20) {
-		feature->virt_addr = dma_alloc_attrs(ssmr_dev, alloc_size,
-					     &feature->phy_addr, GFP_KERNEL,
-					     DMA_ATTR_NO_KERNEL_MAPPING);
+		feature->virt_addr = dma_alloc_attrs(
+			ssmr_dev, alloc_size, &feature->phy_addr, GFP_KERNEL,
+			DMA_ATTR_NO_KERNEL_MAPPING);
 
 #if IS_ENABLED(CONFIG_ARCH_DMA_ADDR_T_64BIT)
 		if (!feature->phy_addr) {
@@ -297,11 +299,12 @@ static int ssmr_dma_alloc(struct SSMR_Feature *feature, phys_addr_t *pa,
 	}
 
 	if (feature->phy_addr) {
-		pr_info("%s: feature: %s, pa=%pad is allocated, retry = %d\n", __func__,
-				feature->feat_name, &feature->phy_addr, offline_retry);
+		pr_info("%s: feature: %s, pa=%pad is allocated, retry = %d\n",
+			__func__, feature->feat_name, &feature->phy_addr,
+			offline_retry);
 	} else {
-		pr_info("%s: feature: %s, ssmr offline failed, retry = %d\n", __func__,
-				feature->feat_name, offline_retry);
+		pr_info("%s: feature: %s, ssmr offline failed, retry = %d\n",
+			__func__, feature->feat_name, offline_retry);
 		return -1;
 	}
 
@@ -337,8 +340,8 @@ static int ssmr_dma_alloc(struct SSMR_Feature *feature, phys_addr_t *pa,
 }
 
 static int ssmr_cma_alloc(struct SSMR_Feature *feature, phys_addr_t *pa,
-						unsigned long *size, u64 upper_limit,
-						struct device *ssmr_dev)
+			  unsigned long *size, u64 upper_limit,
+			  struct device *ssmr_dev)
 {
 	size_t alloc_size;
 	int offline_retry = 0;
@@ -358,8 +361,9 @@ static int ssmr_cma_alloc(struct SSMR_Feature *feature, phys_addr_t *pa,
 
 	do {
 		/* s2-map and s2-unamp must be 2MB alignment */
-		feature->cma_page = cma_alloc(ssmr_dev->cma_area, alloc_size >> PAGE_SHIFT,
-					get_order(SZ_2M), GFP_KERNEL);
+		feature->cma_page =
+			cma_alloc(ssmr_dev->cma_area, alloc_size >> PAGE_SHIFT,
+				  get_order(SZ_2M), GFP_KERNEL);
 
 		if (!feature->cma_page) {
 			offline_retry++;
@@ -371,11 +375,12 @@ static int ssmr_cma_alloc(struct SSMR_Feature *feature, phys_addr_t *pa,
 	if (feature->cma_page) {
 		feature->phy_addr = page_to_phys(feature->cma_page);
 
-		pr_info("%s: feature: %s, pa=%pad is allocated, retry = %d\n", __func__,
-				feature->feat_name, &feature->phy_addr, offline_retry);
+		pr_info("%s: feature: %s, pa=%pad is allocated, retry = %d\n",
+			__func__, feature->feat_name, &feature->phy_addr,
+			offline_retry);
 	} else {
-		pr_info("%s: feature: %s, ssmr offline failed, retry = %d\n", __func__,
-				feature->feat_name, offline_retry);
+		pr_info("%s: feature: %s, ssmr offline failed, retry = %d\n",
+			__func__, feature->feat_name, offline_retry);
 		return -1;
 	}
 
@@ -404,17 +409,20 @@ static int memory_region_offline(struct SSMR_Feature *feature, phys_addr_t *pa,
 	int ret;
 
 	if (!strncmp(feature->feat_name,
-			_ssmr_feats[SSMR_FEAT_AP_MD_SHM].feat_name, TRUSTED_MEM_AP_MD_SHM)) {
+		     _ssmr_feats[SSMR_FEAT_AP_MD_SHM].feat_name,
+		     TRUSTED_MEM_AP_MD_SHM)) {
 		ssmr_dev = apmd_ssmr_dev;
 	} else if (!strncmp(feature->feat_name,
-			_ssmr_feats[SSMR_FEAT_AP_SCP_SHM].feat_name, TRUSTED_MEM_AP_SCP_SHM)) {
+			    _ssmr_feats[SSMR_FEAT_AP_SCP_SHM].feat_name,
+			    TRUSTED_MEM_AP_SCP_SHM)) {
 		ssmr_dev = apscp_ssmr_dev;
 	} else {
 		ssmr_dev = sec_ssmr_dev;
 	}
 
 	if (!ssmr_dev) {
-		pr_info("%s: feature: %s, No ssmr device\n", __func__, feature->feat_name);
+		pr_info("%s: feature: %s, No ssmr device\n", __func__,
+			feature->feat_name);
 		return -EINVAL;
 	}
 
@@ -429,24 +437,29 @@ static int memory_region_offline(struct SSMR_Feature *feature, phys_addr_t *pa,
 		feature->phy_addr = page_to_phys(page);
 		feature->alloc_size = alloc_size;
 		pr_info("%s: feature: %s, [cache memory] pa %pa(%zx) is allocated\n",
-			__func__, feature->feat_name, &feature->phy_addr, alloc_size);
+			__func__, feature->feat_name, &feature->phy_addr,
+			alloc_size);
 		return 0;
 	}
 
 	np = of_parse_phandle(ssmr_dev->of_node, "memory-region", 0);
 
 	if (!np) {
-		pr_info(" %s: feature: %s, No ssmr region\n", __func__, feature->feat_name);
+		pr_info(" %s: feature: %s, No ssmr region\n", __func__,
+			feature->feat_name);
 		return -EINVAL;
 	}
 
 	if (feature->is_reserved_mem) {
-		ret = ssmr_reserved_mem_alloc(feature, pa, size, upper_limit, ssmr_dev);
-	}	else {
+		ret = ssmr_reserved_mem_alloc(feature, pa, size, upper_limit,
+					      ssmr_dev);
+	} else {
 		if (feature->is_dma_alloc)
-			ret = ssmr_dma_alloc(feature, pa, size, upper_limit, ssmr_dev);
+			ret = ssmr_dma_alloc(feature, pa, size, upper_limit,
+					     ssmr_dev);
 		else
-			ret = ssmr_cma_alloc(feature, pa, size, upper_limit, ssmr_dev);
+			ret = ssmr_cma_alloc(feature, pa, size, upper_limit,
+					     ssmr_dev);
 	}
 
 	return ret;
@@ -459,8 +472,7 @@ static int _ssmr_offline_internal(phys_addr_t *pa, unsigned long *size,
 	struct SSMR_Feature *feature = NULL;
 
 	feature = &_ssmr_feats[feat];
-	pr_info("%s: START: feature: %s, state: %s\n",
-		__func__,
+	pr_info("%s: START: feature: %s, state: %s\n", __func__,
 		feat < __MAX_NR_SSMR_FEATURES ? feature->feat_name : "NULL",
 		ssmr_state_text[feature->state]);
 
@@ -482,9 +494,9 @@ static int _ssmr_offline_internal(phys_addr_t *pa, unsigned long *size,
 		feature->feat_name, pa, *size);
 
 out:
-	pr_info("%s: END: feature: %s, state: %s, retval: %d\n",
-		__func__,
-		feat < __MAX_NR_SSMR_FEATURES ? _ssmr_feats[feat].feat_name : "NULL",
+	pr_info("%s: END: feature: %s, state: %s, retval: %d\n", __func__,
+		feat < __MAX_NR_SSMR_FEATURES ? _ssmr_feats[feat].feat_name
+					      : "NULL",
 		ssmr_state_text[feature->state], retval);
 
 	if (retval < 0)
@@ -510,10 +522,12 @@ static int memory_region_online(struct SSMR_Feature *feature)
 	struct device *ssmr_dev;
 
 	if (!strncmp(feature->feat_name,
-			_ssmr_feats[SSMR_FEAT_AP_MD_SHM].feat_name, TRUSTED_MEM_AP_MD_SHM)) {
+		     _ssmr_feats[SSMR_FEAT_AP_MD_SHM].feat_name,
+		     TRUSTED_MEM_AP_MD_SHM)) {
 		ssmr_dev = apmd_ssmr_dev;
 	} else if (!strncmp(feature->feat_name,
-			_ssmr_feats[SSMR_FEAT_AP_SCP_SHM].feat_name, TRUSTED_MEM_AP_SCP_SHM)) {
+			    _ssmr_feats[SSMR_FEAT_AP_SCP_SHM].feat_name,
+			    TRUSTED_MEM_AP_SCP_SHM)) {
 		ssmr_dev = apscp_ssmr_dev;
 	} else {
 		ssmr_dev = sec_ssmr_dev;
@@ -534,10 +548,11 @@ static int memory_region_online(struct SSMR_Feature *feature)
 	if (feature->phy_addr && !feature->is_reserved_mem) {
 		if (feature->is_dma_alloc)
 			dma_free_attrs(ssmr_dev, alloc_size, feature->virt_addr,
-				       feature->phy_addr, DMA_ATTR_NO_KERNEL_MAPPING);
+				       feature->phy_addr,
+				       DMA_ATTR_NO_KERNEL_MAPPING);
 		else
 			cma_release(ssmr_dev->cma_area, feature->cma_page,
-					   alloc_size >> PAGE_SHIFT);
+				    alloc_size >> PAGE_SHIFT);
 
 		feature->alloc_size = 0;
 		feature->phy_addr = 0;
@@ -553,7 +568,8 @@ static int _ssmr_online_internal(unsigned int feat)
 
 	feature = &_ssmr_feats[feat];
 	pr_info("%s: START: feature: %s, state: %s\n", __func__,
-		feat < __MAX_NR_SSMR_FEATURES ? _ssmr_feats[feat].feat_name : "NULL",
+		feat < __MAX_NR_SSMR_FEATURES ? _ssmr_feats[feat].feat_name
+					      : "NULL",
 		ssmr_state_text[feature->state]);
 
 	if (feature->state != SSMR_STATE_OFF) {
@@ -566,9 +582,9 @@ static int _ssmr_online_internal(unsigned int feat)
 	feature->state = SSMR_STATE_ON;
 
 out:
-	pr_info("%s: END: feature: %s, state: %s, retval: %d",
-		__func__,
-		feat < __MAX_NR_SSMR_FEATURES ? _ssmr_feats[feat].feat_name : "NULL",
+	pr_info("%s: END: feature: %s, state: %s, retval: %d", __func__,
+		feat < __MAX_NR_SSMR_FEATURES ? _ssmr_feats[feat].feat_name
+					      : "NULL",
 		ssmr_state_text[feature->state], retval);
 
 	return retval;
@@ -585,8 +601,8 @@ EXPORT_SYMBOL(ssmr_online);
 
 bool is_page_based_memory(enum TRUSTED_MEM_TYPE mem_type)
 {
-	return _ssmr_feats[mem_type].is_page_based &&
-		   (_ssmr_feats[mem_type].req_size > 0);
+	return _ssmr_feats[mem_type].is_page_based
+	       && (_ssmr_feats[mem_type].req_size > 0);
 }
 
 bool is_svp_on_mtee(void)
@@ -677,9 +693,10 @@ int sec_ssmr_init(struct platform_device *pdev)
 	/* ssmr region init */
 	finalize_scenario_size();
 
-#if IS_ENABLED(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT) ||\
-	IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT) ||\
-	IS_ENABLED(CONFIG_MICROTRUST_TEE_SUPPORT)
+#if IS_ENABLED(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT)                              \
+	|| IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT)                            \
+	|| IS_ENABLED(CONFIG_MICROTRUST_TEE_SUPPORT)                           \
+	|| IS_ENABLED(CONFIG_TEEGRIS_TEE_SUPPORT)
 	/* check svp statis reserved status */
 	set_svp_reserve_memory();
 #endif
@@ -702,10 +719,11 @@ int apmd_ssmr_init(struct platform_device *pdev)
 	apmd_ssmr_dev = &pdev->dev;
 	pdev->dev.coherent_dma_mask = 0xFFFFFFFFFFFFFFFF; //DMA_BIT_MASK(64);
 
-	memory_ssmr_init_feature(_ssmr_feats[SSMR_FEAT_AP_MD_SHM].feat_name,
-						_ssmr_feats[SSMR_FEAT_AP_MD_SHM].req_size,
-						&_ssmr_feats[SSMR_FEAT_AP_MD_SHM],
-						_ssmr_feats[SSMR_FEAT_AP_MD_SHM].proc_entry_fops);
+	memory_ssmr_init_feature(
+		_ssmr_feats[SSMR_FEAT_AP_MD_SHM].feat_name,
+		_ssmr_feats[SSMR_FEAT_AP_MD_SHM].req_size,
+		&_ssmr_feats[SSMR_FEAT_AP_MD_SHM],
+		_ssmr_feats[SSMR_FEAT_AP_MD_SHM].proc_entry_fops);
 
 	get_reserved_memory(&pdev->dev);
 
@@ -722,10 +740,11 @@ int apscp_ssmr_init(struct platform_device *pdev)
 	apscp_ssmr_dev = &pdev->dev;
 	pdev->dev.coherent_dma_mask = 0xFFFFFFFFFFFFFFFF; //DMA_BIT_MASK(64);
 
-	memory_ssmr_init_feature(_ssmr_feats[SSMR_FEAT_AP_SCP_SHM].feat_name,
-						_ssmr_feats[SSMR_FEAT_AP_SCP_SHM].req_size,
-						&_ssmr_feats[SSMR_FEAT_AP_SCP_SHM],
-						_ssmr_feats[SSMR_FEAT_AP_SCP_SHM].proc_entry_fops);
+	memory_ssmr_init_feature(
+		_ssmr_feats[SSMR_FEAT_AP_SCP_SHM].feat_name,
+		_ssmr_feats[SSMR_FEAT_AP_SCP_SHM].req_size,
+		&_ssmr_feats[SSMR_FEAT_AP_SCP_SHM],
+		_ssmr_feats[SSMR_FEAT_AP_SCP_SHM].proc_entry_fops);
 
 	np = of_parse_phandle(apscp_ssmr_dev->of_node, "memory-region", 0);
 	if (!np) {

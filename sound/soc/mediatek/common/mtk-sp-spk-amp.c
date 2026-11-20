@@ -39,6 +39,16 @@
 #include "../audio_scp/mtk-scp-audio-pcm.h"
 #endif
 
+//+S96901AA5-563, wangdawen.wt, add, 2024/08/14, audio bringup
+#if IS_ENABLED(CONFIG_SND_SOC_FS1815N)
+#include "../../codecs/fs1815/fsm_public.h"
+#endif
+//-S96901AA5-563, wangdawen.wt, add, 2024/08/14, audio bringup
+
+#if IS_ENABLED(CONFIG_SND_SOC_MEDIATEK_CS35L45)
+#include "../../codecs/cirrus/cs35l45.h"
+#endif
+
 #define MTK_SPK_NAME "Speaker Codec"
 #define MTK_SPK_REF_NAME "Speaker Codec Ref"
 
@@ -72,6 +82,13 @@ static struct mtk_spk_i2c_ctrl mtk_spk_list[MTK_SPK_TYPE_NUM] = {
 		.codec_name = "tfa98xx",
 	},
 #endif /* CONFIG_SND_SOC_TFA9874 */
+
+#if IS_ENABLED(CONFIG_SND_SOC_MEDIATEK_CS35L45)
+	[MTK_SPK_CIRRUS_CS35L45] = {
+		.codec_dai_name = "cs35l45-aif",
+		.codec_name = "cs35l45",
+	},
+#endif /* CONFIG_SND_SOC_MEDIATEK_CS35L45 */
 };
 
 static int mtk_spk_i2c_probe(struct i2c_client *client)
@@ -153,6 +170,15 @@ void mtk_ext_spk_enable(int enable)
 #ifdef CONFIG_SND_SOC_AW87339
 	aw87339_spk_enable_set(enable);
 #endif
+//+S96901AA5-563, wangdawen.wt, add, 2024/08/14, audio bringup
+#if IS_ENABLED(CONFIG_SND_SOC_FS1815N)
+	if (enable) {
+		fsm_speaker_onn();
+	} else {
+		fsm_speaker_off();
+	}
+#endif
+//-S96901AA5-563, wangdawen.wt, add, 2024/08/14, audio bringup
 }
 EXPORT_SYMBOL(mtk_ext_spk_enable);
 

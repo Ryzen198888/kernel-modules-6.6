@@ -62,9 +62,75 @@
 #include <linux/reboot.h>
 
 #include <asm/setup.h>
+#include <linux/thermal.h>
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_DRM_MEDIATEK)
+#include "../../gpu/drm/mediatek/mediatek_v2/mtk_disp_notify.h"
+#include "../../gpu/drm/mediatek/mediatek_v2/mtk_panel_ext.h"
+#elif IS_ENABLED(CONFIG_FB)
+#include <linux/notifier.h>
+#include <linux/fb.h>
+#endif
 
 #include "mtk_charger.h"
 #include "mtk_battery.h"
+#include "afc_charger_intf.h"
+//#include "../../misc/mediatek/thermal/inc/mach/mtk_thermal.h"
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+#include "pd_policy_manager.h"
+extern struct cp_charging g_cp_charging;
+extern struct usbpd_pm *__pdpm;
+#endif
+
+#if defined (CHARGING_THERMAL_ENABLE) || defined (CHARGING_15W_THERMAL_ENABLE)
+static void lcmoff_switch(struct mtk_charger *info, int onoff);
+#endif
+// gujiayin.wt 20240910 add SDP/DCP/CDP/HVDCP in  88 mode
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+static bool otg_state = 0;
+int batt_slate_mode = 0;
+EXPORT_SYMBOL(batt_slate_mode);
+bool batt_store_mode = false;
+EXPORT_SYMBOL(batt_store_mode);
+const char * const real_charge_type_text[] = {
+	[REAL_TYPE_UNKNOWN]		= "Unknown",
+	[REAL_TYPE_BATTERY]		= "Battery",
+	[REAL_TYPE_UPS]			= "UPS",
+	[REAL_TYPE_MAINS]		= "Mains",
+	[REAL_TYPE_USB]			= "USB",
+	[REAL_TYPE_USB_DCP]		= "USB_DCP",
+	[REAL_TYPE_USB_CDP]		= "USB_CDP",
+	[REAL_TYPE_USB_ACA]		= "USB_ACA",
+	[REAL_TYPE_USB_TYPE_C]		= "USB_C",
+	[REAL_TYPE_USB_PD]		= "USB_PD",
+	[REAL_TYPE_USB_PD_DRP]		= "USB_PD_DRP",
+	[REAL_TYPE_APPLE_BRICK_ID]	= "BrickID",
+	[REAL_TYPE_WIRELESS]		= "Wireless",
+	[REAL_TYPE_USB_HVDCP]		= "USB_HVDCP",
+	[REAL_TYPE_USB_AFC]		= "USB_AFC",
+	[REAL_TYPE_USB_FLOAT]		= "USB_FLOAT",
+};
+bool is_mtk_pd_probe_ok = false;
+EXPORT_SYMBOL(is_mtk_pd_probe_ok);
+#endif
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+bool is_mtk_pe2_probe_ok = false;
+EXPORT_SYMBOL(is_mtk_pe2_probe_ok);
+extern int wt_set_batt_cycle_fv(void);
+#endif
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+extern int wt_get_cv_by_cycle(void);
+#endif
+
+#ifdef CHARGING_THERMAL_ENABLE
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+static int thermal_lcd_on_current[TEMP_MAX] = {3000000, 2500000, 2000000, 1000000, 600000, 300000};
+static int thermal_lcd_off_current[TEMP_MAX] = {2800000, 2800000, 2350000, 1400000, 500000, 500000};
+#elif defined(CONFIG_N28_CHARGER_PRIVATE)
+static int thermal_lcd_on_current[TEMP_MAX] = {3000000, 2500000, 2000000, 1000000, 600000, 300000};
+static int thermal_lcd_off_current[TEMP_MAX] = {2800000, 2500000, 2000000, 1400000, 500000, 500000};
+static int thermal_lcd_off_cp_current[TEMP_MAX] = {5500000, 4000000, 3500000, 2500000, 1500000, 500000};
+#endif
+#endif
 
 struct tag_bootmode {
 	u32 size;
@@ -162,10 +228,50 @@ int _mtk_enable_charging(struct mtk_charger *info,
 	bool en)
 {
 	chr_debug("%s en:%d\n", __func__, en);
-	if (info->algo.enable_charging != NULL)
+	if (info->algo.enable_charging != NULL) {
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+		info->disable_charger = !en;
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+		if (en == false) {
+			//g_cp_charging.cp_chg_status |= CP_STOP;
+			g_cp_charging.cp_chg_status |= CP_EXIT;
+			g_cp_charging.cp_chg_status |= CP_REENTER;
+		} else {
+			//g_cp_charging.cp_chg_status &= ~CP_STOP;
+			g_cp_charging.cp_chg_status &= ~CP_EXIT;
+		}
+#endif
+#endif
 		return info->algo.enable_charging(info, en);
+	}
 	return false;
 }
+
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+static void mtk_inform_psy_dwork_handler(struct work_struct *work)
+{
+	struct mtk_charger *info = container_of(work, struct mtk_charger,
+								psy_update_dwork.work);
+	if (info->psy1 != NULL) {
+		power_supply_changed(info->psy1);
+	}
+}
+
+int charger_manager_disable_charging_new(struct mtk_charger *info,
+	bool en)
+{
+	chr_err("%s en:%d\n", __func__, en);
+	charger_dev_enable_hz(info->chg1_dev, en);
+	_mtk_enable_charging(info, !en);
+	info->cmd_discharging = en;
+	if (info->psy1 != NULL) {
+		cancel_delayed_work(&info->psy_update_dwork);
+		schedule_delayed_work(&info->psy_update_dwork, msecs_to_jiffies(500));
+	}
+	return false;
+}
+EXPORT_SYMBOL(charger_manager_disable_charging_new);
+#endif
 
 int mtk_charger_notifier(struct mtk_charger *info, int event)
 {
@@ -179,6 +285,9 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 	u32 val = 0;
 	struct device_node *boot_node = NULL;
 	struct tag_bootmode *tag = NULL;
+#ifdef CHARGING_THERMAL_ENABLE
+	int i = 0;
+#endif
 
 	boot_node = of_parse_phandle(dev->of_node, "bootmode", 0);
 	if (!boot_node)
@@ -243,6 +352,10 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 		info->config = SINGLE_CHARGER;
 	}
 
+//+ gujiayin.wt modify 20240918 disable battery temperature protect
+#ifdef CONFIG_MTK_DISABLE_TEMP_PROTECT
+	info->data.battery_cv = BATTERY_FOR_TESTING_CV;
+#else
 	if (of_property_read_u32(np, "battery_cv", &val) >= 0)
 		info->data.battery_cv = val;
 	else if (of_property_read_u32(np, "battery-cv", &val) >= 0)
@@ -251,7 +364,8 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 		chr_err("use default BATTERY_CV:%d\n", BATTERY_CV);
 		info->data.battery_cv = BATTERY_CV;
 	}
-
+#endif
+//- gujiayin.wt modify 20240918 disable battery temperature protect
 
 	info->enable_boot_volt =
 		of_property_read_bool(np, "enable_boot_volt")
@@ -298,9 +412,100 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 	}
 	chr_err("enable_vbat_mon:%d\n", info->enable_vbat_mon);
 
+#ifdef CONFIG_AFC_CHARGER
+	/*yuanjian.wt add for AFC ,get afc prop*/
+	info->enable_afc = of_property_read_bool(np, "enable_afc");
+
+	/* yuanjian.wt add for AFC */
+	if (of_property_read_u32(np, "afc_start_battery_soc", &val) >= 0)
+		info->data.afc_start_battery_soc = val;
+	else {
+		chr_err("use default AFC_START_BATTERY_SOC:%d\n",
+			AFC_START_BATTERY_SOC);
+		info->data.afc_start_battery_soc = AFC_START_BATTERY_SOC;
+	}
+
+	if (of_property_read_u32(np, "afc_stop_battery_soc", &val) >= 0)
+		info->data.afc_stop_battery_soc = val;
+	else {
+		chr_err("use default AFC_STOP_BATTERY_SOC:%d\n",
+			AFC_STOP_BATTERY_SOC);
+		info->data.afc_stop_battery_soc = AFC_STOP_BATTERY_SOC;
+	}
+
+	if (of_property_read_u32(np, "afc_ichg_level_threshold", &val) >= 0)
+		info->data.afc_ichg_level_threshold = val;
+	else {
+		chr_err("use default AFC_ICHG_LEAVE_THRESHOLD:%d\n",
+			AFC_ICHG_LEAVE_THRESHOLD);
+		info->data.afc_ichg_level_threshold = AFC_ICHG_LEAVE_THRESHOLD;
+	}
+
+	if (of_property_read_u32(np, "afc_pre_input_current", &val) >= 0)
+		info->data.afc_pre_input_current = val;
+	else {
+		chr_err("use default afc_charger_input_current:%d\n",
+			AFC_PRE_INPUT_CURRENT);
+		info->data.afc_pre_input_current = AFC_PRE_INPUT_CURRENT;
+	}
+
+	if (of_property_read_u32(np, "afc_charger_input_current", &val) >= 0)
+		info->data.afc_charger_input_current = val;
+	else {
+		chr_err("use default afc_charger_input_current:%d\n",
+			AFC_CHARGER_INPUT_CURRENT);
+		info->data.afc_charger_input_current = AFC_CHARGER_INPUT_CURRENT;
+	}
+
+	if (of_property_read_u32(np, "afc_charger_current", &val) >= 0)
+		info->data.afc_charger_current = val;
+	else {
+		chr_err("use default afc_charger_current:%d\n",
+			AFC_CHARGER_CURRENT);
+		info->data.afc_charger_current = AFC_CHARGER_CURRENT;
+	}
+
+	if (of_property_read_u32(np, "afc_min_charger_voltage", &val) >= 0)
+		info->data.afc_min_charger_voltage = val;
+	else {
+		chr_err("use default afc_min_charger_voltage:%d\n",
+			AFC_MIN_CHARGER_VOLTAGE);
+		info->data.afc_min_charger_voltage = AFC_MIN_CHARGER_VOLTAGE;
+	}
+
+	if (of_property_read_u32(np, "afc_max_charger_voltage", &val) >= 0)
+		info->data.afc_max_charger_voltage = val;
+	else {
+		chr_err("use default afc_min_charger_voltage:%d\n",
+			AFC_MAX_CHARGER_VOLTAGE);
+		info->data.afc_max_charger_voltage = AFC_MAX_CHARGER_VOLTAGE;
+	}
+
+	if (of_property_read_u32(np, "afc_common_charger_input_curr", &val) >= 0)
+		info->data.afc_common_charger_input_curr = val;
+	else {
+		chr_err("use default afc_charger_input_current:%d\n",
+			AFC_COMMON_ICL_CURR_MAX);
+		info->data.afc_common_charger_input_curr = AFC_COMMON_ICL_CURR_MAX;
+	}
+
+	if (of_property_read_u32(np, "afc_common_charger_curr", &val) >= 0)
+		info->data.afc_common_charger_curr = val;
+	else {
+		chr_err("use default afc_charger_current:%d\n",
+			CHG_AFC_COMMON_CURR_MAX);
+		info->data.afc_common_charger_curr = CHG_AFC_COMMON_CURR_MAX;
+	}
+#endif
 	/* sw jeita */
+//+ gujiayin.wt modify 20240918 disable battery temperature protect
+#ifdef CONFIG_MTK_DISABLE_TEMP_PROTECT
+	info->enable_sw_jeita = false;
+#else
 	info->enable_sw_jeita = of_property_read_bool(np, "enable_sw_jeita")
 		|| of_property_read_bool(np, "enable-sw-jeita");
+#endif
+//- gujiayin.wt modify 20240918 disable battery temperature protect
 
 	if (of_property_read_u32(np, "jeita_temp_above_t4_cv", &val) >= 0)
 		info->data.jeita_temp_above_t4_cv = val;
@@ -360,6 +565,54 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 		chr_err("use default JEITA_TEMP_BELOW_T0_CV:%d\n",
 			JEITA_TEMP_BELOW_T0_CV);
 		info->data.jeita_temp_below_t0_cv = JEITA_TEMP_BELOW_T0_CV;
+	}
+
+	if (of_property_read_u32(np, "jeita_temp_above_t4_cc", &val) >= 0)
+		info->data.jeita_temp_above_t4_cc = val;
+	else {
+		chr_err("use default JEITA_TEMP_ABOVE_T4_CC:%d\n",
+			JEITA_TEMP_ABOVE_T4_CC);
+		info->data.jeita_temp_above_t4_cc = JEITA_TEMP_ABOVE_T4_CC;
+	}
+
+	if (of_property_read_u32(np, "jeita_temp_t3_to_t4_cc", &val) >= 0)
+		info->data.jeita_temp_t3_to_t4_cc = val;
+	else {
+		chr_err("use default JEITA_TEMP_T3_TO_T4_CC:%d\n",
+			JEITA_TEMP_T3_TO_T4_CC);
+		info->data.jeita_temp_t3_to_t4_cc = JEITA_TEMP_T3_TO_T4_CC;
+	}
+
+	if (of_property_read_u32(np, "jeita_temp_t2_to_t3_cc", &val) >= 0)
+		info->data.jeita_temp_t2_to_t3_cc = val;
+	else {
+		chr_err("use default JEITA_TEMP_T2_TO_T3_CC:%d\n",
+			JEITA_TEMP_T2_TO_T3_CC);
+		info->data.jeita_temp_t2_to_t3_cc = JEITA_TEMP_T2_TO_T3_CC;
+	}
+
+	if (of_property_read_u32(np, "jeita_temp_t1_to_t2_cc", &val) >= 0)
+		info->data.jeita_temp_t1_to_t2_cc = val;
+	else {
+		chr_err("use default JEITA_TEMP_T1_TO_T2_CC:%d\n",
+			JEITA_TEMP_T1_TO_T2_CC);
+		info->data.jeita_temp_t1_to_t2_cc = JEITA_TEMP_T1_TO_T2_CC;
+	}
+
+	if (of_property_read_u32(np, "jeita_temp_t0_to_t1_cc", &val) >= 0)
+		info->data.jeita_temp_t0_to_t1_cc = val;
+	else {
+		chr_err("use default JEITA_TEMP_T0_TO_T1_CC:%d\n",
+			JEITA_TEMP_T0_TO_T1_CC);
+		info->data.jeita_temp_t0_to_t1_cc = JEITA_TEMP_T0_TO_T1_CC;
+	}
+
+	if (of_property_read_u32(np, "jeita_temp_below_t0_cc", &val) >= 0)
+		info->data.jeita_temp_below_t0_cc = val;
+	else {
+		chr_err("use default JEITA_TEMP_BELOW_T0_CC:%d\n",
+			JEITA_TEMP_BELOW_T0_CC);
+		info->data.jeita_temp_below_t0_cc= JEITA_TEMP_BELOW_T0_CC;
 	}
 
 	if (of_property_read_u32(np, "temp_t4_thres", &val) >= 0)
@@ -573,6 +826,11 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 					CHARGING_HOST_CHARGER_CURRENT;
 	}
 
+	if (of_property_read_u32(np, "pe2_charger_input_current", &val) >= 0)
+		info->data.pe2_charger_input_current = val;
+	if (of_property_read_u32(np, "pe2_charger_current", &val) >= 0)
+		info->data.pe2_charger_current = val;
+
 	/* dynamic mivr */
 	info->enable_dynamic_mivr =
 			of_property_read_bool(np, "enable_dynamic_mivr")
@@ -615,10 +873,6 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 	if (of_property_read_u32(np, "adapter-priority", &val)>= 0)
 		info->setting.adapter_priority = val;
 
-	/*	PDtest */
-	if (of_property_read_u32(np, "enable-pdtest-mode", &val)>= 0)
-		info->en_cts_mode = val;
-
 	/*	dual parallel battery*/
 	np = of_parse_phandle(dev->of_node, "current-selector", 0);
 	if (np) {
@@ -640,6 +894,59 @@ static void mtk_charger_parse_dt(struct mtk_charger *info,
 		info->cs_hw_disable = true;
 		info->curr_select_name = "NULL";
 	}
+
+#ifdef CHARGING_THERMAL_ENABLE
+	//common charge
+	//lcm off
+	info->data.ap_temp_t3_thres = AP_TEMP_T3_THRES;
+	info->data.ap_temp_t3_thres_minus_x_degree = AP_TEMP_T3_THRES_MINUS_X_DEGREE;
+	info->data.ap_temp_t2_thres = AP_TEMP_T2_THRES;
+	info->data.ap_temp_t2_thres_minus_x_degree = AP_TEMP_T2_THRES_MINUS_X_DEGREE;
+	info->data.ap_temp_t1_thres = AP_TEMP_T1_THRES;
+	info->data.ap_temp_t1_thres_minus_x_degree = AP_TEMP_T1_THRES_MINUS_X_DEGREE;
+	info->data.ap_temp_t0_thres = AP_TEMP_T0_THRES;
+	info->data.ap_temp_t0_thres_minus_x_degree = AP_TEMP_T0_THRES_MINUS_X_DEGREE;
+	//lcm on
+	info->data.ap_temp_lcmon_t4 = AP_TEMP_LCMON_T4;
+	info->data.ap_temp_lcmon_t4_anti_shake = AP_TEMP_LCMON_T4_ANTI_SHAKE;
+	info->data.ap_temp_lcmon_t3 = AP_TEMP_LCMON_T3;
+	info->data.ap_temp_lcmon_t3_anti_shake = AP_TEMP_LCMON_T3_ANTI_SHAKE;
+	info->data.ap_temp_lcmon_t2 = AP_TEMP_LCMON_T2;
+	info->data.ap_temp_lcmon_t2_anti_shake = AP_TEMP_LCMON_T2_ANTI_SHAKE;
+	info->data.ap_temp_lcmon_t1 = AP_TEMP_LCMON_T1;
+	info->data.ap_temp_lcmon_t1_anti_shake = AP_TEMP_LCMON_T1_ANTI_SHAKE;
+	info->data.ap_temp_lcmon_t0 = AP_TEMP_LCMON_T0;
+	info->data.ap_temp_lcmon_t0_anti_shake = AP_TEMP_LCMON_T0_ANTI_SHAKE;
+
+	for (i = 0; i < TEMP_MAX; i++) {
+		info->data.lcd_on_ibat[i] = thermal_lcd_on_current[i];
+		chr_err("%s: lcd_on_ibat[%d]=%d\n", __func__, i, thermal_lcd_on_current[i]);
+	}
+
+	for (i = 0; i < TEMP_MAX; i++) {
+		info->data.lcd_off_ibat[i] = thermal_lcd_off_current[i];
+		chr_err("%s: lcd_off_ibat[%d]=%d\n", __func__, i, thermal_lcd_off_current[i]);
+	}
+#ifdef CONFIG_N28_CHARGER_PRIVATE
+	//fast charge
+	//lcm off
+	info->data.ap_temp_t4_cp_thres = AP_TEMP_T4_CP_THRES;
+	info->data.ap_temp_t4_cp_thres_minus_x_degree = AP_TEMP_T4_CP_THRES_MINUS_X_DEGREE;
+	info->data.ap_temp_t3_cp_thres = AP_TEMP_T3_CP_THRES;
+	info->data.ap_temp_t3_cp_thres_minus_x_degree = AP_TEMP_T3_CP_THRES_MINUS_X_DEGREE;
+	info->data.ap_temp_t2_cp_thres = AP_TEMP_T2_CP_THRES;
+	info->data.ap_temp_t2_cp_thres_minus_x_degree = AP_TEMP_T2_CP_THRES_MINUS_X_DEGREE;
+	info->data.ap_temp_t1_cp_thres = AP_TEMP_T1_CP_THRES;
+	info->data.ap_temp_t1_cp_thres_minus_x_degree = AP_TEMP_T1_CP_THRES_MINUS_X_DEGREE;
+	info->data.ap_temp_t0_cp_thres = AP_TEMP_T0_CP_THRES;
+	info->data.ap_temp_t0_cp_thres_minus_x_degree = AP_TEMP_T0_CP_THRES_MINUS_X_DEGREE;
+
+	for (i = 0; i < TEMP_MAX; i++) {
+		info->data.lcd_off_cp_ibat[i] = thermal_lcd_off_cp_current[i];
+		chr_err("%s: lcd_off_cp_ibat[%d]=%d\n", __func__, i, thermal_lcd_off_cp_current[i]);
+	}
+#endif
+#endif
 }
 
 static void mtk_charger_start_timer(struct mtk_charger *info)
@@ -700,7 +1007,9 @@ static void check_battery_exist(struct mtk_charger *info)
 static void check_dynamic_mivr(struct mtk_charger *info)
 {
 	int i = 0, ret = 0;
+#if !defined (CONFIG_N28_CHARGER_PRIVATE)
 	int vbat = 0;
+#endif
 	bool is_fast_charge = false;
 	struct chg_alg_device *alg = NULL;
 
@@ -719,7 +1028,24 @@ static void check_dynamic_mivr(struct mtk_charger *info)
 		}
 	}
 
+#ifdef CONFIG_AFC_CHARGER
+	if ((info->ta_type == MTK_PD_CONNECT_PE_READY_SNK_PD30) || afc_get_is_connect(info))
+		is_fast_charge = true;
+#else
+	if (info->ta_type == MTK_PD_CONNECT_PE_READY_SNK_PD30)
+		is_fast_charge = true;
+#endif
+
+#ifdef CONFIG_N28_CHARGER_PRIVATE
+	if (adapter_is_support_pd_pps(info) && !(g_cp_charging.cp_chg_status & CP_EXIT)
+		&& !(g_cp_charging.cp_chg_status & CP_DONE))
+		is_fast_charge = true;
+	//else
+		//is_fast_charge = false;
+#endif
+
 	if (!is_fast_charge) {
+#if !defined (CONFIG_N28_CHARGER_PRIVATE)
 		vbat = get_battery_voltage(info);
 		if (vbat < info->data.min_charger_voltage_2 / 1000 - 200)
 			charger_dev_set_mivr(info->chg1_dev,
@@ -730,6 +1056,37 @@ static void check_dynamic_mivr(struct mtk_charger *info)
 		else
 			charger_dev_set_mivr(info->chg1_dev,
 				info->data.min_charger_voltage);
+#else
+		charger_dev_set_mivr(info->chg1_dev,
+			info->data.min_charger_voltage);
+#endif
+	}
+}
+
+/* sw jeita */
+void sw_jeita_state_machine_init(struct mtk_charger *info)
+{
+	struct sw_jeita_data *sw_jeita;
+
+	if (info->enable_sw_jeita == true) {
+		sw_jeita = &info->sw_jeita;
+		info->battery_temp = get_battery_temperature(info);
+
+		if (info->battery_temp >= info->data.temp_t4_thres)
+			sw_jeita->sm = TEMP_ABOVE_T4;
+		else if (info->battery_temp > info->data.temp_t3_thres)
+			sw_jeita->sm = TEMP_T3_TO_T4;
+		else if (info->battery_temp >= info->data.temp_t2_thres)
+			sw_jeita->sm = TEMP_T2_TO_T3;
+		else if (info->battery_temp >= info->data.temp_t1_thres)
+			sw_jeita->sm = TEMP_T1_TO_T2;
+		else if (info->battery_temp >= info->data.temp_t0_thres)
+			sw_jeita->sm = TEMP_T0_TO_T1;
+		else
+			sw_jeita->sm = TEMP_BELOW_T0;
+
+		chr_err("[SW_JEITA] tmp:%d sm:%d\n",
+			info->battery_temp, sw_jeita->sm);
 	}
 }
 
@@ -737,6 +1094,9 @@ static void check_dynamic_mivr(struct mtk_charger *info)
 void do_sw_jeita_state_machine(struct mtk_charger *info)
 {
 	struct sw_jeita_data *sw_jeita;
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+	int cycle_fv;
+#endif
 
 	sw_jeita = &info->sw_jeita;
 	sw_jeita->pre_sm = sw_jeita->sm;
@@ -749,7 +1109,7 @@ void do_sw_jeita_state_machine(struct mtk_charger *info)
 
 		sw_jeita->sm = TEMP_ABOVE_T4;
 		sw_jeita->charging = false;
-	} else if (info->battery_temp > info->data.temp_t3_thres) {
+	} else if (info->battery_temp >= info->data.temp_t3_thres) {
 		/* control 45 degree to normal behavior */
 		if ((sw_jeita->sm == TEMP_ABOVE_T4)
 		    && (info->battery_temp
@@ -787,15 +1147,17 @@ void do_sw_jeita_state_machine(struct mtk_charger *info)
 			<= info->data.temp_t1_thres_plus_x_degree)) {
 			if (sw_jeita->sm == TEMP_T0_TO_T1) {
 				chr_err("[SW_JEITA] Battery Temperature between %d and %d !!\n",
-					info->data.temp_t1_thres_plus_x_degree,
-					info->data.temp_t2_thres);
+					info->data.temp_t1_thres,
+					info->data.temp_t1_thres_plus_x_degree);
 			}
+			#if 0
 			if (sw_jeita->sm == TEMP_BELOW_T0) {
 				chr_err("[SW_JEITA] Battery Temperature between %d and %d,not allow charging yet!!\n",
 					info->data.temp_t1_thres,
 					info->data.temp_t1_thres_plus_x_degree);
 				sw_jeita->charging = false;
 			}
+			#endif
 		} else {
 			chr_err("[SW_JEITA] Battery Temperature between %d and %d !!\n",
 				info->data.temp_t1_thres,
@@ -828,28 +1190,66 @@ void do_sw_jeita_state_machine(struct mtk_charger *info)
 
 	/* set CV after temperature changed */
 	/* In normal range, we adjust CV dynamically */
-	if (sw_jeita->sm != TEMP_T2_TO_T3) {
-		if (sw_jeita->sm == TEMP_ABOVE_T4)
-			sw_jeita->cv = info->data.jeita_temp_above_t4_cv;
-		else if (sw_jeita->sm == TEMP_T3_TO_T4)
-			sw_jeita->cv = info->data.jeita_temp_t3_to_t4_cv;
-		else if (sw_jeita->sm == TEMP_T2_TO_T3)
-			sw_jeita->cv = 0;
-		else if (sw_jeita->sm == TEMP_T1_TO_T2)
-			sw_jeita->cv = info->data.jeita_temp_t1_to_t2_cv;
-		else if (sw_jeita->sm == TEMP_T0_TO_T1)
-			sw_jeita->cv = info->data.jeita_temp_t0_to_t1_cv;
-		else if (sw_jeita->sm == TEMP_BELOW_T0)
-			sw_jeita->cv = info->data.jeita_temp_below_t0_cv;
-		else
-			sw_jeita->cv = info->data.battery_cv;
-	} else {
-		sw_jeita->cv = 0;
+	if (sw_jeita->sm == TEMP_ABOVE_T4) {
+		sw_jeita->cv = info->data.jeita_temp_above_t4_cv;
+		sw_jeita->cc = info->data.jeita_temp_above_t4_cc;
+	}
+	else if (sw_jeita->sm == TEMP_T3_TO_T4) {
+		sw_jeita->cv = info->data.jeita_temp_t3_to_t4_cv;
+		sw_jeita->cc = info->data.jeita_temp_t3_to_t4_cc;
+	}
+	else if (sw_jeita->sm == TEMP_T2_TO_T3) {
+		sw_jeita->cv = info->data.jeita_temp_t2_to_t3_cv;
+		sw_jeita->cc = info->data.jeita_temp_t2_to_t3_cc;
+	}
+	else if (sw_jeita->sm == TEMP_T1_TO_T2) {
+		sw_jeita->cv = info->data.jeita_temp_t1_to_t2_cv;
+		sw_jeita->cc = info->data.jeita_temp_t1_to_t2_cc;
+	}
+	else if (sw_jeita->sm == TEMP_T0_TO_T1) {
+		sw_jeita->cv = info->data.jeita_temp_t0_to_t1_cv;
+		sw_jeita->cc = info->data.jeita_temp_t0_to_t1_cc;
+	}
+	else if (sw_jeita->sm == TEMP_BELOW_T0) {
+		sw_jeita->cv = info->data.jeita_temp_below_t0_cv;
+		sw_jeita->cc = info->data.jeita_temp_below_t0_cc;
+	}
+	else {
+		sw_jeita->cv = info->data.battery_cv;
+		sw_jeita->cc = info->data.usb_charger_current;
 	}
 
-	chr_err("[SW_JEITA]preState:%d newState:%d tmp:%d cv:%d\n",
+	if (info->ta_type == MTK_PD_CONNECT_PE_READY_SNK_APDO) {
+		if (sw_jeita->sm == TEMP_T3_TO_T4) {
+			sw_jeita->cc = APDO_CHARGER_T3_TO_T4_CURRENT;
+		}
+		else if (sw_jeita->sm == TEMP_T2_TO_T3) {
+			sw_jeita->cc = APDO_CHARGER_T2_TO_T3_CURRENT;
+		}
+	} else if ((info->ta_type == MTK_PD_CONNECT_PE_READY_SNK_PD30)
+		|| afc_get_is_connect(info)) {
+		if ((sw_jeita->sm == TEMP_T3_TO_T4) || (sw_jeita->sm == TEMP_T2_TO_T3)) {
+			sw_jeita->cc = FIX_PDO_CHARGER_CURRENT;
+		}
+	}
+
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+	cycle_fv = wt_set_batt_cycle_fv();
+	if ((cycle_fv != 0) && (sw_jeita->cv > cycle_fv)) {
+		sw_jeita->cv = cycle_fv;
+	}
+#endif
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	cycle_fv = wt_get_cv_by_cycle();
+	if ((cycle_fv != 0) && (sw_jeita->cv > cycle_fv)) {
+		sw_jeita->cv = cycle_fv;
+	}
+	g_cp_charging.cp_jeita_cc = sw_jeita->cc;
+	g_cp_charging.cp_jeita_cv = sw_jeita->cv;
+#endif
+	chr_err("[SW_JEITA]preState:%d newState:%d tmp:%d cv:%d cc:%d ta_type:%d\n",
 		sw_jeita->pre_sm, sw_jeita->sm, info->battery_temp,
-		sw_jeita->cv);
+		sw_jeita->cv, sw_jeita->cc, info->ta_type);
 }
 
 static int mtk_chgstat_notify(struct mtk_charger *info)
@@ -910,6 +1310,35 @@ static ssize_t sw_jeita_store(struct device *dev, struct device_attribute *attr,
 
 static DEVICE_ATTR_RW(sw_jeita);
 /* sw jeita end*/
+
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+static ssize_t show_ap_thermal(struct device *dev, struct device_attribute *attr,
+					       char *buf)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+
+	chr_err("%s: %d\n", __func__, pinfo->ap_temp);
+	return sprintf(buf, "%d\n", pinfo->ap_temp);
+}
+
+static ssize_t store_ap_thermal(struct device *dev, struct device_attribute *attr,
+						const char *buf, size_t size)
+{
+	struct mtk_charger *pinfo = dev->driver_data;
+	signed int temp;
+
+	if (kstrtoint(buf, 10, &temp) == 0) {
+		pinfo->ap_temp = temp;
+	} else {
+		chr_err("%s: format error!\n", __func__);
+	}
+	chr_err("%s: %d\n", __func__, pinfo->ap_temp);
+	return size;
+}
+
+static DEVICE_ATTR(ap_thermal, 0664, show_ap_thermal,
+		   store_ap_thermal);
+#endif
 
 static ssize_t sw_ovp_threshold_show(struct device *dev, struct device_attribute *attr,
 					       char *buf)
@@ -1811,6 +2240,8 @@ int smart_charging(struct mtk_charger *info)
 	return ret_value;
 }
 
+//N28 thermal bring up
+#if 0
 void sc_select_charging_current(struct mtk_charger *info, struct charger_data *pdata)
 {
 	if (info->bootmode == 4 || info->bootmode == 1
@@ -1862,6 +2293,7 @@ void sc_select_charging_current(struct mtk_charger *info, struct charger_data *p
 		pdata->charging_current_limit = info->sc.sc_ibat;
 	}
 }
+#endif
 
 void sc_init(struct smartcharging *sc)
 {
@@ -2502,6 +2934,415 @@ static void mtk_chg_get_tchg(struct mtk_charger *info)
 	}
 }
 
+static int mtkts_bts_get_hw_temp(void)
+{
+	struct thermal_zone_device *tz;
+	int temp = 0;
+	tz = thermal_zone_get_zone_by_name("mtktsAP");
+
+	if(!IS_ERR(tz)) {
+		thermal_zone_get_temp(tz, &temp);
+	} else {
+		temp = 30000;
+		pr_err("read mtktsAP fail\n");
+	}
+	return temp;
+}
+
+#ifdef CHARGING_THERMAL_ENABLE
+int get_lcm_off_thermal_level(int ap_temp, struct mtk_charger *info, struct sw_jeita_data *thermal_data)
+{
+	if (ap_temp >= info->data.ap_temp_t3_thres) { //46
+		chr_err("[AP_THERMAL] AP Over %d Temperature!!\n", info->data.ap_temp_t3_thres);
+
+		thermal_data->sm = TEMP_T3_TO_T4; //above T3
+	} else if (ap_temp >= info->data.ap_temp_t2_thres) { //42
+		if ((thermal_data->sm >= TEMP_T3_TO_T4)
+			&& (ap_temp >= info->data.ap_temp_t3_thres_minus_x_degree)) {
+			chr_err("[AP_THERMAL] AP Temperature between %d and %d!!\n",
+				info->data.ap_temp_t3_thres_minus_x_degree,
+				info->data.ap_temp_t3_thres);
+			thermal_data->sm = TEMP_T3_TO_T4;
+		} else {
+			chr_err("[AP_THERMAL] AP Temperature between %d and %d !!\n",
+				info->data.ap_temp_t2_thres,
+				info->data.ap_temp_t3_thres_minus_x_degree);
+
+			thermal_data->sm = TEMP_T2_TO_T3;
+		}
+	} else if (ap_temp >= info->data.ap_temp_t1_thres) { //38
+		if ((thermal_data->sm >= TEMP_T2_TO_T3)
+			&& (ap_temp >= info->data.ap_temp_t2_thres_minus_x_degree)){
+			chr_err("[AP_THERMAL] AP Temperature between %d and %d!!\n",
+				info->data.ap_temp_t2_thres_minus_x_degree,
+				info->data.ap_temp_t2_thres);
+			thermal_data->sm = TEMP_T2_TO_T3;
+		} else {
+			chr_err("[AP_THERMAL] AP Temperature between %d and %d !!\n",
+				info->data.ap_temp_t1_thres,
+				info->data.ap_temp_t2_thres_minus_x_degree);
+			thermal_data->sm = TEMP_T1_TO_T2;
+		}
+	} else if (ap_temp >= info->data.ap_temp_t0_thres) { //36
+		if ((thermal_data->sm >= TEMP_T1_TO_T2)
+			&& (ap_temp >= info->data.ap_temp_t1_thres_minus_x_degree)){
+			chr_err("[AP_THERMAL] AP Temperature between %d and %d!!\n",
+				info->data.ap_temp_t1_thres_minus_x_degree,
+				info->data.ap_temp_t1_thres);
+			thermal_data->sm = TEMP_T1_TO_T2;
+		} else {
+			chr_err("[AP_THERMAL] AP Temperature between %d and %d !!\n",
+				info->data.ap_temp_t0_thres,
+				info->data.ap_temp_t1_thres_minus_x_degree);
+			thermal_data->sm = TEMP_T0_TO_T1;
+		}
+	} else {
+		if ((thermal_data->sm >= TEMP_T0_TO_T1)
+			&& (ap_temp >= info->data.ap_temp_t0_thres_minus_x_degree)) {
+			chr_err("[AP_THERMAL] AP Temperature between %d and %d !!\n",
+				info->data.ap_temp_t0_thres_minus_x_degree,
+				info->data.ap_temp_t0_thres);
+			thermal_data->sm = TEMP_T0_TO_T1;
+		} else {
+			chr_err("[AP_THERMAL] AP below Temperature(%d) !!\n",
+				info->data.ap_temp_t0_thres);
+			thermal_data->sm = TEMP_BELOW_T0;
+		}
+	}
+
+	return thermal_data->sm;
+}
+
+#ifdef CONFIG_N28_CHARGER_PRIVATE
+int get_lcm_off_thermal_level_of_cp(int ap_temp, struct mtk_charger *info, struct sw_jeita_data *thermal_data)
+{
+	if (ap_temp >= info->data.ap_temp_t4_cp_thres) { //48
+		chr_err("[AP_THERMAL_CP] AP Over %d Temperature!!\n", info->data.ap_temp_t4_cp_thres);
+
+		thermal_data->sm = TEMP_ABOVE_T4;
+	} else if (ap_temp >= info->data.ap_temp_t3_cp_thres) { //45
+		if ((thermal_data->sm == TEMP_ABOVE_T4)
+			&& (ap_temp >= info->data.ap_temp_t4_cp_thres_minus_x_degree)) {
+			chr_err("[AP_THERMAL_CP] AP Temperature between %d and %d!!\n",
+			info->data.ap_temp_t4_cp_thres_minus_x_degree,
+			info->data.ap_temp_t4_cp_thres);
+		} else {
+			chr_err("[AP_THERMAL_CP] AP Temperature between %d and %d !!\n",
+			info->data.ap_temp_t3_cp_thres,
+			info->data.ap_temp_t4_cp_thres_minus_x_degree);
+
+			thermal_data->sm = TEMP_T3_TO_T4;
+		}
+	} else if (ap_temp >= info->data.ap_temp_t2_cp_thres) { //39
+		if ((thermal_data->sm >= TEMP_T3_TO_T4)
+			&& (ap_temp >= info->data.ap_temp_t3_cp_thres_minus_x_degree)) {
+			chr_err("[AP_THERMAL_CP] AP Temperature between %d and %d!!\n",
+				info->data.ap_temp_t3_cp_thres_minus_x_degree,
+				info->data.ap_temp_t3_thres);
+			thermal_data->sm = TEMP_T3_TO_T4;
+		} else {
+			chr_err("[AP_THERMAL_CP] AP Temperature between %d and %d !!\n",
+				info->data.ap_temp_t2_cp_thres,
+				info->data.ap_temp_t3_cp_thres_minus_x_degree);
+
+			thermal_data->sm = TEMP_T2_TO_T3;
+		}
+	} else if (ap_temp >= info->data.ap_temp_t1_cp_thres) { //37
+		if ((thermal_data->sm >= TEMP_T2_TO_T3)
+			&& (ap_temp >= info->data.ap_temp_t2_cp_thres_minus_x_degree)){
+			chr_err("[AP_THERMAL_CP] AP Temperature between %d and %d!!\n",
+				info->data.ap_temp_t2_cp_thres_minus_x_degree,
+				info->data.ap_temp_t2_thres);
+			thermal_data->sm = TEMP_T2_TO_T3;
+		} else {
+			chr_err("[AP_THERMAL_CP] AP Temperature between %d and %d !!\n",
+				info->data.ap_temp_t1_cp_thres,
+				info->data.ap_temp_t2_cp_thres_minus_x_degree);
+			thermal_data->sm = TEMP_T1_TO_T2;
+		}
+	} else if (ap_temp >= info->data.ap_temp_t0_cp_thres) { //35
+		if ((thermal_data->sm >= TEMP_T1_TO_T2)
+			&& (ap_temp >= info->data.ap_temp_t1_cp_thres_minus_x_degree)){
+			chr_err("[AP_THERMAL_CP] AP Temperature between %d and %d!!\n",
+				info->data.ap_temp_t1_cp_thres_minus_x_degree,
+				info->data.ap_temp_t1_thres);
+			thermal_data->sm = TEMP_T1_TO_T2;
+		} else {
+			chr_err("[AP_THERMAL_CP] AP Temperature between %d and %d !!\n",
+				info->data.ap_temp_t0_cp_thres,
+				info->data.ap_temp_t1_cp_thres_minus_x_degree);
+			thermal_data->sm = TEMP_T0_TO_T1;
+		}
+	} else {
+		if ((thermal_data->sm >= TEMP_T0_TO_T1)
+			&& (ap_temp >= info->data.ap_temp_t0_cp_thres_minus_x_degree)) {
+			chr_err("[AP_THERMAL_CP] AP Temperature between %d and %d !!\n",
+				info->data.ap_temp_t0_cp_thres_minus_x_degree,
+				info->data.ap_temp_t0_cp_thres);
+			thermal_data->sm = TEMP_T0_TO_T1;
+		} else {
+			chr_err("[AP_THERMAL_CP] AP below Temperature(%d) !!\n",
+				info->data.ap_temp_t0_cp_thres);
+			thermal_data->sm = TEMP_BELOW_T0;
+		}
+	}
+
+	return thermal_data->sm;
+}
+#endif
+
+void ap_thermal_machine(struct mtk_charger *info)
+{
+	struct sw_jeita_data *thermal_data;
+	struct charger_data *pdata = &info->chg_data[CHG1_SETTING];
+	int ap_temp;
+	u32 boot_mode = info->bootmode;
+
+	/* 8 = KERNEL_POWER_OFF_CHARGING_BOOT */
+	/* 9 = LOW_POWER_OFF_CHARGING_BOOT */
+	if((8 == boot_mode) || (9 == boot_mode)) {
+		lcmoff_switch(info, 0);
+		chr_err("[AP_THERMAL]lcmoff_switch off!!\n");
+	}
+
+	if(info->ap_temp != 0xffff) {
+		ap_temp = info->ap_temp;
+	} else {
+		ap_temp = mtkts_bts_get_hw_temp();
+		ap_temp = ap_temp / 1000;
+	}
+
+	chr_err("[AP_THERMAL]: lcmonff=%d, ap_temp=%d\n", info->lcmoff, ap_temp);
+
+	thermal_data = &info->ap_thermal_data;
+	thermal_data->pre_sm = thermal_data->sm;
+
+	if (info->lcmoff == 1) {
+#ifdef CONFIG_N28_CHARGER_PRIVATE
+	if (adapter_is_support_pd_pps(info) && !(g_cp_charging.cp_chg_status & CP_EXIT))
+		thermal_data->sm = get_lcm_off_thermal_level_of_cp(ap_temp, info, thermal_data);
+	else
+		thermal_data->sm = get_lcm_off_thermal_level(ap_temp, info, thermal_data);
+#else //including W2
+	thermal_data->sm = get_lcm_off_thermal_level(ap_temp, info, thermal_data);
+#endif
+	} else {
+		if (ap_temp >= info->data.ap_temp_lcmon_t4) {  //45
+			chr_err("[AP_THERMAL] AP Over %d Temperature!!\n", info->data.ap_temp_lcmon_t4);
+
+			thermal_data->sm = TEMP_ABOVE_T4; //above T4
+		} else if (ap_temp >= info->data.ap_temp_lcmon_t3) { //43
+			if ((thermal_data->sm == TEMP_ABOVE_T4)
+				&& (ap_temp >= info->data.ap_temp_lcmon_t4_anti_shake)) {
+				chr_err("[AP_THERMAL] AP Temperature between %d and %d!!\n",
+					info->data.ap_temp_lcmon_t4_anti_shake,
+					info->data.ap_temp_lcmon_t4);
+			} else {
+				chr_err("[AP_THERMAL] AP Temperature between %d and %d !!\n",
+					info->data.ap_temp_lcmon_t3,
+					info->data.ap_temp_lcmon_t4_anti_shake);
+
+				thermal_data->sm = TEMP_T3_TO_T4;
+			}
+		} else if (ap_temp >= info->data.ap_temp_lcmon_t2) { //42
+			if ((thermal_data->sm >= TEMP_T3_TO_T4)
+				&& (ap_temp >= info->data.ap_temp_lcmon_t3_anti_shake)) {
+				chr_err("[AP_THERMAL] AP Temperature between %d and %d!!\n",
+					info->data.ap_temp_lcmon_t3_anti_shake,
+					info->data.ap_temp_lcmon_t3);
+				thermal_data->sm = TEMP_T3_TO_T4;
+			} else {
+				chr_err("[AP_THERMAL] AP Temperature between %d and %d !!\n",
+					info->data.ap_temp_lcmon_t2,
+					info->data.ap_temp_lcmon_t3_anti_shake);
+
+				thermal_data->sm = TEMP_T2_TO_T3;
+			}
+		} else if (ap_temp >= info->data.ap_temp_lcmon_t1) { //41
+			if ((thermal_data->sm >= TEMP_T2_TO_T3)
+				&& (ap_temp >= info->data.ap_temp_lcmon_t2_anti_shake)){
+				chr_err("[AP_THERMAL] AP Temperature between %d and %d!!\n",
+					info->data.ap_temp_lcmon_t2_anti_shake,
+					info->data.ap_temp_lcmon_t2);
+				thermal_data->sm = TEMP_T2_TO_T3;
+			} else {
+				chr_err("[AP_THERMAL] AP Temperature between %d and %d !!\n",
+					info->data.ap_temp_lcmon_t1,
+					info->data.ap_temp_lcmon_t2_anti_shake);
+				thermal_data->sm = TEMP_T1_TO_T2;
+			}
+		} else if (ap_temp >= info->data.ap_temp_lcmon_t0) { //39
+			if ((thermal_data->sm >= TEMP_T1_TO_T2)
+				&& (ap_temp >= info->data.ap_temp_lcmon_t1_anti_shake)){
+				chr_err("[AP_THERMAL] AP Temperature between %d and %d!!\n",
+					info->data.ap_temp_lcmon_t1_anti_shake,
+					info->data.ap_temp_lcmon_t1);
+				thermal_data->sm = TEMP_T1_TO_T2;
+			} else {
+				chr_err("[AP_THERMAL] AP Temperature between %d and %d !!\n",
+					info->data.ap_temp_lcmon_t0,
+					info->data.ap_temp_lcmon_t1_anti_shake);
+				thermal_data->sm = TEMP_T0_TO_T1;
+			}
+		} else {
+			if ((thermal_data->sm >= TEMP_T0_TO_T1)
+				&& (ap_temp >= info->data.ap_temp_lcmon_t0_anti_shake)) {
+				chr_err("[AP_THERMAL] AP Temperature between %d and %d !!\n",
+					info->data.ap_temp_lcmon_t0_anti_shake,
+					info->data.ap_temp_lcmon_t0);
+				thermal_data->sm = TEMP_T0_TO_T1;
+			} else {
+				chr_err("[AP_THERMAL] AP below Temperature(%d) !!\n",
+					info->data.ap_temp_lcmon_t0);
+				thermal_data->sm = TEMP_BELOW_T0;
+			}
+		}
+	}
+	if(thermal_data->sm >= TEMP_MAX) {
+		thermal_data->sm = TEMP_MAX - 1;
+	}
+
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	if (info->lcmoff == 1) {
+		if (adapter_is_support_pd_pps(info) && !(g_cp_charging.cp_chg_status & CP_EXIT))
+			thermal_data->cc = info->data.lcd_off_cp_ibat[thermal_data->sm];
+		else
+			thermal_data->cc = info->data.lcd_off_ibat[thermal_data->sm];
+	} else {
+		thermal_data->cc = info->data.lcd_on_ibat[thermal_data->sm];
+		switch(thermal_data->sm) {
+		case TEMP_T1_TO_T2:
+		case TEMP_T0_TO_T1:
+		case TEMP_BELOW_T0:
+			if (info->battery_temp > TEMP_T1_THRES_PLUS_X_DEGREE &&
+				info->enable_hv_charging == true) {
+				g_cp_charging.cp_chg_status &= ~CP_EXIT;
+			} else {
+				g_cp_charging.cp_chg_status |= CP_EXIT;
+				g_cp_charging.cp_chg_status |= CP_REENTER;
+			}
+			break;
+		case TEMP_T2_TO_T3:
+		case TEMP_T3_TO_T4:
+		case TEMP_ABOVE_T4:
+		default:
+			g_cp_charging.cp_chg_status |= CP_EXIT;
+			g_cp_charging.cp_chg_status |= CP_REENTER;
+			break;
+		}
+	}
+	g_cp_charging.cp_therm_cc = thermal_data->cc;
+
+	if (adapter_is_support_pd_pps(info)) {
+		if (info->lcmoff == 1) {
+			chr_err("enable_hv_charging=%d, ap_temp=%d, battery_temp=%d \n",
+				info->enable_hv_charging, ap_temp, info->battery_temp);
+			if (info->enable_hv_charging == true && //set hv_disable
+				ap_temp <= AP_TEMP_T4_CP_THRES && //AP temp higher than 48 degree
+				info->battery_temp > TEMP_T1_THRES_PLUS_X_DEGREE) { //batt temp lower than 5 degree
+				g_cp_charging.cp_chg_status &= ~CP_EXIT;
+			} else {
+				g_cp_charging.cp_chg_status |= CP_EXIT;
+				g_cp_charging.cp_chg_status |= CP_REENTER;
+				chr_err("lcd is off temp higher than 48 exit CP charging\n");
+			}
+		}
+		chr_err("CP_REENTER=%d,CP_DONE=%d,CP_EXIT=%d\n", g_cp_charging.cp_chg_status & CP_EXIT,
+			g_cp_charging.cp_chg_status & CP_DONE, g_cp_charging.cp_chg_status & CP_REENTER);
+
+		if (!info->disable_quick_charge
+			&& !(g_cp_charging.cp_chg_status & CP_EXIT)
+			&& !(g_cp_charging.cp_chg_status & CP_DONE)) {
+			if (g_cp_charging.cp_chg_status & CP_REENTER) {
+				g_cp_charging.cp_chg_status &= ~CP_REENTER;
+				if (__pdpm != NULL) {
+					cancel_work_sync(&__pdpm->usb_psy_change_work);
+					schedule_work(&__pdpm->usb_psy_change_work);
+					chr_err("CP Reenter!\n");
+				}
+			}
+			pdata->input_current_limit = 100000; /* 100mA */
+			if (info->is_enable_term) {
+				chr_err("disable buck charge term\n");
+				charger_dev_set_enable_term(info->chg1_dev, false);
+				info->is_enable_term = false;
+			}
+		}
+
+		if (!info->is_enable_term) {
+			if ((g_cp_charging.cp_chg_status & CP_EXIT)
+				|| (g_cp_charging.cp_chg_status & CP_DONE)
+				|| info->disable_quick_charge) {
+				chr_err("enable buck charge term\n");
+				charger_dev_set_enable_term(info->chg1_dev, true);
+				info->is_enable_term = true;
+			}
+		}
+	}
+#else //including W2
+	if (info->lcmoff == 1) {
+		thermal_data->cc = info->data.lcd_off_ibat[thermal_data->sm];
+	} else {
+		thermal_data->cc = info->data.lcd_on_ibat[thermal_data->sm];
+	}
+#endif
+
+	chr_err("[AP_THERMAL]lcd is %s!! preState:%d newState:%d tmp:%d cc:%d\n",
+			(info->lcmoff == 1) ? "off" : "on", thermal_data->pre_sm,
+			thermal_data->sm, ap_temp, thermal_data->cc);
+}
+EXPORT_SYMBOL_GPL(ap_thermal_machine);
+#endif
+
+#ifdef CHARGING_15W_THERMAL_ENABLE
+void adjust_15w_ap_thermal_current(struct mtk_charger *info)
+{
+	u32 boot_mode = info->bootmode;
+	struct charger_data *pdata = &info->chg_data[CHG1_SETTING];
+	int ta_type = MTK_CAP_TYPE_UNKNOWN;
+
+	/* 8 = KERNEL_POWER_OFF_CHARGING_BOOT */
+	/* 9 = LOW_POWER_OFF_CHARGING_BOOT */
+	if((8 == boot_mode) || (9 == boot_mode)) {
+		lcmoff_switch(info, 1);
+		chr_err("[AP_THERMAL]lcmoff_switch on!!\n");
+	}
+
+	ta_type = adapter_dev_get_property(info->select_adapter, CAP_TYPE);
+	if ((info->lcmoff == 1)
+		&& ((ta_type == MTK_PD)
+		|| afc_get_is_connect(info))) {
+		if (atomic_read(&info->thermal_current_update)) {
+			atomic_set(&info->thermal_current_update, 0);
+			if (pdata->thermal_charging_current_limit >=
+				THERMAL_CURRENT_LCMOFF_T0) {
+				pdata->thermal_charging_current_limit =
+					THERMAL_15W_CURRENT_LCMOFF_T0;
+			} else if (pdata->thermal_charging_current_limit >=
+				THERMAL_CURRENT_LCMOFF_T3) {
+				pdata->thermal_charging_current_limit =
+					THERMAL_15W_CURRENT_LCMOFF_T3;
+			} else if (pdata->thermal_charging_current_limit >=
+				THERMAL_CURRENT_LCMOFF_T4) {
+				pdata->thermal_charging_current_limit =
+					THERMAL_15W_CURRENT_LCMOFF_T4;
+			}
+		} else {
+			//do nothing, maintain thermal_charging_current_limit
+		}
+	} else {
+		pdata->thermal_charging_current_limit =
+			info->old_thermal_charging_current_limit;
+	}
+
+	chr_err("ADJUST_15W_THERMAL:lcd is %s, oldcc:%d newcc:%d update:%d\n",
+			(info->lcmoff == 1) ? "off" : "on",
+			info->old_thermal_charging_current_limit,
+			pdata->thermal_charging_current_limit,
+			atomic_read(&info->thermal_current_update));
+}
+#endif
+
 static void charger_check_status(struct mtk_charger *info)
 {
 	bool charging = true;
@@ -2572,7 +3413,9 @@ static void charger_check_status(struct mtk_charger *info)
 			}
 		}
 	}
-
+#ifdef CHARGING_15W_THERMAL_ENABLE
+	adjust_15w_ap_thermal_current(info);
+#endif
 	mtk_chg_get_tchg(info);
 
 	if (!mtk_chg_check_vbus(info)) {
@@ -2874,20 +3717,21 @@ static int mtk_charger_plug_out(struct mtk_charger *info)
 	int i;
 
 	chr_err("%s\n", __func__);
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	info->can_charging = false;
+	info->disable_charger = true;
+	g_cp_charging.cp_chg_status = 0;
+#endif
 	info->chr_type = POWER_SUPPLY_TYPE_UNKNOWN;
 	info->charger_thread_polling = false;
 	info->dpdmov_stat = false;
 	info->lst_dpdmov_stat = false;
-	info->power_path_en = true;
-	info->en_power_path = true;
+	info->is_soc_100_in_charging = false;
+	info->is_basic_discharge = false;
 
-	pdata1->usb_input_current_limit = -1;
-	pdata1->pd_input_current_limit = -1;
 	pdata1->disable_charging_count = 0;
 	pdata1->input_current_limit_by_aicl = -1;
 	pdata2->disable_charging_count = 0;
-	if (pdata1->thermal_input_current_limit == -1)
-		pdata1->input_current_limit = 15000;
 
 	notify.evt = EVT_PLUG_OUT;
 	notify.value = 0;
@@ -2896,11 +3740,17 @@ static int mtk_charger_plug_out(struct mtk_charger *info)
 		chg_alg_notifier_call(alg, &notify);
 		chg_alg_plugout_reset(alg);
 	}
+
+#ifdef CONFIG_AFC_CHARGER
+	afc_plugout_reset(info);
+#endif
 	memset(&info->sc.data, 0, sizeof(struct scd_cmd_param_t_1));
 	charger_dev_set_input_current(info->chg1_dev, 100000);
 	charger_dev_set_mivr(info->chg1_dev, info->data.min_charger_voltage);
 	charger_dev_plug_out(info->chg1_dev);
 	mtk_charger_force_disable_power_path(info, CHG1_SETTING, true);
+
+	atomic_set(&info->batt_full_discharge, 0);
 
 	if (info->enable_vbat_mon)
 		charger_dev_enable_6pin_battery_charging(info->chg1_dev, false);
@@ -2924,6 +3774,7 @@ static int mtk_charger_plug_in(struct mtk_charger *info,
 	info->charger_thread_polling = true;
 
 	info->can_charging = true;
+	info->disable_charger = false;
 	//info->enable_dynamic_cv = true;
 	info->safety_timeout = false;
 	info->vbusov_stat = false;
@@ -2960,6 +3811,8 @@ static bool mtk_is_charger_on(struct mtk_charger *info)
 	if (chr_type == POWER_SUPPLY_TYPE_UNKNOWN) {
 		if (info->chr_type != POWER_SUPPLY_TYPE_UNKNOWN) {
 			mtk_charger_plug_out(info);
+			if (batt_slate_mode == 2) //Bug773947,churui1.wt,set mode 2 for batt_slate_mode node
+				batt_slate_mode = 0;
 			mutex_lock(&info->cable_out_lock);
 			info->cable_out_cnt = 0;
 			mutex_unlock(&info->cable_out_lock);
@@ -3005,12 +3858,15 @@ static void kpoc_power_off_check(struct mtk_charger *info)
 	unsigned int boot_mode = info->bootmode;
 	int vbus = 0;
 	int counter = 0;
+#if IS_ENABLED(CONFIG_DRV_SAMSUNG)
+	return;
+#endif
 	/* 8 = KERNEL_POWER_OFF_CHARGING_BOOT */
 	/* 9 = LOW_POWER_OFF_CHARGING_BOOT */
 	if (boot_mode == 8 || boot_mode == 9) {
 		vbus = get_vbus(info);
 		if (vbus >= 0 && vbus < 2500 && !mtk_is_charger_on(info) &&
-			!info->ta_hardreset) {
+			!info->ta_hardreset && !is_charger_exist(info)) {
 			chr_err("Unplug Charger/USB in KPOC mode, vbus=%d, shutdown\n", vbus);
 			while (1) {
 				if (counter >= 20000) {
@@ -3088,6 +3944,265 @@ static char *dump_charger_type(int chg_type, int usb_type)
 	}
 }
 
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+/*BLOCKING_NOTIFIER_HEAD*/
+static BLOCKING_NOTIFIER_HEAD(charger_notifier);
+
+int register_mtk_battery_notifier(struct notifier_block *nb)
+{
+	return blocking_notifier_chain_register(&charger_notifier, nb);
+}
+EXPORT_SYMBOL_GPL(register_mtk_battery_notifier);
+
+void unre_mtk_battery_notifier(struct notifier_block *nb)
+{
+	blocking_notifier_chain_unregister(&charger_notifier, nb);
+}
+EXPORT_SYMBOL_GPL(unre_mtk_battery_notifier);
+
+void set_batt_slate_mode(int *en)
+{
+	blocking_notifier_call_chain(&charger_notifier, 0, en);
+}
+EXPORT_SYMBOL_GPL(set_batt_slate_mode);
+
+int batt_slate_mode_control(struct notifier_block *nb, unsigned long event, void *v)
+{
+	struct mtk_charger *info = container_of(nb, struct mtk_charger, charger_nb);
+	static int slate_mode_status = 0;
+
+	if (info == NULL) {
+		chr_err("[%s]mtk_charge info is NULL\n", __func__);
+		return NOTIFY_DONE;
+	}
+
+	if (batt_slate_mode && (info->disable_charger == false) && batt_slate_mode != 3) {
+		slate_mode_status |= 2;
+		charger_dev_enable_hz(info->chg1_dev, 1);
+		_mtk_enable_charging(info, 0);
+		//mtk_charger_plug_out(info);
+		if (info->psy1 != NULL) {
+			power_supply_changed(info->psy1);
+		}
+		chr_err("batt_slate_mode_control:disable charging\n");
+	} else if((slate_mode_status & 2) && info->disable_charger && (batt_slate_mode == 0)) {
+		slate_mode_status &= ~2;
+		charger_dev_enable_hz(info->chg1_dev, 0);
+		_mtk_enable_charging(info, 1);
+		//mtk_charger_plug_in(info, info->chr_type);
+		if (info->psy1 != NULL) {
+			power_supply_changed(info->psy1);
+		}
+		chr_err("batt_slate_mode_control:enable charging\n");
+	} else {
+		chr_err("%s:%d.do no thing\n", __func__,info->disable_charger);
+	}
+
+	return NOTIFY_DONE;
+}
+
+static void ato_charger_limit_soc(struct mtk_charger *info, int min, int max)
+{
+	int limit_soc;
+
+	limit_soc = get_uisoc(info);
+	chr_err("limit_soc:%d,disable_chg=%d\n",limit_soc, info->disable_charger);
+
+	if ((limit_soc >= max) && (info->disable_charger == false)) {
+		charger_dev_enable_hz(info->chg1_dev, 1);
+		_mtk_enable_charging(info, 0);
+		chr_err("ato_charger_limit_soc:disable charging\n");
+	}
+
+	if ((limit_soc <= min) && info->disable_charger && (batt_slate_mode == 0)) {
+		charger_dev_enable_hz(info->chg1_dev, 0);
+		_mtk_enable_charging(info, 1);
+		chr_err("ato_charger_limit_soc:enable charging\n");
+	}
+}
+#endif
+
+#if defined (ONEUI_6P1_CHG_PROTECION_ENABLE)
+int wt_batt_full_capacity_check_for_cp(void)
+{
+	int uisoc = 0;
+	bool is_charger_on = false;
+	int batt_full_capacity = 100;
+	int batt_mode = 0;
+	struct power_supply *chg_psy = NULL;
+	struct mtk_charger *info = NULL;
+
+	chg_psy = power_supply_get_by_name("mtk-master-charger");
+	if (chg_psy == NULL || IS_ERR(chg_psy)) {
+		chr_err("%s Couldn't get chg_psy\n", __func__);
+		return -EINVAL;
+	}
+	info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
+	if (info == NULL){
+		chr_err("%s Couldn't getdrvdata\n", __func__);
+		return -EINVAL;
+	}
+
+	batt_mode = info->batt_full_capacity;
+	if ((batt_mode == POWER_SUPPLY_CAPACITY_85_OPTION)
+		|| (batt_mode == POWER_SUPPLY_CAPACITY_85_OFFCHARGING)) {
+		batt_full_capacity = 85;
+	} else if ((batt_mode == POWER_SUPPLY_CAPACITY_90_OPTION)
+		|| (batt_mode == POWER_SUPPLY_CAPACITY_90_OFFCHARGING)) {
+		batt_full_capacity = 90;
+	} else if ((batt_mode == POWER_SUPPLY_CAPACITY_95_OPTION)
+		|| (batt_mode == POWER_SUPPLY_CAPACITY_95_OFFCHARGING)) {
+		batt_full_capacity = 95;
+	} else if (batt_mode > POWER_SUPPLY_CAPACITY_100) {
+		batt_full_capacity = 80;
+	}
+
+	uisoc = get_uisoc(info);
+	is_charger_on = mtk_is_charger_on(info);
+	chr_err("batt_full_capacity %d,%d,%d\n",is_charger_on,uisoc,batt_full_capacity);
+	if (batt_full_capacity != 100) {
+		if ((uisoc >= batt_full_capacity)
+			&& (is_charger_on == true)) {
+			chr_err("%s disable charging\n", __func__);
+			return -1;
+		}
+		return 0;
+	}
+	return 0;
+}
+EXPORT_SYMBOL_GPL(wt_batt_full_capacity_check_for_cp);
+
+void wt_batt_full_capacity_check(struct mtk_charger *info)
+{
+	int uisoc = 0;
+	bool is_charger_on = false;
+	//struct switch_charging_alg_data *swchgalg = info->algorithm_data;
+	int batt_full_capacity = 100;
+	static int old_batt_full_capacity = 100;
+	int batt_mode = info->batt_full_capacity;
+	static int old_uisoc = 0;
+	int input_current_limit = USB_CHARGER_CURRENT;
+
+	if ((batt_mode == POWER_SUPPLY_CAPACITY_85_OPTION)
+		|| (batt_mode == POWER_SUPPLY_CAPACITY_85_OFFCHARGING)) {
+		batt_full_capacity = 85;
+	} else if ((batt_mode == POWER_SUPPLY_CAPACITY_90_OPTION)
+		|| (batt_mode == POWER_SUPPLY_CAPACITY_90_OFFCHARGING)) {
+		batt_full_capacity = 90;
+	} else if ((batt_mode == POWER_SUPPLY_CAPACITY_95_OPTION)
+		|| (batt_mode == POWER_SUPPLY_CAPACITY_95_OFFCHARGING)) {
+		batt_full_capacity = 95;
+	} else if (batt_mode > POWER_SUPPLY_CAPACITY_100) {
+		batt_full_capacity = 80;
+	}
+
+	uisoc = get_uisoc(info);
+	is_charger_on = mtk_is_charger_on(info);
+
+	//+P240803-01757, liwei19@wt, modify 20240807, Update notification after charging status change
+	if (batt_full_capacity != 100) {
+		if (!atomic_read(&info->batt_full_discharge)
+			&& (uisoc >= batt_full_capacity)
+			&& (is_charger_on == true)) {
+			if(batt_mode == POWER_SUPPLY_CAPACITY_80_HIGHSOC)
+			{
+				charger_dev_enable_hz(info->chg1_dev, 1);
+				pr_err("80_HIGHSOC set hiz charger_dev_enable_hz = 1\n");
+			} else {
+				charger_dev_enable_hz(info->chg1_dev, 0);
+				pr_err("NOT 80_HIGHSOC not set hiz, hz = 0\n");
+			}
+
+			_mtk_enable_charging(info, 0);
+			atomic_set(&info->batt_full_discharge, 1);
+			if (info->chr_type == POWER_SUPPLY_TYPE_USB) {
+				input_current_limit = USB_CHARGER_CURRENT;
+			} else {
+				input_current_limit = CHARGING_PROTECT_INPUT_CURRENT;
+			}
+			charger_dev_set_input_current(info->chg1_dev, input_current_limit);
+			if (info->psy1 != NULL) {
+				power_supply_changed(info->psy1);
+			}
+			chr_err("batt_full_capacity_check:disable charging\n");
+		} else if (atomic_read(&info->batt_full_discharge)
+			&& ((uisoc <= (batt_full_capacity - 2))
+			|| ((old_batt_full_capacity < batt_full_capacity)
+			&& (uisoc <= (batt_full_capacity - 1))))
+			&& (is_charger_on == true)
+			&& (info->sw_jeita.charging == true)) {
+			if(batt_mode == POWER_SUPPLY_CAPACITY_80_HIGHSOC)
+			{
+				charger_dev_enable_hz(info->chg1_dev, 0);
+				pr_err("80_HIGHSOC exit hiz, hz = 0\n");
+			} else {
+				charger_dev_enable_hz(info->chg1_dev, 0);
+				pr_err("NOT 80_HIGHSOC not set hiz, hz = 0\n");
+			}
+
+			_mtk_enable_charging(info, 1);
+			atomic_set(&info->batt_full_discharge, 0);
+			if (info->psy1 != NULL) {
+				power_supply_changed(info->psy1);
+			}
+			chr_err("batt_full_capacity_check:enable charging\n");
+		}
+	} else {
+	 	if ((is_charger_on == true) && (info->sw_jeita.charging == true) && (info->disable_charger == true) &&
+			(batt_slate_mode == 0) && (batt_store_mode == 0) && (batt_mode == POWER_SUPPLY_CAPACITY_100)
+			&& (!info->cmd_discharging)
+			&& (atomic_read(&info->batt_full_discharge) || (info->is_basic_discharge
+			&& (info->batt_soc_rechg == 0)))) {
+			//liwei19@wt, modify 20240829, Resolve stop_charge not working
+			charger_dev_enable_hz(info->chg1_dev, 0);
+			_mtk_enable_charging(info, 1);
+			atomic_set(&info->batt_full_discharge, 0);
+			info->is_basic_discharge = false;
+			if (info->psy1 != NULL) {
+				power_supply_changed(info->psy1);
+			}
+			chr_err("FULL_CAP relieve 100!!!\n");
+		}
+	}
+
+	if ((info->batt_soc_rechg == 1) && (batt_mode == POWER_SUPPLY_CAPACITY_100) && (batt_full_capacity == 100)) {
+		if ((old_uisoc == 100) && (uisoc == 99)
+			&& is_charger_on && info->is_soc_100_in_charging) {
+			_mtk_enable_charging(info, 0);
+			info->is_basic_discharge = true;
+		}
+
+		if ((uisoc <= 95)
+			&& (info->is_chg_done
+			|| info->is_soc_100_in_charging)) {
+			//charger_dev_enable_hz(info->chg1_dev, 1);
+			_mtk_enable_charging(info, 0);
+			info->is_chg_done = false;
+			mdelay(20);
+			charger_dev_enable_hz(info->chg1_dev, 0);
+			_mtk_enable_charging(info, 1);
+			mdelay(50);
+			info->is_soc_100_in_charging = false;
+			info->is_basic_discharge = false;
+			atomic_set(&info->batt_full_discharge, 0);
+			if (info->psy1 != NULL) {
+				power_supply_changed(info->psy1);
+			}
+		}
+
+		old_uisoc = uisoc;
+	} else {
+		old_uisoc = 0;
+	}
+	old_batt_full_capacity = batt_full_capacity;
+	//-P240803-01757, liwei19@wt, modify 20240807, Update notification after charging status change
+	chr_err("batt_soc_rechg = %d,batt_mode = %d,chg_done = %d,uisoc = %d\n",
+		info->batt_soc_rechg, batt_mode, info->is_chg_done, uisoc);
+	chr_err("100_in_charging = %d,is_charger_on = %d, basic_discharge=%d\n",
+		info->is_soc_100_in_charging, is_charger_on, info->is_basic_discharge);
+}
+#endif
+
 static int charger_routine_thread(void *arg)
 {
 	struct mtk_charger *info = arg;
@@ -3100,6 +4215,7 @@ static int charger_routine_thread(void *arg)
 	int vbat_max = 0;
 	int cs_vbat, cs_ibat;
 	u32 chg_cv = 0;
+	int ap_temp = 0;
 
 	while (1) {
 		ret = wait_event_interruptible(info->wait_que,
@@ -3140,6 +4256,8 @@ static int charger_routine_thread(void *arg)
 		ret = charger_dev_get_adc(info->chg1_dev,
 			ADC_CHANNEL_VBAT, &vbat_min, &vbat_max);
 		ret = charger_dev_get_constant_voltage(info->chg1_dev, &chg_cv);
+		ap_temp = mtkts_bts_get_hw_temp();
+		ap_temp = ap_temp / 1000;
 
 		if (vbat_min != 0)
 			vbat_min = vbat_min / 1000;
@@ -3149,7 +4267,16 @@ static int charger_routine_thread(void *arg)
 		get_cs_side_battery_current(info, &cs_ibat);
 
 		is_charger_on = mtk_is_charger_on(info);
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+		if (is_charger_on && batt_store_mode) {
+			ato_charger_limit_soc(info, 60, 70);
+			charger_dev_set_charging_current(info->chg1_dev, 100000);
+			chr_err("store_mode soc control, uisoc: %d\n", get_uisoc(info));
+		}
 
+		if (is_charger_on)
+			batt_slate_mode_control(&info->charger_nb,0,NULL);
+#endif
 		if (info->charger_thread_polling == true)
 			mtk_charger_start_timer(info);
 
@@ -3158,6 +4285,11 @@ static int charger_routine_thread(void *arg)
 		charger_check_status(info);
 		mtk_check_ta_status(info);
 		kpoc_power_off_check(info);
+
+#if defined (ONEUI_6P1_CHG_PROTECION_ENABLE)
+		if (is_charger_on)
+			wt_batt_full_capacity_check(info);
+#endif
 
 		if (!info->cs_hw_disable)
 			chr_err("Vbat=%d vbat2=%d vbats=%d vbus:%d ibus:%d I=%d I2=%d T=%d uisoc:%d type:%s>%s idx:%d ta_stat:%d swchg_ibat:%d cv:%d cmd_pp:%d\n",
@@ -3174,7 +4306,7 @@ static int charger_routine_thread(void *arg)
 				dump_charger_type(get_charger_type(info), get_usb_type(info)), info->select_adapter_idx,
 				info->ta_status[info->select_adapter_idx], get_ibat(info), chg_cv, info->cmd_pp);
 		else
-			chr_err("Vbat=%d vbats=%d vbus:%d ibus:%d I=%d T=%d uisoc:%d type:%s>%s idx:%d ta_stat:%d swchg_ibat:%d cv:%d cmd_pp:%d\n",
+			chr_err("Vbat=%d vbats=%d vbus:%d ibus:%d I=%d T=%d uisoc:%d type:%s>%s idx:%d ta_stat:%d swchg_ibat:%d cv:%d cmd_pp:%d ap_temp:%d\n",
 				get_battery_voltage(info),
 				vbat_min,
 				get_vbus(info),
@@ -3184,7 +4316,7 @@ static int charger_routine_thread(void *arg)
 				get_uisoc(info),
 				dump_charger_type(info->chr_type, info->usb_type),
 				dump_charger_type(get_charger_type(info), get_usb_type(info)), info->select_adapter_idx,
-				info->ta_status[info->select_adapter_idx], get_ibat(info), chg_cv, info->cmd_pp);
+				info->ta_status[info->select_adapter_idx], get_ibat(info), chg_cv, info->cmd_pp, ap_temp);
 
 		if (is_disable_charger(info) == false &&
 			is_charger_on == true &&
@@ -3286,6 +4418,472 @@ static void mtk_charger_init_timer(struct mtk_charger *info)
 
 }
 
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+static int cc_ori_from_ctd = 0;
+void set_cc_orientation(int cc_ori)
+{
+	cc_ori_from_ctd = cc_ori;
+	printk("cc_ori_from_ctd = %d\n", cc_ori_from_ctd);
+}
+EXPORT_SYMBOL(set_cc_orientation);
+#else
+extern int tcpci_typec_cc_orientation;
+#endif
+static ssize_t typec_cc_orientation_show(struct device *dev, struct device_attribute *attr,
+					       char *buf)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct mtk_charger *pinfo = power_supply_get_drvdata(psy);
+
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+	pinfo->typec_cc_orientation = cc_ori_from_ctd;
+#else
+	pinfo->typec_cc_orientation = tcpci_typec_cc_orientation;
+#endif
+
+	chr_err("%s: %d\n", __func__, pinfo->typec_cc_orientation);
+	return sprintf(buf, "%d\n", pinfo->typec_cc_orientation);
+}
+
+static ssize_t typec_cc_orientation_store(struct device *dev, struct device_attribute *attr,
+						const char *buf, size_t size)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct mtk_charger *pinfo = power_supply_get_drvdata(psy);
+
+	signed int temp;
+
+	if (kstrtoint(buf, 10, &temp) == 0)
+		pinfo->typec_cc_orientation = temp;
+	else
+		chr_err("%s: format error!\n", __func__);
+	return size;
+}
+
+static DEVICE_ATTR_RW(typec_cc_orientation);
+
+static ssize_t pd_flag_show(struct device *dev, struct device_attribute *attr,
+					       char *buf)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct mtk_charger *pinfo = power_supply_get_drvdata(psy);
+
+	switch (pinfo->ta_type) {
+	case MTK_PD_CONNECT_PE_READY_SNK_PD30:
+	case MTK_PD_CONNECT_PE_READY_SNK_APDO:
+		pinfo->pd_flag = true;
+		break;
+	case MTK_PD_CONNECT_TYPEC_ONLY_SNK:
+	case MTK_PD_CONNECT_NONE:
+	case MTK_PD_CONNECT_PE_READY_SNK:
+		pinfo->pd_flag = false;
+		break;
+	}
+	chr_err("%s:ta_type=%d,pd_flag=%d\n", __func__, pinfo->ta_type, pinfo->pd_flag);
+	return sprintf(buf, "%d\n", pinfo->pd_flag);
+}
+
+static ssize_t pd_flag_store(struct device *dev, struct device_attribute *attr,
+						const char *buf, size_t size)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct mtk_charger *pinfo = power_supply_get_drvdata(psy);
+
+	signed int temp;
+
+	if (kstrtoint(buf, 10, &temp) == 0) {
+		if (temp == 0)
+			pinfo->pd_flag = false;
+		else
+			pinfo->pd_flag = true;
+
+	} else {
+		chr_err("%s: format error!\n", __func__);
+	}
+	return size;
+}
+static DEVICE_ATTR_RW(pd_flag);
+
+static ssize_t afc_flag_show(struct device *dev, struct device_attribute *attr,
+					       char *buf)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct mtk_charger *pinfo = power_supply_get_drvdata(psy);
+
+	if (afc_get_is_connect(pinfo) == true)
+		pinfo->afc_flag = true;
+	else
+		pinfo->afc_flag = false;
+
+	chr_err("%s: %d\n", __func__, pinfo->afc_flag);
+	return sprintf(buf, "%d\n", pinfo->afc_flag);
+}
+
+static ssize_t afc_flag_store(struct device *dev, struct device_attribute *attr,
+						const char *buf, size_t size)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct mtk_charger *pinfo = power_supply_get_drvdata(psy);
+
+	signed int temp;
+
+	if (kstrtoint(buf, 10, &temp) == 0) {
+		if (temp == 0)
+			pinfo->afc_flag = false;
+		else
+			pinfo->afc_flag = true;
+
+	} else {
+		chr_err("%s: format error!\n", __func__);
+	}
+	return size;
+}
+
+static DEVICE_ATTR_RW(afc_flag);
+
+// gujiayin.wt 20240910 add SDP/DCP/CDP/HVDCP in  88 mode
+static ssize_t real_type_show(struct device *dev, struct device_attribute *attr,
+					       char *buf)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct mtk_charger *pinfo = power_supply_get_drvdata(psy);
+
+	if (pinfo == NULL) {
+		chr_err("[%s]mtk_charge info is NULL\n", __func__);
+		return -1;
+	}
+
+	if (pinfo->chr_type == POWER_SUPPLY_TYPE_USB &&
+			pinfo->usb_type == POWER_SUPPLY_USB_TYPE_SDP) {
+		pinfo->usb_type = get_usb_type(pinfo);
+		pinfo->real_charge_type = REAL_TYPE_USB;
+	} else if (pinfo->chr_type == POWER_SUPPLY_TYPE_USB_CDP) {
+		pinfo->real_charge_type = REAL_TYPE_USB_CDP;
+	} else if (pinfo->ta_type == MTK_PD_CONNECT_PE_READY_SNK
+			|| pinfo->ta_type == MTK_PD_CONNECT_PE_READY_SNK_PD30
+			|| pinfo->ta_type == MTK_PD_CONNECT_PE_READY_SNK_APDO) {
+		pinfo->real_charge_type = REAL_TYPE_USB_HVDCP;
+	} else if (afc_get_is_connect(pinfo)) {
+		pinfo->real_charge_type = REAL_TYPE_USB_HVDCP;
+	} else if (pinfo->chr_type == POWER_SUPPLY_TYPE_USB_DCP) {
+		pinfo->real_charge_type = REAL_TYPE_USB_DCP;
+	} else if (pinfo->chr_type == POWER_SUPPLY_TYPE_USB &&
+			pinfo->usb_type == POWER_SUPPLY_USB_TYPE_DCP) {
+		pinfo->real_charge_type = REAL_TYPE_USB_FLOAT;
+	} else {
+		pinfo->real_charge_type = REAL_TYPE_UNKNOWN;
+	}
+
+	chr_err("%s: %d\n", __func__, pinfo->real_charge_type);
+	return sprintf(buf, "%s\n", real_charge_type_text[pinfo->real_charge_type]);
+}
+static DEVICE_ATTR_RO(real_type);
+
+// gujiayin.wt 20240910 add shipmode
+bool factory_shipmode = false;
+EXPORT_SYMBOL(factory_shipmode);
+static ssize_t shipmode_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct mtk_charger *info = power_supply_get_drvdata(psy);
+
+	info->shipmode = true;
+	factory_shipmode = info->shipmode;
+	chr_err("factory_shipmode = %d,%d",info->shipmode,factory_shipmode);
+
+	return sprintf(buf, "%d\n",info->shipmode);
+}
+static DEVICE_ATTR_RO(shipmode);
+
+static ssize_t show_online(struct device *dev, struct device_attribute *attr,
+							char *buf)
+{
+	if(otg_state == 1){
+		chr_err("%s: otg_online:%s\n", __func__, "ON");
+		return sprintf(buf, "%s\n", "ON");
+	}else{
+		chr_err("%s: otg_onlie:%s\n", __func__, "OFF");
+		return sprintf(buf, "%s\n", "OFF");
+	}
+}
+
+static ssize_t store_online(struct device *dev, struct device_attribute *attr,
+						const char *buf, size_t size)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct mtk_charger *pinfo = power_supply_get_drvdata(psy);
+	unsigned int temp = 0;
+	struct power_supply *chg_psy = NULL;
+
+	chg_psy = power_supply_get_by_name("mtk-master-charger");
+	if (chg_psy == NULL || IS_ERR(chg_psy)) {
+		chr_err("%s Couldn't get chg_psy\n", __func__);
+		return -EINVAL;
+	}
+
+	if (IS_ERR_OR_NULL(pinfo)) {
+		chr_err("%s: get info failed\n", __func__);
+		return -EINVAL;
+	}
+
+	if (IS_ERR_OR_NULL(pinfo)) {
+		pinfo->chg1_dev = get_charger_by_name("primary_chg");
+		if (IS_ERR_OR_NULL(pinfo->chg1_dev)) {
+			pr_err("[%s]get primary charger device failed\n",__func__);
+			return -EINVAL;
+		}
+	}
+
+	if (kstrtouint(buf, 10, &temp) == 0) {
+		if (temp == 0){
+			_mtk_enable_charging(pinfo, true);
+			charger_dev_enable_otg(pinfo->chg1_dev, false);
+			otg_state = 0;
+			pr_err("[%s] off val = %d\n",__func__,otg_state);
+		} else {
+			_mtk_enable_charging(pinfo, false);
+			charger_dev_enable_otg(pinfo->chg1_dev, true);
+			otg_state = 1;
+			pr_err("[%s] on val = %d\n",__func__,otg_state);
+		}
+	} else {
+		chr_err("%s: format error!\n", __func__);
+	}
+
+	return size;
+}
+static DEVICE_ATTR(online, 0664, show_online, store_online);
+
+static ssize_t store_mode_show(
+	struct device *dev, struct device_attribute *attr,
+					       char *buf)
+{
+	chr_err("%s:batt_store_mode is %d\n", __func__, batt_store_mode);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", batt_store_mode);
+}
+
+static ssize_t store_mode_store(
+	struct device *dev, struct device_attribute *attr,
+						const char *buf, size_t size)
+{
+	int val;
+
+	if (kstrtoint(buf, 10, &val) == 0) {
+		if (val == 0)
+			batt_store_mode = false;
+		else
+			batt_store_mode = true;
+	} else if (sscanf(buf, "%10d\n", &val) == 1) {
+		if (val == 0)
+			batt_store_mode = false;
+		else
+			batt_store_mode = true;
+	} else
+		chr_err("%s: format error!\n", __func__);
+
+	return size;
+}
+static DEVICE_ATTR_RW(store_mode);
+
+#if defined (ONEUI_6P1_CHG_PROTECION_ENABLE)
+static ssize_t show_batt_soc_rechg(
+	struct device *dev, struct device_attribute *attr,
+					       char *buf)
+{
+	struct power_supply *psy = power_supply_get_by_name("mtk-master-charger");
+	struct mtk_charger *info = NULL;
+
+	if (psy == NULL || IS_ERR(psy)) {
+		chr_err("%s Couldn't get psy\n", __func__);
+		return -EINVAL;
+	}
+	info = (struct mtk_charger *)power_supply_get_drvdata(psy);
+	if (info == NULL)
+		return -EINVAL;
+
+	chr_err("%s: batt_soc_rechg=%d\n", __func__, info->batt_soc_rechg);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", info->batt_soc_rechg);
+}
+
+static ssize_t store_batt_soc_rechg(
+	struct device *dev, struct device_attribute *attr,
+						const char *buf, size_t size)
+{
+	struct power_supply *psy = power_supply_get_by_name("mtk-master-charger");
+	struct mtk_charger *info = NULL;
+	int val;
+
+	if (psy == NULL || IS_ERR(psy)) {
+		chr_err("%s Couldn't get psy\n", __func__);
+		return -EINVAL;
+	}
+	info = (struct mtk_charger *)power_supply_get_drvdata(psy);
+	if (info == NULL)
+		return -EINVAL;
+
+	if (kstrtoint(buf, 10, &val) == 0) {
+		info->batt_soc_rechg = val;
+	} else if (sscanf(buf, "%10d\n", &val) == 1) {
+		info->batt_soc_rechg = val;
+	}
+	_wake_up_charger(info);
+
+	return size;
+}
+static DEVICE_ATTR(batt_soc_rechg, 0664, show_batt_soc_rechg,store_batt_soc_rechg);
+
+static ssize_t show_batt_full_capacity(
+	struct device *dev, struct device_attribute *attr,
+					       char *buf)
+{
+	struct power_supply *psy = power_supply_get_by_name("mtk-master-charger");
+	struct mtk_charger *info = NULL;
+
+	if (psy == NULL || IS_ERR(psy)) {
+		chr_err("%s Couldn't get psy\n", __func__);
+		return -EINVAL;
+	}
+	info = (struct mtk_charger *)power_supply_get_drvdata(psy);
+	if (info == NULL)
+		return -EINVAL;
+
+	if ((info->batt_full_capacity < ARRAY_SIZE(POWER_SUPPLY_BATT_FULL_CAPACITY_TEXT))
+		&& (info->batt_full_capacity >= 0)) {
+		chr_err("%s: batt_full_capacity=%d, %s\n", __func__, info->batt_full_capacity,
+			POWER_SUPPLY_BATT_FULL_CAPACITY_TEXT[info->batt_full_capacity]);
+		return sprintf(buf, "%s\n", POWER_SUPPLY_BATT_FULL_CAPACITY_TEXT[info->batt_full_capacity]);
+	}
+	chr_err("%s: batt_full_capacity=%d\n", __func__, info->batt_full_capacity);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", info->batt_full_capacity);
+}
+
+static ssize_t store_batt_full_capacity(
+	struct device *dev, struct device_attribute *attr,
+						const char *buf, size_t size)
+{
+	struct power_supply *psy = power_supply_get_by_name("mtk-master-charger");
+	struct mtk_charger *info = NULL;
+
+	if (psy == NULL || IS_ERR(psy)) {
+		chr_err("%s Couldn't get psy\n", __func__);
+		return -EINVAL;
+	}
+	info = (struct mtk_charger *)power_supply_get_drvdata(psy);
+	if (info == NULL)
+		return -EINVAL;
+
+	info->batt_full_capacity = __sysfs_match_string(POWER_SUPPLY_BATT_FULL_CAPACITY_TEXT,
+						   ARRAY_SIZE(POWER_SUPPLY_BATT_FULL_CAPACITY_TEXT), buf);
+
+	if (info->batt_full_capacity == -EINVAL) {
+		chr_err("%s: match batt_full_mode fail, keep default measure\n", __func__);
+		info->batt_full_capacity = POWER_SUPPLY_NO_ONEUI_CHG;
+	}
+	_wake_up_charger(info);
+
+	if (info->psy1 != NULL) {
+		power_supply_changed(info->psy1);
+	}
+	chr_err("%s: batt_full_capacity=%d\n", __func__, info->batt_full_capacity);
+
+	return size;
+}
+static DEVICE_ATTR(batt_full_capacity, 0664, show_batt_full_capacity, store_batt_full_capacity);
+#endif
+
+int mtk_charger_create_third_files(struct device dev)
+{
+	int ret = 0;
+
+	ret = device_create_file(&dev, &dev_attr_typec_cc_orientation);
+	if (ret)
+		goto _out;
+
+	ret = device_create_file(&dev, &dev_attr_afc_flag);
+	if (ret)
+		goto _out;
+
+	ret = device_create_file(&dev, &dev_attr_pd_flag);
+	if (ret)
+		goto _out;
+
+	ret = device_create_file(&dev, &dev_attr_real_type);
+	if (ret)
+		goto _out;
+
+	return 0;
+_out:
+	return ret;
+}
+
+int notify_adapter_event(struct notifier_block *notifier, unsigned long evt, void *val);
+static void late_init_work(struct work_struct *work)
+{
+	struct mtk_charger *info = container_of(work, struct mtk_charger,
+								late_init_work.work);
+	struct power_supply *bat_psy = NULL;
+	int ret = 0, i = 0;
+	struct power_supply *chg_psy = NULL;
+
+	chg_psy = power_supply_get_by_name("mtk-master-charger");
+	if (IS_ERR_OR_NULL(chg_psy)) {
+		chr_err("%s Couldn't get chg_psy\n", __func__);
+		return;
+	} else {
+		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
+		if (info == NULL) {
+			chr_err("%s info is NULL\n", __func__);
+			return;
+		}
+		bat_psy = info->bat_psy;
+		if (bat_psy == NULL || IS_ERR(bat_psy)) {
+			chr_err("%s retry to get bat_psy\n", __func__);
+			bat_psy = power_supply_get_by_name("battery");
+			info->bat_psy = bat_psy;
+			goto out;
+		}
+	}
+
+	ret = device_create_file(&info->bat_psy->dev, &dev_attr_shipmode);
+	if (ret)
+		chr_err("%s: mtk create battery files failed\n", __func__);
+
+	ret = device_create_file(&info->bat_psy->dev, &dev_attr_store_mode);
+	if (ret)
+		chr_err("%s: mtk create battery files failed\n", __func__);
+
+	for (i = 0; i < MAX_TA_IDX; i++) {
+		if (!info->adapter_dev[i]) {
+			chr_err("%s: retry to find %s\n", __func__, adapter_type_names[i]);
+			info->adapter_dev[i] = get_adapter_by_name(adapter_type_names[i]);
+			info->ta_nb[i].nb.notifier_call = notify_adapter_event;
+			info->ta_nb[i].info = info;
+			register_adapter_device_notifier(info->adapter_dev[i], &(info->ta_nb[i].nb));
+		} else {
+			chr_err("%s: %s is already found,do nothing\n", __func__, adapter_type_names[i]);
+		}
+	}
+
+#if defined (ONEUI_6P1_CHG_PROTECION_ENABLE)
+	ret = device_create_file(&(info->bat_psy->dev), &dev_attr_batt_soc_rechg);
+	if (ret)
+		chr_err("%s: create batt_soc_rechg file node failed\n", __func__);
+
+	ret = device_create_file(&(info->bat_psy->dev), &dev_attr_batt_full_capacity);
+	if (ret)
+		chr_err("%s: create batt_full_capacity file node failed\n", __func__);
+#endif
+
+	chr_err("%s: mtk create battery files sucessfully\n", __func__);
+
+	return;
+out:
+	schedule_delayed_work(&info->late_init_work,msecs_to_jiffies(100));
+}
+#endif
+
 static int mtk_charger_setup_files(struct platform_device *pdev)
 {
 	int ret = 0;
@@ -3295,6 +4893,12 @@ static int mtk_charger_setup_files(struct platform_device *pdev)
 	ret = device_create_file(&(pdev->dev), &dev_attr_sw_jeita);
 	if (ret)
 		goto _out;
+
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+	ret = device_create_file(&(pdev->dev), &dev_attr_ap_thermal);
+	if (ret)
+		goto _out;
+#endif
 
 	ret = device_create_file(&(pdev->dev), &dev_attr_sw_ovp_threshold);
 	if (ret)
@@ -3476,6 +5080,8 @@ static int psy_charger_property_is_writeable(struct power_supply *psy,
 		return 1;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
 		return 1;
+	case POWER_SUPPLY_PROP_TYPE:
+		return 1;
 	default:
 		return 0;
 	}
@@ -3499,7 +5105,9 @@ static const enum power_supply_property charger_psy_properties[] = {
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	POWER_SUPPLY_PROP_VOLTAGE_BOOT,
+	POWER_SUPPLY_PROP_TYPE,
 	POWER_SUPPLY_PROP_USB_TYPE,
+	POWER_SUPPLY_PROP_CHARGE_NOW,
 };
 
 static int psy_charger_get_property(struct power_supply *psy,
@@ -3575,12 +5183,10 @@ static int psy_charger_get_property(struct power_supply *psy,
 		val->intval = info->chg_data[idx].junction_temp_max * 10;
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
-		val->intval =
-			info->chg_data[idx].thermal_charging_current_limit;
+		val->intval = get_charger_charging_current(info, chg);
 		break;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
-		val->intval =
-			info->chg_data[idx].thermal_input_current_limit;
+		val->intval = get_charger_input_current(info, chg);
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_BOOT:
 		val->intval = get_charger_zcv(info, chg);
@@ -3599,6 +5205,229 @@ static int psy_charger_get_property(struct power_supply *psy,
 
 	return 0;
 }
+
+/* S96818AA3 gujiayin.wt,modify,2024/08/21 add psy node start */
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+static enum power_supply_property mt_ac_properties[] = {
+	POWER_SUPPLY_PROP_ONLINE,
+};
+
+static int mt_ac_get_property(struct power_supply *psy,
+	enum power_supply_property psp, union power_supply_propval *val)
+{
+	struct mtk_charger *info;
+	int chr_type;
+
+	info = (struct mtk_charger *)power_supply_get_drvdata(psy);
+	if (info == NULL) {
+		chr_err("%s: get info failed\n", __func__);
+		return -EINVAL;
+	}
+	chr_err("%s psp:%d\n", __func__, psp);
+	switch (psp) {
+	case POWER_SUPPLY_PROP_ONLINE:
+		val->intval = 0;
+		chr_type = get_charger_type(info);
+		/* Force to 1 in all charger type */
+		if (chr_type != POWER_SUPPLY_USB_TYPE_UNKNOWN)
+			val->intval = 1;
+		/* Reset to 0 if charger type is USB */
+		if ((chr_type == POWER_SUPPLY_TYPE_USB) ||
+			(chr_type == POWER_SUPPLY_TYPE_USB_CDP))
+			val->intval = 0;
+
+		chr_err("%s chr_type:%d val:%d\n", __func__, chr_type, val->intval);
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static enum power_supply_property mt_usb_properties[] = {
+	POWER_SUPPLY_PROP_ONLINE,
+	POWER_SUPPLY_PROP_CURRENT_MAX,
+	POWER_SUPPLY_PROP_VOLTAGE_MAX,
+};
+
+static int mt_usb_get_property(struct power_supply *psy,
+	enum power_supply_property psp, union power_supply_propval *val)
+{
+	struct mtk_charger *info;
+	int chr_type;
+
+	info = (struct mtk_charger *)power_supply_get_drvdata(psy);
+	if (info == NULL) {
+		chr_err("%s: get info failed\n", __func__);
+		return -EINVAL;
+	}
+	chr_err("%s psp:%d, chr_type=%d\n", __func__, psp, info->chr_type);
+
+	switch (psp) {
+	case POWER_SUPPLY_PROP_ONLINE:
+		chr_type = get_charger_type(info);
+		if ((chr_type == POWER_SUPPLY_TYPE_USB) ||
+			(chr_type == POWER_SUPPLY_TYPE_USB_CDP))
+			val->intval = 1;
+		else
+			val->intval = 0;
+		break;
+	case POWER_SUPPLY_PROP_CURRENT_MAX:
+		val->intval = 500000;
+		break;
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+		val->intval = 5000000;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static enum power_supply_property mt_otg_properties[] = {
+	POWER_SUPPLY_PROP_PRESENT,
+};
+
+static int mt_otg_get_property(struct power_supply *psy,
+	enum power_supply_property psp,
+	union power_supply_propval *val)
+{
+	int ret = 0;
+
+	switch (psp) {
+	case POWER_SUPPLY_PROP_PRESENT:
+		val->intval = 1;
+		break;
+	default:
+		pr_err("%sdefault:\n",__func__);
+		ret = -EINVAL;
+		break;
+	}
+
+	return ret;
+}
+
+static int mt_otg_set_property(struct power_supply *psy,
+	enum power_supply_property psp,
+	const union power_supply_propval *val)
+{
+	int ret = 0;
+	/*
+	struct mtk_charger *info;
+	info = (struct mtk_charger *)power_supply_get_drvdata(psy);
+
+	if (IS_ERR_OR_NULL(info)) {
+		chr_err("%s: get info failed\n", __func__);
+		return -EINVAL;
+	}
+	*/
+
+	switch (psp) {
+	default:
+		ret = -EINVAL;
+		break;
+	}
+
+	return ret;
+}
+
+static int mt_otg_props_is_writeable(struct power_supply *psy,
+		enum power_supply_property psp)
+{
+	switch (psp) {
+	default:
+		break;
+	}
+
+	return 0;
+}
+#endif
+/* S96818AA3 gujiayin.wt,modify,2024/08/21 add psy node end */
+
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+static enum power_supply_property hv_disable_properties[] = {
+	POWER_SUPPLY_PROP_VOLTAGE_MAX,
+};
+
+static int hv_disable_property_is_writeable(struct power_supply *psy,
+					       enum power_supply_property psp)
+{
+	switch (psp) {
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+static int hv_disable_get_property(struct power_supply *psy,
+	enum power_supply_property psp, union power_supply_propval *val)
+{
+	struct mtk_charger *info;
+
+	info = (struct mtk_charger *)power_supply_get_drvdata(psy);
+	if (info == NULL) {
+		chr_err("%s: get info failed\n", __func__);
+		return -EINVAL;
+	}
+	chr_debug("%s psp:%d\n", __func__, psp);
+
+	switch (psp) {
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+		val->intval = info->disable_quick_charge;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+int hv_disable_set_property(struct power_supply *psy,
+			enum power_supply_property psp,
+			const union power_supply_propval *val)
+{
+	struct mtk_charger *info;
+	struct chg_alg_notify notify;
+	struct power_supply *bat_psy = power_supply_get_by_name("battery");
+
+	notify.evt = EVT_MAX;
+	notify.value = 0;
+
+	chr_err("%s: prop:%d %d\n", __func__, psp, val->intval);
+
+	info = (struct mtk_charger *)power_supply_get_drvdata(psy);
+	if (info == NULL) {
+		chr_err("%s: failed to get info\n", __func__);
+		return -EINVAL;
+	}
+
+	switch (psp) {
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+		if (val->intval > 0)
+			info->disable_quick_charge = true;
+		else
+			info->disable_quick_charge = false;
+
+		#if defined (CONFIG_N28_CHARGER_PRIVATE)
+		g_cp_charging.disable_quick_charge = info->disable_quick_charge;
+		#endif
+		chr_err("%s: disable quick charge\n", __func__);
+		if(!IS_ERR_OR_NULL(bat_psy)) {
+			power_supply_changed(bat_psy);
+		}
+
+		break;
+	default:
+		return -EINVAL;
+	}
+	_wake_up_charger(info);
+
+	return 0;
+}
+#endif
 
 static int mtk_charger_enable_power_path(struct mtk_charger *info,
 	int idx, bool en)
@@ -3687,6 +5516,38 @@ out:
 	return ret;
 }
 
+static int mtk_charger_set_constant_voltage(struct mtk_charger *info,
+	int idx, u32 uV)
+{
+	int ret = 0;
+	struct charger_device *chg_dev = NULL;
+
+	if (!info)
+		return -EINVAL;
+
+	switch (idx) {
+	case CHG1_SETTING:
+		chg_dev = get_charger_by_name("primary_chg");
+		break;
+	case CHG2_SETTING:
+		chg_dev = get_charger_by_name("secondary_chg");
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	if (IS_ERR_OR_NULL(chg_dev)) {
+		chr_err("%s: chg_dev not found\n", __func__);
+		return -EINVAL;
+	}
+
+	ret = charger_dev_set_constant_voltage(chg_dev, uV);
+	if (ret < 0)
+		chr_err("%s: set constant voltage failed\n", __func__);
+
+	return ret;
+}
+
 static int psy_charger_set_property(struct power_supply *psy,
 			enum power_supply_property psp,
 			const union power_supply_propval *val)
@@ -3728,20 +5589,16 @@ static int psy_charger_set_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
 		info->chg_data[idx].thermal_charging_current_limit =
-			val->intval & UNLIMIT_CURRENT_MASK ?
-			-1 : val->intval;
+			val->intval;
+#ifdef CHARGING_15W_THERMAL_ENABLE
+			info->old_thermal_charging_current_limit = val->intval;
+			atomic_set(&info->thermal_current_update, 1);
+#endif
+		chr_err("%s: thermal_charging_current_limit=%d\n", __func__, val->intval);
 		break;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
-		if (val->intval & USB_CURRENT_MASK) {
-			if (info->en_cts_mode)
-				info->chg_data[idx].usb_input_current_limit =
-				val->intval & UNLIMIT_CURRENT_MASK ?
-				-1 : (val->intval & ~(USB_CURRENT_MASK)) * 1000;
-		} else {
-			info->chg_data[idx].thermal_input_current_limit =
-			val->intval & UNLIMIT_CURRENT_MASK ?
-			-1 : val->intval;
-		}
+		//info->chg_data[idx].thermal_input_current_limit =
+		//	val->intval;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
 		if (val->intval > 0)
@@ -3754,6 +5611,14 @@ static int psy_charger_set_property(struct power_supply *psy,
 			mtk_charger_force_disable_power_path(info, idx, true);
 		else
 			mtk_charger_force_disable_power_path(info, idx, false);
+		break;
+	case POWER_SUPPLY_PROP_TYPE:
+		info->ta_type = val->intval;
+		break;
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
+		info->data.battery_cv = val->intval;
+		info->stop_6pin_re_en = false;
+		mtk_charger_set_constant_voltage(info, idx, info->data.battery_cv);
 		break;
 	default:
 		return -EINVAL;
@@ -3824,7 +5689,6 @@ int notify_adapter_event(struct notifier_block *notifier,
 	u32 boot_mode = 0;
 	bool report_psy = true;
 	int index = 0;
-	int i = 0;
 	struct info_notifier_block *ta_nb;
 
 	ta_nb = container_of(notifier, struct info_notifier_block, nb);
@@ -3841,6 +5705,11 @@ int notify_adapter_event(struct notifier_block *notifier,
 		pinfo->ta_status[index] = TA_DETACH;
 		mutex_unlock(&pinfo->ta_lock);
 		mtk_chg_alg_notify_call(pinfo, EVT_DETACH, 0);
+		atomic_set(&pinfo->batt_full_discharge, 0);
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+		charger_dev_set_enable_term(pinfo->chg1_dev, true);
+		pinfo->is_enable_term = true;
+#endif
 		_wake_up_charger(pinfo);
 		/* reset PE40 */
 		break;
@@ -3881,7 +5750,6 @@ int notify_adapter_event(struct notifier_block *notifier,
 		_wake_up_charger(pinfo);
 		/* PD30 is ready */
 		break;
-
 	case MTK_TYPEC_WD_STATUS:
 		chr_err("wd status = %d\n", *(bool *)val);
 		pinfo->water_detected = *(bool *)val;
@@ -3897,24 +5765,6 @@ int notify_adapter_event(struct notifier_block *notifier,
 		}
 		mtk_chgstat_notify(pinfo);
 		report_psy = boot_mode == 8 || boot_mode == 9;
-		break;
-	case MTK_SINK_VBUS:
-		if (pinfo->en_cts_mode) {
-			for (i = 0; i < CHGS_SETTING_MAX; i++)
-				pinfo->chg_data[i].pd_input_current_limit = *(int *)val * 1000;
-			// charger_dev_set_input_current(pinfo->chg1_dev, *(int *)val);
-			if ((*(int *)val) < 100) {
-				if (pinfo->power_path_en) {
-					mtk_charger_force_disable_power_path(pinfo, CHG1_SETTING,
-					true);	// for pdtest, speed up job
-					pinfo->power_path_en = false;
-				}
-				pinfo->en_power_path = false;
-			}
-			chr_err("mtk get sink vbus ma = %d, pp= %d\n", *(int *)val,
-			pinfo->power_path_en);
-			_wake_up_charger(pinfo);
-		}
 		break;
 	}
 	chr_debug("%s: evt: pd:%d, ufcs:%d\n", __func__,
@@ -3937,6 +5787,93 @@ static char *mtk_charger_supplied_to[] = {
 	"battery"
 };
 
+#if defined (CHARGING_THERMAL_ENABLE) || defined (CHARGING_15W_THERMAL_ENABLE)
+static void lcmoff_switch(struct mtk_charger *info, int onoff)
+{
+	chr_err("%s: onoff = %d\n", __func__, onoff);
+
+	/* onoff = 0: LCM OFF */
+	/* others: LCM ON */
+	if (info) {
+		if (onoff) {
+			/* deactivate lcmoff policy */
+			info->lcmoff = 0;
+		} else {
+			/* activate lcmoff policy */
+			info->lcmoff = 1;
+		}
+	}
+}
+
+static int lcmoff_fb_notifier_callback(struct notifier_block *self, unsigned long event, void *v)
+{
+    struct mtk_charger *info = container_of(self, struct mtk_charger, fb_notif);
+
+    if (info && v) {
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_DRM_MEDIATEK)
+        const unsigned long event_enum[2] = {MTK_DISP_EARLY_EVENT_BLANK, MTK_DISP_EVENT_BLANK};
+        const int blank_enum[2] = {MTK_DISP_BLANK_POWERDOWN, MTK_DISP_BLANK_UNBLANK};
+        int blank_value = *((int *)v);
+#elif IS_ENABLED(CONFIG_FB)
+        const unsigned long event_enum[2] = {FB_EARLY_EVENT_BLANK, FB_EVENT_BLANK};
+        const int blank_enum[2] = {FB_BLANK_POWERDOWN, FB_BLANK_UNBLANK};
+        int blank_value = *((int *)(((struct fb_event *)v)->data));
+#endif
+        chr_err("notifier,event:%lu,blank:%d", event, blank_value);
+        if ((blank_enum[1] == blank_value) && (event_enum[1] == event)) {
+            lcmoff_switch(info, 1);
+        } else if ((blank_enum[0] == blank_value) && (event_enum[0] == event)) {
+			lcmoff_switch(info, 0);
+        } else {
+            chr_err("notifier,event:%lu,blank:%d, not care", event, blank_value);
+        }
+    } else {
+        chr_err("ts_data/v is null");
+        return -EINVAL;
+    }
+
+    return 0;
+}
+
+static int charge_notifier_callback_init(struct mtk_charger *info)
+{
+    int ret = 0;
+
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_DRM_MEDIATEK)
+    chr_err("init notifier with mtk_disp_notifier_register");
+    info->fb_notif.notifier_call = lcmoff_fb_notifier_callback;
+    ret = mtk_disp_notifier_register("charge_thermal_notifier", &info->fb_notif);
+    if (ret < 0) {
+        chr_err("[DRM]mtk_disp_notifier_register fail: %d", ret);
+    }
+
+#elif IS_ENABLED(CONFIG_FB)
+    chr_err("init notifier with fb_register_client");
+    info->fb_notif.notifier_call = lcmoff_fb_notifier_callback;
+    ret = fb_register_client(&info->fb_notif);
+    if (ret) {
+        chr_err("[FB]Unable to register fb_notifier: %d", ret);
+    }
+#endif
+
+    return ret;
+}
+
+static int charge_notifier_callback_exit(struct mtk_charger *info)
+{
+
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_DRM_MEDIATEK)
+    if (mtk_disp_notifier_unregister(&info->fb_notif))
+        chr_err("[DRM]Error occurred while unregistering disp_notifier.");
+#elif IS_ENABLED(CONFIG_FB)
+    if (fb_unregister_client(&info->fb_notif))
+        chr_err("[FB]Error occurred while unregistering fb_notifier.");
+#endif
+
+    return 0;
+}
+#endif
+
 static int mtk_charger_probe(struct platform_device *pdev)
 {
 	struct mtk_charger *info = NULL;
@@ -3950,7 +5887,22 @@ static int mtk_charger_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	platform_set_drvdata(pdev, info);
 	info->pdev = pdev;
-
+#if defined (CONFIG_W2_CHARGER_PRIVATE) || defined (CONFIG_N28_CHARGER_PRIVATE)
+	if (is_mtk_pd_probe_ok) {
+		pr_err("%s: mtk_pd_probe ok\n", __func__);
+	} else {
+		pr_err("%s: mtk_pd_probe fail\n", __func__);
+		return -EPROBE_DEFER;
+	}
+#endif
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+	if (is_mtk_pe2_probe_ok) {
+		pr_err("%s: mtk_pe2_probe ok\n", __func__);
+	} else {
+		pr_err("%s: mtk_pe2_probe fail\n", __func__);
+		return -EPROBE_DEFER;
+	}
+#endif
 	mtk_charger_parse_dt(info, &pdev->dev);
 
 	mutex_init(&info->cable_out_lock);
@@ -3981,15 +5933,34 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	srcu_init_notifier_head(&info->evt_nh);
 	mtk_charger_setup_files(pdev);
 	mtk_charger_get_atm_mode(info);
+	sw_jeita_state_machine_init(info);
 
 	for (i = 0; i < CHGS_SETTING_MAX; i++) {
 		info->chg_data[i].thermal_charging_current_limit = -1;
 		info->chg_data[i].thermal_input_current_limit = -1;
-		info->chg_data[i].usb_input_current_limit = -1;
-		info->chg_data[i].pd_input_current_limit = -1;
 		info->chg_data[i].input_current_limit_by_aicl = -1;
 	}
+#if defined (CHARGING_15W_THERMAL_ENABLE)
+	info->old_thermal_charging_current_limit = -1;
+	atomic_set(&info->thermal_current_update, 0);
+#endif
 	info->enable_hv_charging = true;
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+	info->batt_charging_source = SEC_BATTERY_CABLE_NONE;
+	info->disable_quick_charge = false;
+#endif
+#if defined (ONEUI_6P1_CHG_PROTECION_ENABLE)
+	info->batt_full_capacity = POWER_SUPPLY_NO_ONEUI_CHG;
+	info->batt_soc_rechg = 0;
+#endif
+	info->is_enable_term = true;
+	//S96818AA3-769, liwei19.wt add, fixme
+	//info->ta_type = MTK_CAP_TYPE_UNKNOWN;
+	info->ta_type = MTK_PD_CONNECT_NONE;
+	info->typec_cc_orientation = 0;
+
+	atomic_set(&info->batt_full_discharge, 0);
+
 	info->psy_desc1.name = "mtk-master-charger";
 	info->psy_desc1.type = POWER_SUPPLY_TYPE_UNKNOWN;
 	info->psy_desc1.usb_types = charger_psy_usb_types;
@@ -4021,14 +5992,70 @@ static int mtk_charger_probe(struct platform_device *pdev)
 #endif
 
 	info->bat_psy = devm_power_supply_get_by_phandle(&pdev->dev,
-		"gauge");
+		"battmanager");
 	if (IS_ERR_OR_NULL(info->bat_psy))
 		chr_err("%s: devm power fail to get bat_psy\n", __func__);
 
 	if (IS_ERR(info->psy1))
 		chr_err("register psy1 fail:%ld\n",
 			PTR_ERR(info->psy1));
+/* S96818AA3 gujiayin.wt,modify,2024/08/21 add psy node start*/
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+	info->ac_desc.name = "ac";
+	info->ac_desc.type = POWER_SUPPLY_TYPE_MAINS;
+	info->ac_desc.properties = mt_ac_properties;
+	info->ac_desc.num_properties = ARRAY_SIZE(mt_ac_properties);
+	info->ac_desc.get_property = mt_ac_get_property;
+	info->ac_cfg.drv_data = info;
 
+	info->ac_psy = power_supply_register(&pdev->dev,
+			&info->ac_desc, &info->ac_cfg);
+
+	if (IS_ERR(info->ac_psy)) {
+		chr_err("%s Failed to register power supply: %ld\n",
+			__func__, PTR_ERR(info->ac_psy));
+		return PTR_ERR(info->ac_psy);
+	}
+
+	info->usb_desc.name = "usb";
+	info->usb_desc.type = POWER_SUPPLY_TYPE_USB;
+	info->usb_desc.properties = mt_usb_properties;
+	info->usb_desc.num_properties = ARRAY_SIZE(mt_usb_properties);
+	info->usb_desc.get_property = mt_usb_get_property;
+	info->usb_cfg.drv_data = info;
+
+	info->usb_psy = power_supply_register(&pdev->dev,
+			&info->usb_desc, &info->usb_cfg);
+
+	if (IS_ERR(info->usb_psy)) {
+		chr_err("%s Failed to register power supply: %ld\n",
+			__func__, PTR_ERR(info->usb_psy));
+		return PTR_ERR(info->usb_psy);
+	}
+
+	mtk_charger_create_third_files(info->usb_psy->dev);
+
+	info->otg_desc.name = "otg",
+	info->otg_desc.type = POWER_SUPPLY_TYPE_UNKNOWN,
+	info->otg_desc.properties = mt_otg_properties,
+	info->otg_desc.num_properties = ARRAY_SIZE(mt_otg_properties),
+	info->otg_desc.get_property = mt_otg_get_property,
+	info->otg_desc.set_property = mt_otg_set_property,
+	info->otg_desc.property_is_writeable = mt_otg_props_is_writeable,
+	info->otg_cfg.drv_data = info;
+
+	info->otg_psy = power_supply_register(&pdev->dev,
+			&info->otg_desc, &info->otg_cfg);
+
+	if (IS_ERR(info->otg_psy)) {
+		chr_err("%s Failed to register power supply: %ld\n",
+			__func__, PTR_ERR(info->otg_psy));
+		return PTR_ERR(info->otg_psy);
+	}
+
+	device_create_file(&info->otg_psy->dev, &dev_attr_online);
+#endif
+/* S96818AA3 gujiayin.wt,modify,2024/08/21 add psy node end*/
 	info->psy_desc2.name = "mtk-slave-charger";
 	info->psy_desc2.type = POWER_SUPPLY_TYPE_UNKNOWN;
 	info->psy_desc2.usb_types = charger_psy_usb_types;
@@ -4046,6 +6073,24 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	if (IS_ERR(info->psy2))
 		chr_err("register psy2 fail:%ld\n",
 			PTR_ERR(info->psy2));
+
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+	info->psy_desc3.name = "hv_disable";
+	info->psy_desc3.type = POWER_SUPPLY_TYPE_UNKNOWN;
+	info->psy_desc3.properties = hv_disable_properties;
+	info->psy_desc3.num_properties = ARRAY_SIZE(hv_disable_properties);
+	info->psy_desc3.get_property = hv_disable_get_property;
+	info->psy_desc3.set_property = hv_disable_set_property;
+	info->psy_desc3.property_is_writeable =
+			hv_disable_property_is_writeable;
+	info->psy_cfg3.drv_data = info;
+	info->psy3 = power_supply_register(&pdev->dev, &info->psy_desc3,
+			&info->psy_cfg3);
+
+	if (IS_ERR(info->psy3))
+		chr_err("register psy3 fail:%ld\n",
+			PTR_ERR(info->psy3));
+#endif
 
 	info->psy_dvchg_desc1.name = "mtk-mst-div-chg";
 	info->psy_dvchg_desc1.type = POWER_SUPPLY_TYPE_UNKNOWN;
@@ -4152,23 +6197,49 @@ static int mtk_charger_probe(struct platform_device *pdev)
 	}
 
 	info->is_charging = false;
-	info->power_path_en = true;
-	info->en_power_path = true;
 	info->safety_timer_cmd = -1;
 	info->cmd_pp = -1;
+#ifdef CHARGING_THERMAL_ENABLE
+	info->ap_temp = 0xffff;
+#endif
 
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+	INIT_DELAYED_WORK(&info->psy_update_dwork, mtk_inform_psy_dwork_handler);
+	INIT_DELAYED_WORK(&info->late_init_work, late_init_work);
+	schedule_delayed_work(&info->late_init_work,msecs_to_jiffies(16*HZ));
+	info->charger_nb.notifier_call = batt_slate_mode_control;
+	if (register_mtk_battery_notifier(&info->charger_nb)) {
+		chr_err("%s: register mtk battery notifier failed\n", __func__);
+	}
+#endif
 	/* 8 = KERNEL_POWER_OFF_CHARGING_BOOT */
 	/* 9 = LOW_POWER_OFF_CHARGING_BOOT */
 	if (info != NULL && info->bootmode != 8 && info->bootmode != 9)
 		mtk_charger_force_disable_power_path(info, CHG1_SETTING, true);
 
 	kthread_run(charger_routine_thread, info, "charger_thread");
+#if defined (CHARGING_THERMAL_ENABLE) || defined (CHARGING_15W_THERMAL_ENABLE)
+	if(charge_notifier_callback_init(info))
+		chr_err("charge_notifier_callback_init failed\n");
+#endif
+#ifdef CONFIG_AFC_CHARGER
+	/*yuanjian.wt add for AFC*/
+	if (afc_charge_init(info) < 0)
+		info->afc.afc_init_ok = false;
+#endif
 
 	return 0;
 }
 
 static int mtk_charger_remove(struct platform_device *dev)
 {
+#if defined (CHARGING_THERMAL_ENABLE) || defined (CHARGING_15W_THERMAL_ENABLE)
+	struct mtk_charger *info = platform_get_drvdata(dev);
+
+	if(info) {
+		charge_notifier_callback_exit(info);
+	}
+#endif
 	return 0;
 }
 
@@ -4177,11 +6248,38 @@ static void mtk_charger_shutdown(struct platform_device *dev)
 	struct mtk_charger *info = platform_get_drvdata(dev);
 	int i;
 
+	printk("%s:%d,%d,enter!!\n", __func__, info->shipmode, factory_shipmode);
 	for (i = 0; i < MAX_ALG_NO; i++) {
 		if (info->alg[i] == NULL)
 			continue;
 		chg_alg_stop_algo(info->alg[i]);
 	}
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	if(info->shipmode) {
+		printk("shutdown with entering shipmode!\n");
+		charger_dev_enable_hz(info->chg1_dev, 1); //set HIZ before set shipmode
+		charger_dev_set_shipmode(info->chg1_dev, true);
+		charger_dev_set_shipmode_delay(info->chg1_dev, false);
+	}else
+		printk("##shutdown only!!\n");
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	g_cp_charging.cp_chg_status |= CP_EXIT;
+#endif
+#endif
+
+#ifdef CONFIG_AFC_CHARGER
+	if (afc_get_is_connect(info)) {
+		afc_reset_ta_vchr(info);
+	}
+#endif
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+	if(factory_shipmode) {
+		printk("w2 shutdown with entering shipmode!\n");
+		charger_dev_enable_powerpath(info->chg1_dev, false);
+		charger_dev_enable_ship_mode(info->chg1_dev, true);
+	}else
+		printk("w2 ##shutdown only!!\n");
+#endif
 }
 
 static const struct of_device_id mtk_charger_of_match[] = {

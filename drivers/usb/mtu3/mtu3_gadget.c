@@ -431,6 +431,8 @@ static int mtu3_gadget_queue(struct usb_ep *ep,
 	struct mtu3 *mtu = mep->mtu;
 	unsigned long flags;
 	int ret = 0;
+	struct list_head *new = NULL;
+	struct list_head *head = NULL;
 
 	if (!req->buf)
 		return -ENODATA;
@@ -483,6 +485,15 @@ static int mtu3_gadget_queue(struct usb_ep *ep,
 	}
 
 	trace_mtu3_gadget_queue(mreq);
+	new = &mreq->list;
+	head = &mep->req_list;
+	if(new == head->prev) {
+		dev_info(mtu->dev, "req double add error,%s %s EP%d(%s), req=%p, maxp=%d, len#%d\n",
+			__func__, mep->is_in ? "TX" : "RX", mreq->epnum, ep->name,
+			mreq, ep->maxpacket, mreq->request.length);
+		ret = -EINVAL;
+		goto error;
+	}
 	list_add_tail(&mreq->list, &mep->req_list);
 	mtu3_insert_gpd(mep, mreq);
 	mtu3_qmu_resume(mep);
@@ -670,18 +681,6 @@ static int mtu3_gadget_set_self_powered(struct usb_gadget *gadget,
 	return 0;
 }
 
-static void mtu3_gadget_set_ready(struct usb_gadget *gadget)
-{
-	struct mtu3 *mtu = gadget_to_mtu3(gadget);
-	struct device_node *np = mtu->dev->of_node;
-
-	dev_info(mtu->dev, "remove cdp-block property\n");
-
-	of_remove_property(np, of_find_property(np, "cdp-block", NULL));
-
-	mtu->is_gadget_ready = 1;
-}
-
 static void mtu3_nuke_all_ep(struct mtu3 *mtu)
 {
 	int i;
@@ -722,7 +721,7 @@ static int mtu3_gadget_pullup(struct usb_gadget *gadget, int is_on)
 	spin_unlock_irqrestore(&mtu->lock, flags);
 
 	if (!mtu->is_gadget_ready && is_on)
-		mtu3_gadget_set_ready(gadget);
+		mtu->is_gadget_ready = 1;
 
 	pm_runtime_put(mtu->dev);
 

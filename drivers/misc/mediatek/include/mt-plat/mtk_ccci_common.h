@@ -335,7 +335,6 @@ enum KERN_FUNC_ID {
 	ID_AP2MD_LOWPWR,	/* for AP2MD LOWPWR*/
 	ID_GET_MD_BOOT_CNT,	/* for thermal */
 	ID_SPMI_FORCE_MD_ASSERT,	/* for SPMI */
-	ID_PMIF_FORCE_MD_ASSERT,	/* for PMIF: let MD call MD MMRF API to assert*/
 };
 
 /* AP<->MD messages on control or system channel */
@@ -392,6 +391,9 @@ enum {
 	C2K_PPP_LINE_STATUS = 0x11F,	/*usb bypass for 93 and later*/
 	MD_DISPLAY_DYNAMIC_MIPI = 0x120, /* MIPI for TC16 */
 	MD_RF_HOPPING_NOTIFY = 0x121,
+	/* 0x125 for CCMSG_ID_SYSMSGSVC_RF_HOPPING_NOTIFY */
+	MD_CAMERA_FRE_HOPPING = 0x125,
+	MD_CARKIT_STATUS = 0x126,
 	CCMSG_ID_SYSMSGSVC_LOWPWR_APSTS_NOTIFY = 0x128,
 	MD_NR_BAND_ACTIVATE_INFO = 0x12A,
 	MD_DRAM_SLC = 0x12B,
@@ -589,6 +591,10 @@ enum SMEM_USER_ID {
 	SMEM_USER_RESERVED, /*40*/
 	SMEM_USER_MD_DRDI,
 	SMEM_USER_MD_DATA,
+	SMEM_USER_MD_BIGDATA = 43,
+	SMEM_USER_MD_IPCA_BIGDATA = 44,
+	SMEM_USER_SEC_SMEM, //45
+	SMEM_USER_MD_POST_DUMP, //46
 	SMEM_USER_MAX,
 };
 
@@ -761,5 +767,28 @@ int mtk_ccci_register_md_state_cb(
 		void (*md_state_cb)(
 			enum MD_STATE old_state,
 			enum MD_STATE new_state));
+
+/*
+ * SRIL feature
+ */
+#undef MTK_TC10_FEATURE_SRIL
+
+/*
+ * Get a fixed and continuous block of memory
+ * from the dts to store dump info.
+ */
+//#define MTK_TC10_FEATURE_DUMP_BUF_FROM_DT
+
+
+/*
+ * When enter upload mode, md ee info message
+ * will save this memory, for big data analysis.
+ */
+#define MTK_TC10_FEATURE_BIG_DATA
+
+/*
+ * Allocate a block of safe memory to the MD and allow only MD to read.
+ */
+#define MTK_TC10_FEATURE_MD1_SEC
 
 #endif

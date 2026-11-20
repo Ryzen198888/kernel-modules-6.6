@@ -260,3 +260,10 @@ struct eas_info {
 void parse_eas_data(struct eas_info *info);
 
 #endif /* _SCHED_COMMON_H */
+
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+static struct cpumask bcpus;
+extern int sysctl_prio_control_high;
+extern int sysctl_prio_control_low;
+#endif
+

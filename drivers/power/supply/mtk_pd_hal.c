@@ -119,6 +119,26 @@ int pd_hal_init_hardware(struct chg_alg_device *alg)
 	return 0;
 }
 
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+int pd_hal_get_pd_adapter_type(struct chg_alg_device *alg)
+{
+	struct pd_hal *hal;
+	int type;
+
+	if (alg == NULL) {
+		pd_err("%s: alg is null\n", __func__);
+		return -EINVAL;
+	}
+
+	hal = chg_alg_dev_get_drv_hal_data(alg);
+	type = adapter_dev_get_property(hal->adapter, CAP_TYPE);
+
+	pd_dbg("%s type:%d\n", __func__, type);
+
+	return type;
+}
+#endif
+
 int pd_hal_is_adapter_ready(struct chg_alg_device *alg)
 {
 	struct mtk_charger *info = NULL;
@@ -140,7 +160,7 @@ int pd_hal_is_adapter_ready(struct chg_alg_device *alg)
 		if (info->select_adapter) {
 			pd_dbg("%s ta_cap:%d\n", __func__, info->ta_capability);
 			hal->adapter = info->select_adapter;
-			if (info->ta_capability == APDO_TA)
+			if (info->ta_capability == APDO_TA || info->ta_capability == WO_APDO_TA)
 				return ALG_READY;
 			else
 				return ALG_TA_NOT_SUPPORT;
@@ -661,6 +681,44 @@ int pd_hal_charger_enable_chip(struct chg_alg_device *alg,
 
 int pd_hal_get_uisoc(struct chg_alg_device *alg)
 {
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+	union power_supply_propval prop = {0};
+	struct power_supply *bat_psy = NULL;
+	int ret;
+	struct mtk_charger *info = NULL;
+	struct power_supply *chg_psy = NULL;
+
+	chg_psy = power_supply_get_by_name("mtk-master-charger");
+	if (IS_ERR_OR_NULL(chg_psy)) {
+		pd_err("%s Couldn't get chg_psy\n", __func__);
+		return -1;
+	} else {
+		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
+		if (info == NULL) {
+			pd_err("%s info is NULL\n", __func__);
+			return -1;
+		}
+		bat_psy = info->bat_manager_psy;
+		if (bat_psy == NULL) {
+			pr_notice("%s retry to get bat_psy\n", __func__);
+			bat_psy = power_supply_get_by_name("battery");
+		}
+
+		if (bat_psy == NULL) {
+			pd_err("%s Couldn't get bat_psy\n", __func__);
+			ret = 50;
+		} else {
+			ret = power_supply_get_property(bat_psy,
+			POWER_SUPPLY_PROP_CAPACITY, &prop);
+			if (ret < 0) {
+				pd_err("%s Couldn't get battery capacity\n", __func__);
+				ret = 50;
+				return ret;
+			}
+			ret = prop.intval;
+		}
+	}
+#else
 	union power_supply_propval prop = {0};
 	struct power_supply *bat_psy = NULL;
 	int ret;
@@ -691,6 +749,7 @@ int pd_hal_get_uisoc(struct chg_alg_device *alg)
 		}
 		ret = prop.intval;
 	}
+#endif
 
 	pd_dbg("%s:%d\n", __func__,
 		ret);

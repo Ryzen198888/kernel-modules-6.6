@@ -696,9 +696,12 @@ int mt_leds_classdev_register(struct device *parent,
 		pr_info("print log init error!");
 
 	led_dat->last_brightness = 0;
-	mtk_set_hw_brightness(led_dat,
-		brightness_maptolevel(&led_dat->conf, led_dat->conf.cdev.brightness),
-		0, 1 << SET_BACKLIGHT_LEVEL);
+
+	if(led_dat->conf.mode != MT_LED_MODE_CUST_LCM){
+		mtk_set_hw_brightness(led_dat,
+			brightness_maptolevel(&led_dat->conf, led_dat->conf.cdev.brightness),
+			0, 1 << SET_BACKLIGHT_LEVEL);
+	}
 
 	pr_info("%s devm_led_classdev_register end! ", led_dat->conf.cdev.name);
 

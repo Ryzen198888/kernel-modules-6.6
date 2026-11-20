@@ -70,7 +70,7 @@ static int tcpci_vbus_level_changed(struct tcpc_device *tcpc)
 	return rv;
 }
 
-static int tcpci_alert_power_status_changed(struct tcpc_device *tcpc)
+int tcpci_alert_power_status_changed(struct tcpc_device *tcpc)
 {
 	int rv = 0;
 
@@ -83,6 +83,7 @@ static int tcpci_alert_power_status_changed(struct tcpc_device *tcpc)
 
 	return rv;
 }
+EXPORT_SYMBOL(tcpci_alert_power_status_changed);
 
 #if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
 static int tcpci_alert_tx_success(struct tcpc_device *tcpc)
@@ -299,7 +300,9 @@ int tcpci_alert(struct tcpc_device *tcpc, bool masked)
 	mutex_unlock(&tcpc->access_lock);
 #endif	/* CONFIG_USB_POWER_DELIVERY */
 
-	rv = tcpci_get_alert_status_and_mask(tcpc, &alert_status, &alert_mask);
+	//rv = tcpci_get_alert_status_and_mask(tcpc, &alert_status, &alert_mask);
+	rv = tcpci_get_alert_status(tcpc, &alert_status);
+	rv = tcpci_get_alert_mask(tcpc, &alert_mask);
 	if (rv < 0)
 		return rv;
 

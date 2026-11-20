@@ -173,6 +173,34 @@ static void mrdump_cblock_update(enum AEE_REBOOT_MODE reboot_mode,
 	}
 }
 
+#if IS_ENABLED(CONFIG_SEC_DEBUG)
+/*******************************************************
+    Module loading order for SEC_DEBUG
+
+    < ko_order_table.csv >
+	sec_debug.ko 
+	mrdump.ko
+	...
+	mtk-pmic-keys.ko
+	sec_reboot.ko
+	sec_rst.ko
+	sec_ext.ko
+*******************************************************/
+
+extern void sec_debug_dump_info(struct pt_regs *regs);
+
+static void (*reset_delay)(void);
+void register_mrdump_reset_delay(void (*func)(void))
+{
+	if (!func)
+		return;
+
+	reset_delay = func;
+	pr_info("%s done!\n", __func__);
+}
+EXPORT_SYMBOL(register_mrdump_reset_delay);
+#endif
+
 static void (*p_show_task_info)(void);
 void mrdump_regist_hang_bt(void (*fn)(void))
 {
@@ -205,11 +233,9 @@ int mrdump_common_die(int reboot_reason, const char *msg,
 		atomic_set(&first_cpu, cpu_tmp);
 	} else if (atomic_read(&first_cpu) != cpu_tmp) {
 		pr_info("mrdump: first crash cpu %d, second crash cpu %d\n",
-				atomic_read(&first_cpu), cpu_tmp);
-		if(reboot_reason != AEE_REBOOT_MODE_WDT) {
-			while (1)
-				cpu_relax();
-		}
+			atomic_read(&first_cpu), cpu_tmp);
+		while (1)
+			cpu_relax();
 	}
 
 	last_step = aee_rr_curr_fiq_step();
@@ -275,6 +301,12 @@ int mrdump_common_die(int reboot_reason, const char *msg,
 		aee_rr_rec_fiq_step(AEE_FIQ_STEP_COMMON_DIE_DONE);
 		fallthrough;
 	default:
+#if IS_ENABLED(CONFIG_SEC_DEBUG)
+		sec_debug_dump_info(regs);
+
+		if (reset_delay)
+			reset_delay();
+#endif
 		aee_nested_printf("num_die-%d, last_step-%d, next_step-%d\n",
 				  num_die, last_step, next_step);
 		aee_exception_reboot(reboot_reason);
@@ -285,9 +317,16 @@ int mrdump_common_die(int reboot_reason, const char *msg,
 }
 EXPORT_SYMBOL(mrdump_common_die);
 
+#if IS_ENABLED(CONFIG_SEC_DEBUG)
+extern void sec_upload_cause(void *buf);
+#endif
+
 int ipanic(struct notifier_block *this, unsigned long event, void *ptr)
 {
 	crash_setup_regs(&saved_regs, NULL);
+#if IS_ENABLED(CONFIG_SEC_DEBUG)
+	sec_upload_cause(ptr);
+#endif
 	return mrdump_common_die(AEE_REBOOT_MODE_KERNEL_PANIC,
 				 "Kernel Panic", &saved_regs);
 }
@@ -295,6 +334,9 @@ int ipanic(struct notifier_block *this, unsigned long event, void *ptr)
 static int ipanic_die(struct notifier_block *self, unsigned long cmd, void *ptr)
 {
 	struct die_args *dargs = (struct die_args *)ptr;
+#if IS_ENABLED(CONFIG_SEC_DEBUG)
+	sec_upload_cause((void *)(dargs->str));
+#endif	
 	return mrdump_common_die(AEE_REBOOT_MODE_KERNEL_OOPS,
 				 "Kernel Oops", dargs->regs);
 }

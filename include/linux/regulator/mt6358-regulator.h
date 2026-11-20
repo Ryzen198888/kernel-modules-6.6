@@ -65,4 +65,9 @@ enum {
 #define MT6358_LDO_VSRAM_CORE_DBG0            0x1cb6
 #define MT6358_LDO_VSRAM_CORE_DBG1            0x1cb8
 
+unsigned int mt6358_pmic_config_interface(unsigned int RegNum,
+				   unsigned int val,
+				   unsigned int MASK,
+				   unsigned int SHIFT);
+
 #endif /* __LINUX_REGULATOR_MT6358_H */

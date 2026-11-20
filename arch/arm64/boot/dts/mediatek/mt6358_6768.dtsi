@@ -126,7 +126,8 @@
 
 	mt6358keys: mt6358keys {
 			compatible = "mediatek,mt6358-keys";
-			mediatek,long-press-mode = <1>;
+			/* S96818AA3-862, wenhui.wt,add, 20240904,VolDown + power key enter dump mode for 8s */
+			mediatek,long-press-mode = <2>;
 			power-off-time-sec = <0>;
 
 			power {
@@ -135,7 +136,7 @@
 			};
 
 			home {
-				linux,keycodes = <115>;
+				linux,keycodes = <114>;
 			};
 		};
 

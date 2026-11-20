@@ -14,6 +14,18 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/sound/soc/mediatek/audio_dsp
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/base/power/include
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/include/mt-plat/$(MTK_PLATFORM)/include
 
+#+S96901AA5-563, wangdawen.wt, add, 2024/08/14, external spk amp
+ifeq ($(CONFIG_SND_SOC_FS1815N),m)
+subdir-ccflags-m += -I$(srctree)/sound/soc/codecs/fs1815/
+endif
+#-S96901AA5-563, wangdawen.wt, add, 2024/08/14, external spk amp
+
+#+S96901AA5-740, shenwenlei.wt, add, 2024/08/19, external spk amp
+ifeq ($(CONFIG_SND_SOC_SIA8159),m)
+subdir-ccflags-y += -I$(srctree)/sound/soc/codecs/sia8159/
+endif
+#-S96901AA5-740, shenwenlei.wt, add, 2024/08/19, external spk amp
+
 # platform driver
 obj-$(CONFIG_SND_SOC_MT6833) += snd-soc-mt6833-afe.o
 snd-soc-mt6833-afe-objs += \

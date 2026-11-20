@@ -47,11 +47,11 @@
 /* Qmax for battery  */
 int g_Q_MAX[MAX_TABLE][TOTAL_BATTERY_NUMBER] = {
 	/*bat1,   bat2,   bat3,    bat4*/
-	{ 2946, 2712, 2490, 1965},/*T0*/
-	{ 2796, 2851, 2468, 1984},/*T1*/
-	{ 2718, 2432, 2310, 1946},/*T2*/
-	{ 2535, 1991, 1858, 1873},/*T3*/
-	{ 2523, 1960, 1843, 1851},/*T4*/
+	{ 5000, 5000, 5000, 5000},/*T0*/
+	{ 5000, 5000, 5000, 5000},/*T1*/
+	{ 5000, 5000, 5000, 5000},/*T2*/
+	{ 5000, 5000, 5000, 5000},/*T3*/
+	{ 5000, 5000, 5000, 5000},/*T4*/
 	{ 2211, 1652, 1533, 1541},/*T5*/
 	{ 2201, 1642, 1523, 1531},/*T6*/
 	{ 2191, 1632, 1513, 1521},/*T7*/
@@ -90,8 +90,16 @@ int g_iavg_th[MAX_TABLE][TOTAL_BATTERY_NUMBER] = {
 };
 /* 0~0.5V for battery 0, 0.5~1V for battery 1*/
 /* 1~1.5V for battery 2, -1 for the last one (battery 3) */
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+int g_battery_id_voltage[TOTAL_BATTERY_NUMBER] = {
+	329, 439, -1, -1};
+#elif defined(CONFIG_N28_CHARGER_PRIVATE)
+int g_battery_id_voltage[TOTAL_BATTERY_NUMBER] = {
+	439, 266, 66, -1};
+#else
 int g_battery_id_voltage[TOTAL_BATTERY_NUMBER] = {
 	500000, 1000000, 1500000, -1};
+#endif
 
 int g_FG_PSEUDO1[MAX_TABLE][TOTAL_BATTERY_NUMBER] = {
 	/*bat1,   bat2,   bat3,    bat4*/
@@ -218,28 +226,31 @@ int g_temperature[MAX_TABLE] = {
 #define BIF_NTC_R 16000
 
 #if (BAT_NTC_10 == 1)
-struct fg_temp fg_temp_table[21] = {
-		{-40, 195652},
-		{-35, 148171},
-		{-30, 113347},
-		{-25, 87559},
-		{-20, 68237},
-		{-15, 53650},
-		{-10, 42506},
-		{-5, 33892},
-		{0, 27219},
-		{5, 22021},
-		{10, 17926},
-		{15, 14674},
-		{20, 12081},
+// S96818AA3-815, gujiayin.wt, MODIFY, 20240909, modify battery temperature resistance according to customer requirements
+struct fg_temp fg_temp_table[23] = {
+		{-40, 205200},
+		{-35, 154800},
+		{-30, 117900},
+		{-25, 90690},
+		{-20, 70370},
+		{-15, 55070},
+		{-10, 43440},
+		{-5, 34530},
+		{0, 27640},
+		{5, 22270},
+		{10, 18060},
+		{15, 14740},
+		{20, 12110},
 		{25, 10000},
-		{30, 8315},
-		{35, 6948},
-		{40, 5834},
-		{45, 4917},
-		{50, 4161},
-		{55, 3535},
-		{60, 3014}
+		{30, 8309},
+		{35, 6941},
+		{40, 5828},
+		{45, 4916},
+		{50, 4165},
+		{55, 3543},
+		{60, 3027},
+		{65, 2595},
+		{70, 2233}
 };
 #endif
 

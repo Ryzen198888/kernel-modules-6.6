@@ -262,7 +262,22 @@ extern struct ccci_ccb_config ccb_configs[];
 
 #define CCCI_IOC_CCB_CTRL_INFO			\
 	_IOWR(CCCI_IOC_MAGIC, 71, struct ccb_ctrl_info)
-/* for cancel ccb poll */
+
+/* for user space ccci mdinit user */
+#define CCCI_IOC_GET_MDINIT_KILLED      \
+	_IOR(CCCI_IOC_MAGIC, 72, unsigned int)
+
+/* modem log */
+#define CCCI_IOC_ENTER_UPLOAD		\
+	_IO(CCCI_IOC_MAGIC, 73)
+
+#define CCCI_IOC_DRV_ENTER_UPLOAD	\
+	_IO(CCCI_IOC_MAGIC, 74) /* modem log for s */
+
+#define CCCI_IOC_LOG_LVL	\
+	_IOW(CCCI_IOC_MAGIC, 75, unsigned int) /* modem log for s */
+
+/* for meta cancel poll */
 #define CCCI_IOC_SMEM_POLL_EXIT	\
 	_IO(CCCI_IOC_MAGIC, 76)
 #define CCCI_IOC_SET_HEADER			\
@@ -476,11 +491,20 @@ enum CCCI_CH {
 	CCCI_BIP_TX			= 176,
 	CCCI_UDC_RX			= 177,
 	CCCI_UDC_TX			= 178,
+	CCCI_MIPI_CHANNEL_RX		= 179,
+	CCCI_MIPI_CHANNEL_TX		= 180,
 
 	CCCI_TCHE_RX			= 181,
 	CCCI_TCHE_TX			= 182,
 	CCCI_DISP_RX			= 183,
 	CCCI_DISP_TX			= 184,
+
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+	/* support Samsung RIL CIQ node  (185, 186) */
+	CCCI_CIQ_RX				= 185,
+	CCCI_CIQ_TX				= 186,
+#endif
+
 	CCCI_WIFI_RX			= 187,
 	CCCI_WIFI_TX			= 188,
 	CCCI_VTS_RX			= 189,
@@ -488,6 +512,12 @@ enum CCCI_CH {
 
 	CCCI_IKERAW_RX			= 191,
 	CCCI_IKERAW_TX			= 192,
+	CCCI_RIL_IPC0_RX		= 193,
+	CCCI_RIL_IPC0_TX		= 194,
+	CCCI_RIL_IPC1_RX		= 195,
+	CCCI_RIL_IPC1_TX		= 196,
+	CCCI_VT_CTL_RX			= 197,
+	CCCI_VT_CTL_TX			= 198,
 
 	CCCI_MD_DIRC_RX			= 200,
 	CCCI_MD_DIRC_TX			= 201,
@@ -538,10 +568,37 @@ enum CCCI_CH {
 	CCCI_C2K_AT8,	/*rild AT8 ch for c2k*/
 	CCCI_C2K_LB_DL,	/*downlink loopback*/
 
+#ifdef CONFIG_MTK_SRIL_SUPPORT
 	/* virtual channels */
 	CCCI_DUMMY_CH,
 	CCCI_SMEM_CH,
 	CCCI_CCB_CTRL,
+
+	/* NAD test */
+	CCCI_AT_RX			= 258,
+	CCCI_AT_TX			= 259,
+
+	/* increase ccmni to 30, so increase channels */
+	CCCI_CCMNI22_RX,
+	CCCI_CCMNI22_TX,
+	CCCI_CCMNI23_RX,
+	CCCI_CCMNI23_TX,
+	CCCI_CCMNI24_RX,
+	CCCI_CCMNI24_TX,
+	CCCI_CCMNI25_RX,
+	CCCI_CCMNI25_TX,
+	CCCI_CCMNI26_RX,
+	CCCI_CCMNI26_TX,
+	CCCI_CCMNI27_RX,
+	CCCI_CCMNI27_TX,
+	CCCI_CCMNI28_RX,
+	CCCI_CCMNI28_TX,
+	CCCI_CCMNI29_RX,
+	CCCI_CCMNI29_TX,
+	CCCI_CCMNI30_RX,
+	CCCI_CCMNI30_TX,
+#endif
+
 	CCCI_MAX_CH_NUM, /* RX channel ID should NOT be >= this!! */
 	CCCI_OVER_MAX_CH, /* for C2K channel mapping */
 	CCCI_MONITOR_CH_ID = 0xf0000000, /* for mdinit */
@@ -640,5 +697,8 @@ unsigned int ccci_get_boot_mode_from_dts(void);
 extern int ccci_register_dev_node(const char *name, int major_id, int minor);
 #ifdef CCCI_KMODULE_ENABLE
 int ccci_init(void);
+#endif
+#ifdef MTK_TC10_FEATURE_SET_DEBUG_LEVEL
+void drv_tri_panic_by_lvl(void);
 #endif
 #endif	/* __CCCI_CORE_H__ */

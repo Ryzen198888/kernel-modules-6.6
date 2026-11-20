@@ -999,8 +999,13 @@ musb_g_ep0_queue(struct usb_ep *e, struct usb_request *r, gfp_t gfp_flags)
 
 	if (!musb->is_active) {
 		DBG(0, "ep0 request queued when usb not active\n");
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+		//status = -EINVAL;
+		//goto cleanup;
+#else
 		status = -EINVAL;
 		goto cleanup;
+#endif
 	}
 
 	if (!list_empty(&ep->req_list)) {

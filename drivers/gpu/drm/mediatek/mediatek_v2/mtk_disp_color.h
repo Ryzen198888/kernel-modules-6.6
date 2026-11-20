@@ -84,6 +84,10 @@ struct mtk_disp_color_tile_overhead_v {
 	unsigned int comp_overhead_v;
 };
 
+struct color_backup {
+	unsigned int COLOR_CFG_MAIN;
+};
+
 struct mtk_disp_color_primary {
 	struct DISP_PQ_PARAM color_param;
 	int ncs_tuning_mode;
@@ -97,6 +101,7 @@ struct mtk_disp_color_primary {
 	unsigned int width;
 	struct MDP_COLOR_CAP mdp_color_cap;
 	struct DISPLAY_PQ_T color_index;
+	struct color_backup color_backup;
 	struct DISP_AAL_DRECOLOR_PARAM drecolor_param;
 	struct mutex data_lock;
 	unsigned int relay_state;
@@ -119,6 +124,8 @@ struct mtk_disp_color {
 	struct mtk_disp_color_tile_overhead_v tile_overhead_v;
 	unsigned long color_dst_w;
 	unsigned long color_dst_h;
+	atomic_t color_is_clock_on;
+	spinlock_t clock_lock;
 	unsigned int set_partial_update;
 	unsigned int roi_height;
 };

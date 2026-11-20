@@ -3920,8 +3920,10 @@ static void mtk_battery_daemon_handler(struct mtk_battery *gm, void *nl_data,
 		soc_type = msg->subcmd_para1;
 
 		memcpy(&daemon_soc, &msg->data[0], sizeof(daemon_soc));
-		if (soc_type == 0)
+		if (soc_type == 0) {
 			gm->soc = (daemon_soc + 50) / 100;
+			gm->ss_precise_soc = (daemon_soc + 5) / 10;
+		}
 
 		bm_debug(gm,
 		"FG_DAEMON_CMD_SET_KERNEL_SOC = %d %d, type:%d\n",
@@ -3948,10 +3950,13 @@ static void mtk_battery_daemon_handler(struct mtk_battery *gm, void *nl_data,
 		gm->fg_cust_data.ui_old_soc = daemon_ui_soc;
 		old_uisoc = gm->ui_soc;
 
-		if (gm->disableGM30 == true)
+		if (gm->disableGM30 == true) {
 			gm->ui_soc = 50;
-		else
+			gm->ss_precise_ui_soc = 50 * 10;
+		} else {
 			gm->ui_soc = (daemon_ui_soc + 50) / 100;
+			gm->ss_precise_ui_soc = (daemon_ui_soc + 5) / 10;
+		}
 
 		/* when UISOC changes, check the diff time for smooth */
 		if (old_uisoc != gm->ui_soc) {
@@ -3959,15 +3964,15 @@ static void mtk_battery_daemon_handler(struct mtk_battery *gm, void *nl_data,
 			dtime = ktime_sub(ctime, gm->uisoc_oldtime);
 			diff_time = ktime_to_timespec64(dtime);
 
-			bm_err(gm, "[K]FG_DAEMON_CMD_SET_KERNEL_UISOC = %d %d GM3:%d old:%d diff=%lld\n",
-				daemon_ui_soc, gm->ui_soc,
+			bm_err(gm, "[K]FG_DAEMON_CMD_SET_KERNEL_UISOC = %d %d %dGM3:%d old:%d diff=%lld\n",
+				daemon_ui_soc, gm->ui_soc, gm->ss_precise_ui_soc,
 				gm->disableGM30, old_uisoc, diff_time.tv_sec);
 			gm->uisoc_oldtime = ctime;
 			battery_update(gm->bm);
 
 		} else {
-			bm_debug(gm, "FG_DAEMON_CMD_SET_KERNEL_UISOC = %d %d GM3:%d\n",
-				daemon_ui_soc, gm->ui_soc, gm->disableGM30);
+			bm_debug(gm, "FG_DAEMON_CMD_SET_KERNEL_UISOC = %d %d %d GM3:%d\n",
+				daemon_ui_soc, gm->ui_soc, gm->ss_precise_ui_soc, gm->disableGM30);
 			/* ac_update(&ac_main); */
 			battery_update(gm->bm);
 		}
@@ -4361,8 +4366,9 @@ static void mtk_battery_daemon_handler(struct mtk_battery *gm, void *nl_data,
 	{
 		memcpy(&int_value, &msg->data[0], sizeof(int_value));
 		gm->soc = (int_value + 50) / 100;
-		bm_debug(gm, "FG_DAEMON_CMD_SET_SOC %d\n",
-			gm->soc);
+		gm->ss_precise_soc = (int_value + 5) / 10;
+		bm_debug(gm, "FG_DAEMON_CMD_SET_SOC %d, %d\n",
+			gm->soc, gm->ss_precise_soc);
 	}
 	break;
 	case FG_DAEMON_CMD_SET_C_D0_SOC:
@@ -5689,22 +5695,32 @@ static int mtk_battery_resume(struct mtk_battery *gm)
 		gm->cmd_disable_nafg);
 
 	version = gauge_get_int_property(gm, GAUGE_PROP_HW_VERSION);
-	if (version >=
-		GAUGE_HW_V2000
-		&& gm->gauge->hw_status.iavg_intr_flag == 1) {
-		enable_gauge_irq(gm->gauge, FG_IAVG_H_IRQ);
-		if (gm->gauge->hw_status.iavg_lt > 0)
-			enable_gauge_irq(gm->gauge, FG_IAVG_L_IRQ);
+	if (gm->disableGM30) {
+		bm_info(gm, "[%s] fg_disabled, don't enable iavg interrupt\n", __func__);
+	} else {
+		if (version >=
+			GAUGE_HW_V2000
+			&& gm->gauge->hw_status.iavg_intr_flag == 1) {
+			enable_gauge_irq(gm->gauge, FG_IAVG_H_IRQ);
+			if (gm->gauge->hw_status.iavg_lt > 0)
+				enable_gauge_irq(gm->gauge, FG_IAVG_L_IRQ);
+		}
 	}
+
 	/* reset nafg monitor time to avoid suspend for too long case */
 	gm->last_nafg_update_time = ktime_get_boottime();
 
 	fg_update_sw_iavg(gm);
 
-	if (gm->enable_tmp_intr_suspend == 0) {
-		gauge_set_property(gm, GAUGE_PROP_EN_BAT_TMP_LT, 1);
-		gauge_set_property(gm, GAUGE_PROP_EN_BAT_TMP_HT, 1);
-	enable_bat_temp_det(gm, 1);
+	if (gm->disableGM30) {
+		/* [ALPS07693838] Don't enable irq during battery_resume with fg_disabled */
+		bm_info(gm, "[%s] fg_disabled, don't enable bat_temp interrupt\n", __func__);
+	} else {
+		if (gm->enable_tmp_intr_suspend == 0) {
+			gauge_set_property(gm, GAUGE_PROP_EN_BAT_TMP_LT, 1);
+			gauge_set_property(gm, GAUGE_PROP_EN_BAT_TMP_HT, 1);
+		enable_bat_temp_det(gm, 1);
+		}
 	}
 
 	return 0;

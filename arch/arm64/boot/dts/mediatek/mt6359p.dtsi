@@ -514,18 +514,21 @@
 					<&pmic_auxadc AUXADC_BATADC>,
 					<&pmic_auxadc AUXADC_VBIF>,
 					<&pmic_auxadc AUXADC_IMP>,
-					<&pmic_auxadc AUXADC_IMIX_R>;
+					<&pmic_auxadc AUXADC_IMIX_R>,
+					<&auxadc 5>;
 			io-channel-names = "pmic_battery_temp",
 					"pmic_battery_voltage",
 					"pmic_bif_voltage",
 					"pmic_ptim_voltage",
-					"pmic_ptim_r";
+					"pmic_ptim_r",
+					"batteryID-channel";
 			nvmem-cells = <&fg_init>, <&fg_soc>;
 			nvmem-cell-names = "initialization", "state-of-charge";
 		};
 		mt6359keys: mt6359keys {
 			compatible = "mediatek,mt6359p-keys";
-			mediatek,long-press-mode = <1>;
+			/* S96901AA5-335, wenhui.wt,add, 20240904,VolDown + power key enter dump mode for 8s */
+			mediatek,long-press-mode = <2>;
 			power-off-time-sec = <0>;
 
 			power {
@@ -534,7 +537,7 @@
 			};
 
 			home {
-				linux,keycodes = <115>;
+				linux,keycodes = <114>;
 			};
 		};
 

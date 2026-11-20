@@ -139,6 +139,26 @@ static struct port_t md_ccci_ports_6293[] = {
 	{CCCI_EPDG4_TX, CCCI_EPDG4_RX, 1, 1, 0xFF, 0xFF,
 		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
 		&char_port_ops, 40, "ccci_epdg4",},
+
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+	/*
+	 * ALPS07138413:
+	 * minor number 80~99 are reserved for SS items
+	 * */
+	{CCCI_RIL_IPC0_TX, CCCI_RIL_IPC0_RX, 1, 1, 0xFF, 0xFF,
+		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
+		&char_port_ops, 80, "ccci_umts_ipc0",},
+	{CCCI_RIL_IPC1_TX, CCCI_RIL_IPC1_RX, 1, 1, 0xFF, 0xFF,
+		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
+		&char_port_ops, 81, "ccci_umts_ipc1",},
+	{CCCI_VT_CTL_TX, CCCI_VT_CTL_RX, 1, 1, 0xFF, 0xFF,
+		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
+		&char_port_ops, 82, "ttyC4",},
+	{CCCI_CIQ_TX, CCCI_CIQ_RX, 2, 2, 0xFF, 0xFF,
+		MD1_NORMAL_HIF, (PORT_F_WITH_CHAR_NODE | PORT_F_CLOSE_NO_DROP_PKT),
+		&char_port_ops, 83, "ccci_ciq",},
+#endif
+
 /* IPC char port minor= minor idx + CCCI_IPC_MINOR_BASE(100) */
 	{CCCI_IPC_TX, CCCI_IPC_RX, 1, 1, 0xFF, 0xFF,
 		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
@@ -383,6 +403,29 @@ static struct port_t md_ccci_ports[] = {
 		DATA_AT_CMD_Q, DATA_AT_CMD_Q, 0xFF, 0xFF, MD1_NORMAL_HIF,
 		(PORT_F_WITH_CHAR_NODE|PORT_F_CH_TRAFFIC|PORT_F_DUMP_RAW_DATA),
 		&char_port_ops, 50, "ttyCMIPC9",},
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+	/*
+	 * ALPS07138413:
+	 * minor number 80~99 are reserved for SS items
+	 * */
+	{CCCI_RIL_IPC0_TX, CCCI_RIL_IPC0_RX, 1, 1, 0xFF, 0xFF,
+		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
+		&char_port_ops, 80, "ccci_umts_ipc0",},
+	{CCCI_RIL_IPC1_TX, CCCI_RIL_IPC1_RX, 1, 1, 0xFF, 0xFF,
+		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
+		&char_port_ops, 81, "ccci_umts_ipc1",},
+	{CCCI_VT_CTL_TX, CCCI_VT_CTL_RX, 1, 1, 0xFF, 0xFF,
+		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
+		&char_port_ops, 82, "ttyC4",},
+	{CCCI_CIQ_TX, CCCI_CIQ_RX, 2, 2, 0xFF, 0xFF,
+		MD1_NORMAL_HIF, (PORT_F_WITH_CHAR_NODE | PORT_F_CLOSE_NO_DROP_PKT),
+		&char_port_ops, 83, "ccci_ciq",},
+#endif
+
+/* NAD test, for md NAD test */
+	{CCCI_AT_TX, CCCI_AT_RX, 1, 1, 0xFF, 0xFF, MD1_NORMAL_HIF,
+		 PORT_F_WITH_CHAR_NODE,
+		&char_port_ops, 54, "ttyC_AT",},
 /* IPC char port minor= minor idx + CCCI_IPC_MINOR_BASE(100) */
 	{CCCI_IPC_TX, CCCI_IPC_RX, 1, 1, 0xFF, 0xFF,
 		MD1_NORMAL_HIF, PORT_F_WITH_CHAR_NODE,
@@ -454,7 +497,9 @@ static struct port_t md_ccci_ports[] = {
 	{CCCI_SMEM_CH, CCCI_SMEM_CH, SMEM_Q, SMEM_Q, SMEM_Q, SMEM_Q,
 		CCIF_HIF_ID, PORT_F_WITH_CHAR_NODE,
 		&smem_port_ops, SMEM_USER_CCB_META, "ccci_ccb_meta",},
-
+	{CCCI_SMEM_CH, CCCI_SMEM_CH, SMEM_Q, SMEM_Q, SMEM_Q, SMEM_Q,
+		CCIF_HIF_ID, PORT_F_WITH_CHAR_NODE,
+		&smem_port_ops, SMEM_USER_MD_POST_DUMP, "ccci_md_post_dump",},
 };
 
 int port_get_cfg(struct port_t **ports)

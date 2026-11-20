@@ -274,6 +274,8 @@ struct usb_offload_dev {
 	bool enable_adv_lowpwr;
 	bool adv_lowpwr;
 	bool adv_lowpwr_dl_only;
+	bool idle_lowpwr;
+	bool enable_idle_lowpwr;
 	bool is_streaming;
 	bool tx_streaming;
 	bool rx_streaming;

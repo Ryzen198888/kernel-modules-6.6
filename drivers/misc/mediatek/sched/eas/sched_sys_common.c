@@ -29,6 +29,9 @@ static struct attribute *sched_ctl_attrs[] = {
 #if IS_ENABLED(CONFIG_MTK_CORE_PAUSE)
 	&sched_core_pause_info_attr.attr,
 #endif
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+	&sched_prio_control.attr,
+#endif
 	NULL,
 };
 
@@ -75,3 +78,48 @@ void cleanup_sched_common_sysfs(void)
 		kobj = NULL;
 	}
 }
+
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+int sysctl_prio_control_low;
+int sysctl_prio_control_high;
+ssize_t store_sched_prio_control(struct kobject *kobj, struct kobj_attribute *attr,
+const char __user *buf, size_t cnt)
+{
+	int low, high;
+	int ret;
+	
+	ret = sscanf(buf, "%d %d", &low, &high);
+
+	if (ret < 1 || ret > 2)
+		return -EINVAL;
+
+	if (low != 0 && (low > 139 || low < 100))
+		return -EINVAL;
+
+	if (high != 0 && (high > 139 || high < 100))
+		return -EINVAL;
+
+	if (low != 0 && high != 0 && high >= low)
+		return -EINVAL;
+		
+	sysctl_prio_control_low = low;
+	sysctl_prio_control_high = high;
+	
+	return cnt;
+}
+
+ssize_t show_sched_prio_control(struct kobject *kobj,
+struct kobj_attribute *attr, char *buf)
+{
+	unsigned int len = 0;
+	unsigned int max_len = 4096;
+
+	len += snprintf(buf+len, max_len-len, "%d %d\n", sysctl_prio_control_low, sysctl_prio_control_high);
+
+	return len;
+}
+
+struct kobj_attribute sched_prio_control =
+__ATTR(sched_prio_control, 0664, show_sched_prio_control, store_sched_prio_control);
+#endif
+

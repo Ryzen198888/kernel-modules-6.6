@@ -16,6 +16,9 @@ struct stCAM_CAL_LIST_STRUCT {
 	unsigned int slaveID;
 	cam_cal_cmd_func readCamCalData;
 	unsigned int maxEepromSize;
+#ifdef __CONFIG_WING_CAM_CAL__V1__
+	cam_cal_cmd_func writeCamCalData;
+#endif
 };
 
 extern unsigned int  zte_s5k4h7_read_region(struct i2c_client *client,

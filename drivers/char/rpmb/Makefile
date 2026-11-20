@@ -11,6 +11,12 @@ ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/mmc/core
 ccflags-y += -I$(srctree)/drivers/mmc/host
 ccflags-y += -I$(srctree)/drivers/mmc/core
 
+ifneq ($(findstring $(CONFIG_TEEGRIS_TEE_SUPPORT), y m),)
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/char/rpmb/drrpmb_gp/public
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/tee/tzdev/$(CONFIG_TEEGRIS_VERSION)
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/tee/tzdev/$(CONFIG_TEEGRIS_VERSION)/include/tzdev
+endif
+
 obj-$(CONFIG_RPMB) += rpmb-mtk.o
 
 obj-$(CONFIG_RPMB) += rpmb.o

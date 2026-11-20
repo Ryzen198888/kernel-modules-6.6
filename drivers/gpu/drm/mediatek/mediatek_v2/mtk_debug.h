@@ -8,10 +8,10 @@
 
 #include "mtk_panel_ext.h"
 
-#define ERROR_BUFFER_COUNT 4
-#define FENCE_BUFFER_COUNT 20
-#define DEBUG_BUFFER_COUNT 30
-#define DUMP_BUFFER_COUNT 10
+#define ERROR_BUFFER_COUNT 16
+#define FENCE_BUFFER_COUNT 80
+#define DEBUG_BUFFER_COUNT 100
+#define DUMP_BUFFER_COUNT 40
 #define STATUS_BUFFER_COUNT 3
 #define _DRM_P_H_
 #if IS_ENABLED(CONFIG_MT_ENG_BUILD) || !IS_ENABLED(CONFIG_MTK_GMO_RAM_OPTIMIZE)
@@ -19,6 +19,9 @@
 #else
 #define LOGGER_BUFFER_SIZE (256)
 #endif
+
+#define LOGGER_BUFFER_SIZE (16 * 1024)
+
 #define DEBUG_BUFFER_SIZE                                                      \
 	(4096 +                                                                \
 	 (ERROR_BUFFER_COUNT + FENCE_BUFFER_COUNT + DEBUG_BUFFER_COUNT +       \
@@ -47,6 +50,42 @@ enum MTK_DRM_DEBUG_LOG_SWITCH_OPS {
 	MTK_DRM_FENCE_LOG,
 	MTK_DRM_IRQ_LOG,
 };
+
+enum DISP_FRAME_STATE {
+	DISP_FRAME_START = 0,
+	DISP_FRAME_DONE,
+};
+
+//#define CUSTOMER_USE_SIMPLE_API 1
+enum mtk_set_lcm_sceanario {
+	SET_LCM_NONE = 0,
+	SET_LCM_POWER_MODE_SWITCH,
+
+	SET_LCM_CMDQ_AVAILABLE,
+
+	SET_LCM_FPS_CHANGE,
+
+	SET_LCM_HBM_CMD,
+
+	SET_LCM_BL,
+
+	SET_LCM_CMDQ_FRAME_DONE,
+
+	SET_LCM_POWER_MODE_NEED_CMDQ,
+	SET_LCM_DISP_ON,
+};
+
+#define SET_LCM_BLOCKING_NOWAIT 3
+#define SET_LCM_NONBLOCKING 2
+#define SET_LCM_BLOCKING 1
+
+struct frame_condition_wq {
+	wait_queue_head_t wq;
+	atomic_t condition;
+};
+
+int mtk_drm_ioctl_pq_get_persist_property(struct drm_device *dev, void *data,
+	struct drm_file *file_priv);
 
 extern int mtk_disp_hrt_bw_dbg(void);
 
@@ -94,9 +133,16 @@ bool mtkfb_is_force_partial_roi(void);
 int mtkfb_force_partial_y_offset(void);
 int mtkfb_force_partial_height(void);
 
-int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg, bool blocking);
-int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg);
 bool mtk_disp_get_logger_enable(void);
+int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
+			int blocking, bool need_lock);
+int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg, bool need_lock);
+int set_lcm_wrapper(struct cmdq_pkt *handle, struct mtk_ddic_dsi_msg *cmd_msg, int blocking);
+int read_lcm_wrapper(struct cmdq_pkt *handle, struct mtk_ddic_dsi_msg *cmd_msg);
+void reset_frame_wq(struct frame_condition_wq *wq);
+void wakeup_frame_wq(struct frame_condition_wq *wq);
+int wait_frame_condition(enum DISP_FRAME_STATE state, unsigned int timeout);
+int mtk_drm_set_frame_skip(bool skip);
 #endif
 
 enum mtk_drm_mml_dbg {

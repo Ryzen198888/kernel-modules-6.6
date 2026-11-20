@@ -11,9 +11,25 @@
 
 #define MAX_EEPROM_SIZE_32K 0x8000
 #define MAX_EEPROM_SIZE_16K 0x4000
+#if defined(__CONFIG_WING_CAM_CAL__)
+extern unsigned int Common_read_region_bywing(struct i2c_client *client, unsigned int addr,
+				unsigned char *data, unsigned int size);
+#endif
 
 struct stCAM_CAL_LIST_STRUCT g_camCalList[] = {
 	/*Below is commom sensor */
+	#if defined(__CONFIG_WING_CAM_CAL__)
+	{W2S5KJN1REARTRULY_SENSOR_ID, 0xA0, Common_read_region_bywing ,12679},
+	{W2S5KJN1REARST_SENSOR_ID, 0xA0, Common_read_region_bywing ,12679},
+	{W2HI5022QREARTXD_SENSOR_ID, 0xA0, Common_read_region_bywing ,12679},
+	{W2SC1300MCSFRONTST_SENSOR_ID, 0xA0, Common_read_region_bywing},
+	{W2SC1300MCSFRONTTXD_SENSOR_ID, 0xA0, Common_read_region_bywing},
+	{W2HI1336FRONTTRULY_SENSOR_ID, 0x40, Common_read_region_bywing},
+	{W2SC202CSMICROLH_SENSOR_ID, 0xA4, Common_read_region_bywing},
+	{W2GC02M1MICROCXT_SENSOR_ID, 0xA4, Common_read_region_bywing},
+	{W2BF2253LMICROSJ_SENSOR_ID, 0xA4, Common_read_region_bywing},
+	#endif
+	#if 0
 	{HI1339_SENSOR_ID, 0xB0, Common_read_region},
 	{OV13B10LZ_SENSOR_ID, 0xB0, Common_read_region},
 	{GC5035_SENSOR_ID,  0x7E, Common_read_region},
@@ -42,6 +58,7 @@ struct stCAM_CAL_LIST_STRUCT g_camCalList[] = {
 	{IMX386_MONO_SENSOR_ID, 0xA0, Common_read_region},
 	{IMX499_SENSOR_ID, 0xA0, Common_read_region},
 	/*  ADD before this line */
+	#endif
 	{0, 0, 0}       /*end of list */
 };
 

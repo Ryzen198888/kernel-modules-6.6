@@ -21,6 +21,12 @@
       #include "../../codecs/mt6358-accdet.h"
 #endif
 
+/* +Req S96818AA1-1936 dailei.wt 20240817 fs1512 audio bringup */
+// FourSemi Add for FS150X start
+#include "fs150x.h"
+// FourSemi Add for FS150X end
+/* -Req S96818AA1-1936 dailei.wt 20240817 fs1512 audio bringup */
+
 /*
  * if need additional control for the ext spk amp that is connected
  * after Lineout Buffer / HP Buffer on the codec, put the control in
@@ -416,6 +422,14 @@ SND_SOC_DAILINK_DEFS(hostless_fm,
 	DAILINK_COMP_ARRAY(COMP_CPU("Hostless FM DAI")),
 	DAILINK_COMP_ARRAY(COMP_DUMMY()),
 	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+SND_SOC_DAILINK_DEFS(hostless_fm_record,
+	DAILINK_COMP_ARRAY(COMP_CPU("Hostless FM RECORD DAI")),
+	DAILINK_COMP_ARRAY(COMP_DUMMY()),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+SND_SOC_DAILINK_DEFS(hostless_adda_dl_hwgain,
+	DAILINK_COMP_ARRAY(COMP_CPU("Hostless_ADDA_DL_HWGain DAI")),
+	DAILINK_COMP_ARRAY(COMP_DUMMY()),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
 SND_SOC_DAILINK_DEFS(hostless_speech,
 	DAILINK_COMP_ARRAY(COMP_CPU("Hostless Speech DAI")),
 	DAILINK_COMP_ARRAY(COMP_DUMMY()),
@@ -655,6 +669,26 @@ static struct snd_soc_dai_link mt6768_mt6358_dai_links[] = {
 		.dpcm_capture = 1,
 		.ignore_suspend = 1,
 		SND_SOC_DAILINK_REG(hostless_fm),
+	},
+	{
+		.name = "Hostless_FM_Record",
+		.stream_name = "Hostless_FM_Record",
+		.trigger = {SND_SOC_DPCM_TRIGGER_PRE,
+			    SND_SOC_DPCM_TRIGGER_PRE},
+		.dynamic = 1,
+		.dpcm_capture = 1,
+		.ignore_suspend = 1,
+		SND_SOC_DAILINK_REG(hostless_fm_record),
+	},
+	{
+		.name = "Hostless_ADDA_DL_HWGain",
+		.stream_name = "Hostless_ADDA_DL_HWGain",
+		.trigger = {SND_SOC_DPCM_TRIGGER_PRE,
+			    SND_SOC_DPCM_TRIGGER_PRE},
+		.dynamic = 1,
+		.dpcm_playback = 1,
+		.ignore_suspend = 1,
+		SND_SOC_DAILINK_REG(hostless_adda_dl_hwgain),
 	},
 	{
 		.name = "Hostless_Speech",
@@ -962,6 +996,13 @@ static int mt6768_mt6358_dev_probe(struct platform_device *pdev)
 	else
 		dev_err(&pdev->dev, "%s snd_soc_register_card pass %d\n",
 				__func__, ret);
+
+/* +Req S96818AA1-1936,dailei.wt,20240817, fs1512 pa audio bringup */
+// FourSemi Add for FS150X start
+	ret = fs150x_audio_amp_init(card);
+	if (ret)
+		pr_err("fs150x: Failed to init device(%d)\n", ret);
+/* -Req S96818AA1-1936,dailei.wt,20240817, fs1512 pa audio bringup */
 	return ret;
 }
 

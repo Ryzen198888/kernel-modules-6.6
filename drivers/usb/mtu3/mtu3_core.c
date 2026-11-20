@@ -25,8 +25,6 @@
 #include <linux/usb/typec.h>
 #include "class.h"
 
-#include "mtk_charger.h"
-
 static int ep_fifo_alloc(struct mtu3_ep *mep, u32 seg_size)
 {
 	struct mtu3_fifo_info *fifo = mep->fifo;
@@ -80,25 +78,19 @@ static void mtu3_vbus_draw_work(struct work_struct *data)
 	union power_supply_propval val;
 	int ret;
 
-	if (mtu->is_active) {
-		if (mtu->vbus_draw < USB_SELF_POWER_VBUS_MAX_DRAW)
-			val.intval = 0; /* 0 mA*/
-		else if (mtu->vbus_draw == USB_SELF_POWER_VBUS_MAX_DRAW)
-			val.intval = 100; /* 100 mA*/
+	val.intval = mtu->is_active &&	!(mtu->vbus_draw > USB_SELF_POWER_VBUS_MAX_DRAW);
+
+	if (mtu->is_power_limit != val.intval) {
+		ret = power_supply_set_property(mtu->usb_psy,
+			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
+		if (!ret)
+			mtu->is_power_limit = val.intval;
 		else
-			val.intval = UNLIMIT_CURRENT_MASK; /* unlimited */
-	} else
-		val.intval = UNLIMIT_CURRENT_MASK; /* unlimited */
+			dev_info(mtu->dev, "%s set property error:%d\n", __func__, ret);
+	}
 
-	val.intval |= USB_CURRENT_MASK;
-
-	ret = power_supply_set_property(mtu->usb_psy,
-		POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT, &val);
-	if (ret)
-		dev_info(mtu->dev, "%s set property error:%d\n", __func__, ret);
-
-	dev_info(mtu->dev, "%s: limited %d, %d mA\n",
-		__func__, (val.intval & UNLIMIT_CURRENT_MASK) ? 0 : 1, mtu->vbus_draw);
+	dev_info(mtu->dev, "%s %d mA, is_limit %d\n",
+		__func__, mtu->vbus_draw, mtu->is_power_limit);
 }
 
 int mtu3_gadget_vbus_draw(struct usb_gadget *g, unsigned int mA)
@@ -606,6 +598,8 @@ void mtu3_start(struct mtu3 *mtu)
 
 	if (mtu->softconnect)
 		mtu3_dev_on_off(mtu, 1);
+	else if (!mtu->is_gadget_ready)
+		ssusb_phy_dp_pullup(mtu->ssusb);
 
 	/* set vbus limit*/
 	mtu3_gadget_vbus_draw(&mtu->g, USB_SELF_POWER_VBUS_MAX_DRAW);
@@ -1098,6 +1092,15 @@ static irqreturn_t mtu3_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static void mtu3_gadget_set_ready(struct mtu3 *mtu)
+{
+	struct device_node *np = mtu->dev->of_node;
+
+	dev_info(mtu->dev, "remove cdp-block property\n");
+
+	of_remove_property(np, of_find_property(np, "cdp-block", NULL));
+}
+
 static int mtu3_hw_init(struct mtu3 *mtu)
 {
 	u32 value;
@@ -1136,6 +1139,7 @@ static int mtu3_hw_init(struct mtu3 *mtu)
 		return -ENOMEM;
 
 	mtu3_regs_init(mtu);
+	mtu3_gadget_set_ready(mtu);
 
 	return 0;
 }

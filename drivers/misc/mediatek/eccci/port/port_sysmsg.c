@@ -21,6 +21,11 @@
 #include "ccci_swtp.h"
 #include "fsm/ccci_fsm_internal.h"
 
+#if defined(CONFIG_WT_PROJECT_S96901AA1) || defined(CONFIG_WT_PROJECT_S96901WA1)
+#include <linux/hardware_info.h>
+extern char Lcm_name[HARDWARE_MAX_ITEM_LONGTH];
+#endif
+
 #define MAX_QUEUE_LENGTH 16
 
 struct md_rf_notify_struct {
@@ -48,6 +53,35 @@ static void sys_msg_MD_RF_Notify(unsigned int bit_value, unsigned int data_1)
 {
 	int i;
 	unsigned int data_send;
+
+#if defined(CONFIG_WT_PROJECT_S96901AA1) || defined(CONFIG_WT_PROJECT_S96901WA1)
+	pr_info("bit_value before select: %X,data_1:%X :\n",bit_value,data_1);
+
+	if (strstr(Lcm_name, "ft8722_fhdp_wt_dsi_vdo_cphy_90hz_txd")) {
+		bit_value = bit_value & 1;
+		pr_info("ft8722_fhdp_wt_dsi_vdo_cphy_90hz_txd bit_value: %X,data_1:%X :\n",bit_value,data_1);
+	} else if (strstr(Lcm_name, "ili7807s_fhdp_wt_dsi_vdo_cphy_90hz_tianma")) {
+		bit_value = bit_value & 4;
+		pr_info("ili7807s_fhdp_wt_dsi_vdo_cphy_90hz_tianma bit_value: %X,data_1:%X :\n",bit_value,data_1);
+	} else if (strstr(Lcm_name, "hx83112f_fhdp_wt_dsi_vdo_cphy_90hz_dsbj")) {
+		bit_value = bit_value & 8;
+		pr_info("hx83112f_fhdp_wt_dsi_vdo_cphy_90hz_dsbj bit_value: %X,data_1:%X :\n",bit_value,data_1);
+	} else if (strstr(Lcm_name, "hx83112f_fhdp_wt_dsi_vdo_cphy_90hz_djn")) {
+		bit_value = bit_value & 16;
+		pr_info("hx83112f_fhdp_wt_dsi_vdo_cphy_90hz_djn bit_value: %X,data_1:%X :\n",bit_value,data_1);
+	} else {
+		bit_value = bit_value & 32;
+		pr_info("ili7807s_fhdp_wt_dsi_vdo_cphy_90hz_chuangwei bit_value: %X,data_1:%X :\n",bit_value,data_1);
+	}
+
+	if (bit_value>= 1) {
+		bit_value = 1;
+	} else {
+		bit_value = 0;
+	}
+
+	pr_info("bit_value after select: %X,data_1:%X :\n",bit_value,data_1);
+#endif
 
 	for (i = 0; i < NOTIFY_LIST_ITM_NUM; i++) {
 		data_send = (bit_value&(1<<notify_members[i].bit))

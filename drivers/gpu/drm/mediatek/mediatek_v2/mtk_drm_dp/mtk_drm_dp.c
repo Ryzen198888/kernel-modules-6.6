@@ -32,7 +32,6 @@
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
-#include <linux/pm_domain.h>
 #include <linux/printk.h>
 #include <linux/regmap.h>
 #include <linux/refcount.h>
@@ -70,10 +69,6 @@
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_DP_MST_SUPPORT)
 #include "mtk_drm_dp_mst.h"
 #include "mtk_drm_dp_mst_drv.h"
-#endif
-
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_DPTX_AUTO)
-#define DP_PATCH_NIO
 #endif
 
 #define YUV422_PRIORITY		0x0
@@ -5067,13 +5062,7 @@ static int mtk_dp_vsvoter_parse(struct mtk_dp *mtk_dp, struct device_node *node)
 
 void mtk_dp_disconnect_release(struct mtk_dp *mtk_dp)
 {
-	int i;
 	enum dp_encoder_id encoder_id;
-
-	for (i = 0; i < ARRAY_SIZE(mtk_dp->mtk_connector); i++) {
-		if (mtk_dp->mtk_connector[i])
-			mtk_dp->mtk_connector[i]->out_mode = DP_OUT_NONE;
-	}
 
 	for (encoder_id = 0; encoder_id < DP_ENCODER_ID_MAX; encoder_id++) {
 		mtk_dp_video_mute(mtk_dp, encoder_id, true);
@@ -5094,14 +5083,6 @@ void mtk_dp_disconnect_release(struct mtk_dp *mtk_dp)
 
 	DP_MSG("Power OFF:%d", mtk_dp->power_on);
 	mtk_dp_analog_power_on_off(mtk_dp, false);
-
-	for (i = 0; i < ARRAY_SIZE(mtk_dp->mtk_connector); i++) {
-		if (mtk_dp->mtk_connector[i]) {
-			mtk_dp->mtk_connector[i]->assigned = false;
-			kfree(mtk_dp->mtk_connector[i]->edid);
-			mtk_dp->mtk_connector[i]->edid = NULL;
-		}
-	}
 
 	mtk_dp_vsvoter_clr(mtk_dp);
 }
@@ -5243,23 +5224,6 @@ static const struct drm_encoder_helper_funcs mtk_dp_encoder_helper_funcs = {
 	.atomic_check = mtk_dp_encoder_atomic_check,
 };
 
-static int mtk_dp_connector_index(struct mtk_dp *mtk_dp, struct mtk_dp_connector *mtk_connector)
-{
-	int i, index;
-
-	for (i = 0; i < ARRAY_SIZE(mtk_dp->mtk_connector); i++) {
-		if (mtk_dp->mtk_connector[i] == mtk_connector) {
-			index = i;
-			break;
-		}
-	}
-
-	if (i == ARRAY_SIZE(mtk_dp->mtk_connector))
-		index = -ENODEV;
-
-	return index;
-}
-
 static enum drm_connector_status mtk_dp_connector_detect
 	(struct drm_connector *connector, bool force)
 {
@@ -5268,19 +5232,11 @@ static enum drm_connector_status mtk_dp_connector_detect
 	enum drm_connector_status ret = connector_status_disconnected;
 	u8 sink_count = 0;
 
-#ifdef DP_PATCH_NIO
-	if (g_mtk_dp->virtual_connect) {
-		ret = g_mtk_dp->virtual_connect ? connector_status_connected : ret;
-		DP_MSG("[%s,%d] detect, connector status:%d", __func__, __LINE__, ret);
-		return ret;
-	}
-#endif
-
 	mtk_connector = container_of(connector, struct mtk_dp_connector, connector);
 	mtk_dp = mtk_connector->mtk_dp;
 
 	if (!mtk_dp->training_info.cable_plug_in)
-		goto end;
+		return ret;
 
 	if (mtk_dp->training_info.dp_mst_cap) {
 		mtk_dp->is_mst_start = true;
@@ -5300,13 +5256,6 @@ static enum drm_connector_status mtk_dp_connector_detect
 	}
 
 	DP_MSG("detect, connector status:%d", ret);
-
-end:
-	DP_MSG("connector[%d], plug in:%d, mst:%d, out mode:%d, sink count:%d, detect:%d",
-	       mtk_dp_connector_index(mtk_dp, mtk_connector),
-		mtk_dp->training_info.cable_plug_in,
-		mtk_dp->mst_enable, mtk_connector->out_mode,
-		mtk_dp->training_info.sink_count, ret);
 	return ret;
 }
 
@@ -5388,17 +5337,10 @@ static enum drm_mode_status mtk_dp_connector_mode_valid(struct drm_connector *co
 	mtk_connector = container_of(connector, struct mtk_dp_connector, connector);
 	mtk_dp = mtk_connector->mtk_dp;
 
-	DP_MSG("Htt:%d, Vtt:%d, Hact:%d, Vact:%d, fps:%d, clk:%d\n",
+	DP_DBG("Htt:%d, Vtt:%d, Hact:%d, Vact:%d, fps:%d, clk:%d\n",
 			mode->htotal, mode->vtotal,
 			mode->hdisplay, mode->vdisplay,
 			drm_mode_vrefresh(mode), mode->clock);
-
-#ifdef DP_PATCH_NIO
-	if (g_mtk_dp->virtual_connect) {
-		DP_MSG("Enter virtual Mode");
-		return MODE_OK;
-	}
-#endif
 
 	bpp = connector->display_info.color_formats & DRM_COLOR_FORMAT_YCBCR422 ? 16 : 24;
 	lane_count_min = mtk_dp->training_info.link_lane_count;
@@ -5414,21 +5356,9 @@ static enum drm_mode_status mtk_dp_connector_mode_valid(struct drm_connector *co
 	return MODE_OK;
 }
 
-#ifdef DP_PATCH_NIO
-static struct drm_display_mode dp_set_modes[] = {
-	/* 1920x1080@60Hz */
-	{ DRM_MODE("1920x1080", DRM_MODE_TYPE_DRIVER, 148500, 1920, 2008,
-		   2052, 2200, 0, 1080, 1084, 1089, 1125, 0,
-		   DRM_MODE_FLAG_PHSYNC | DRM_MODE_FLAG_PVSYNC),
-	  .picture_aspect_ratio = HDMI_PICTURE_ASPECT_16_9,},
-};
-#endif
-
 static int mtk_dp_connector_get_modes(struct drm_connector *connector)
 {
 	struct mtk_dp *mtk_dp;
-	struct drm_device *dev;
-	struct drm_display_mode *virtual_mode;
 	struct mtk_dp_connector *mtk_connector;
 	int ret, num_modes = 0;
 
@@ -5436,18 +5366,6 @@ static int mtk_dp_connector_get_modes(struct drm_connector *connector)
 
 	mtk_connector = container_of(connector, struct mtk_dp_connector, connector);
 	mtk_dp = mtk_connector->mtk_dp;
-
-#ifdef DP_PATCH_NIO
-	if (g_mtk_dp->virtual_connect) {
-		dev = connector->dev;
-		virtual_mode = drm_mode_duplicate(dev, &dp_set_modes[0]);
-		drm_mode_set_name(virtual_mode);
-		virtual_mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
-		drm_mode_probed_add(connector, virtual_mode);
-		DP_MSG("Get virtual mode");
-		return 1;
-	}
-#endif
 
 	if (mtk_dp->next_bridge) {
 		DP_MSG("getting timing mode from next bridge\n");
@@ -5653,135 +5571,6 @@ void mtk_dp_connect_attach_encoder(struct mtk_dp *mtk_dp)
 	}
 }
 
-#ifdef DP_PATCH_NIO
-struct mtk_dp_connector *mtk_dp_create_connector(struct mtk_dp *mtk_dp, enum dp_out_mode out_mode)
-{
-	u32 i;
-	int ret;
-	int con_index;
-	int bridge_index;
-	struct drm_property *prop;
-	struct drm_bridge *bridge;
-	struct mtk_dp_connector *mtk_connector;
-
-	for (i = 0; i < ARRAY_SIZE(mtk_dp->mtk_connector); i++) {
-		if (mtk_dp->mtk_connector[i] &&
-		    mtk_dp->mtk_connector[i]->assigned && mtk_dp->mtk_connector[i] &&
-			mtk_dp->mtk_connector[i]->out_mode == out_mode)
-			continue;
-
-		if (mtk_dp->mtk_connector[i] && mtk_dp->mtk_connector[i]->out_mode == out_mode) {
-			DP_MSG("use existed mtk connector[%d] with %d mode\n", i, out_mode);
-			mtk_dp->mtk_connector[i]->assigned = true;
-			return mtk_dp->mtk_connector[i];
-		}
-
-		if (mtk_dp->mtk_connector[i] && mtk_dp->mtk_connector[i]->out_mode != out_mode) {
-			DP_MSG("use existed mtk connector[%d], change to %d mode\n", i, out_mode);
-			mtk_dp->mtk_connector[i]->out_mode = out_mode;
-			mtk_dp->mtk_connector[i]->assigned = true;
-			return mtk_dp->mtk_connector[i];
-		}
-
-		if (!mtk_dp->mtk_connector[i]) {
-			con_index = i;
-			bridge_index = con_index;
-			break;
-		}
-	}
-
-	if (i == ARRAY_SIZE(mtk_dp->mtk_connector)) {
-		DP_MSG("can not find available mtk_connector");
-		return NULL;
-	}
-
-	bridge = devm_drm_of_get_bridge(mtk_dp->dev, mtk_dp->dev->of_node, bridge_index, 0);
-	if (IS_ERR(bridge)) {
-		DP_MSG("can not find bridge[%d, %d]", bridge_index, 0);
-		return NULL;
-	}
-	if (!bridge->encoder) {
-		DP_MSG("bridge have no encoder[%d, %d]", bridge_index, 0);
-		return NULL;
-	}
-	DP_MSG("found dp_intf[%d] bridge node:%pOF\n", bridge_index, bridge->of_node);
-
-	mtk_connector = kzalloc(sizeof(*mtk_connector), GFP_KERNEL);
-	if (!mtk_connector) {
-		DP_ERR("fail to kzalloc!\n");
-		return NULL;
-	}
-
-	mtk_connector->mtk_dp = mtk_dp;
-
-	ret = drm_connector_init(bridge->dev, &mtk_connector->connector,
-				 &mtk_dp_connector_funcs, DRM_MODE_CONNECTOR_DisplayPort);
-	if (ret) {
-		DP_MSG("failed to init connector:%d\n", ret);
-		kfree(mtk_connector);
-		return NULL;
-	}
-
-	drm_display_info_set_bus_formats(&mtk_connector->connector.display_info,
-					 mt8678_output_fmts,
-					 ARRAY_SIZE(mt8678_output_fmts));
-
-	drm_connector_helper_add(&mtk_connector->connector,
-				 &mtk_dp_connector_helper_funcs);
-	mtk_connector->connector.polled = DRM_CONNECTOR_POLL_HPD;
-
-	ret = drm_connector_attach_encoder(&mtk_connector->connector, bridge->encoder);
-	if (ret) {
-		DP_MSG("Failed to attach encoder:%d\n", ret);
-		kfree(mtk_connector);
-		return NULL;
-	}
-
-	mtk_connector->encoder = bridge->encoder;
-	mtk_connector->connector.encoder = bridge->encoder;
-
-	if (mtk_connector->connector.funcs->reset)
-		mtk_connector->connector.funcs->reset(&mtk_connector->connector);
-
-	ret = drm_connector_register(&mtk_connector->connector);
-	if (ret) {
-		DP_MSG("Failed to register connector:%d\n", ret);
-		kfree(mtk_connector);
-		return NULL;
-	}
-
-	drm_encoder_helper_add(bridge->encoder, &mtk_dp_encoder_helper_funcs);
-
-	mtk_dp->mtk_connector[con_index] = mtk_connector;
-	mtk_dp->mtk_connector[con_index]->out_mode = out_mode;
-	mtk_dp->mtk_connector[con_index]->assigned = true;
-	DP_MSG("create mtk connector[%d] with %d mode\n", con_index, out_mode);
-
-	return mtk_dp->mtk_connector[con_index];
-}
-#endif
-
-static int mtk_dp_delayed_hpd(void *arg)
-{
-	struct mtk_dp *mtk_dp = (struct mtk_dp *)arg;
-
-	DP_FUNC();
-
-	msleep(10000);
-
-	if (!g_mtk_dp->virtual_connect)
-		return 0;
-
-	mtk_dp_create_connector(mtk_dp, DP_OUT_SST);
-
-	DP_MSG("%s connect done", __func__);
-	msleep(1000);
-	mtk_dp_hotplug_uevent(1);
-	g_mtk_dp->virtual_connect = true;
-	DP_MSG("virtual_connect:%d done", g_mtk_dp->virtual_connect);
-	return 0;
-}
-
 static struct mtk_dp *mtk_dp_from_bridge(struct drm_bridge *b)
 {
 	return container_of(b, struct mtk_dp, bridge);
@@ -5790,13 +5579,10 @@ static struct mtk_dp *mtk_dp_from_bridge(struct drm_bridge *b)
 static int mtk_dp_bridge_attach(struct drm_bridge *bridge,
 				enum drm_bridge_attach_flags flags)
 {
-	int ret;
-	static struct task_struct *thread_st;
 	struct mtk_dp *mtk_dp = mtk_dp_from_bridge(bridge);
+	int ret;
 
 	DP_FUNC();
-
-	g_mtk_dp->virtual_connect = true;
 
 	if (!(flags & DRM_BRIDGE_ATTACH_NO_CONNECTOR)) {
 		DP_MSG("Driver does not provide a connector");
@@ -5814,22 +5600,13 @@ static int mtk_dp_bridge_attach(struct drm_bridge *bridge,
 		ret = drm_bridge_attach(bridge->encoder, mtk_dp->next_bridge,
 					&mtk_dp->bridge, flags);
 		if (ret) {
-			pr_info("Failed to attach external bridge:%d\n", ret);
+			drm_warn(mtk_dp->drm_dev,
+				 "Failed to attach external bridge:%d\n", ret);
 			goto err_bridge_attach;
 		}
 	}
 
-	if (bridge)
-		mtk_dp->drm_dev = bridge->dev;
-#ifdef DP_PATCH_NIO
-	mtk_dp_create_connector(mtk_dp, DP_OUT_NONE);
-
-	thread_st = kthread_run(mtk_dp_delayed_hpd, mtk_dp, "dptx_delay_200ms");
-	if (thread_st)
-		DP_MSG("[%s,%d], Thread Created successfully\n", __func__, __LINE__);
-	else
-		DP_ERR("[%s,%d], Thread creation failed\n", __func__, __LINE__);
-#endif
+	mtk_dp->drm_dev = bridge->dev;
 
 	mtk_dp_init_port(mtk_dp);
 	mtk_dp_hpd_interrupt_enable(mtk_dp, true);
@@ -5926,7 +5703,6 @@ int mtk_dp_hpd_handle_in_thread(struct mtk_dp *mtk_dp)
 
 		if (mtk_dp->training_info.cable_plug_in && current_hpd) {
 			DP_MSG("HPD_CON\n");
-			g_mtk_dp->virtual_connect = false;
 			mtk_dp_vsvoter_set(mtk_dp);
 			mtk_dp_initial_setting(mtk_dp);
 			mtk_dp_analog_power_on_off(mtk_dp, true);
@@ -5937,29 +5713,37 @@ int mtk_dp_hpd_handle_in_thread(struct mtk_dp *mtk_dp)
 			if (!mst_cap) {
 				DP_MSG("support SST\n");
 				mtk_dp->training_info.dp_mst_cap = false;
-#ifdef DP_PATCH_NIO
-				mtk_dp_create_connector(mtk_dp, DP_OUT_SST);
-				DP_MSG("support MST\n");
-#endif
 			} else {
 				DP_MSG("support MST\n");
 				mtk_dp->training_info.dp_mst_cap = true;
 				mtk_dp->mst_enable = true;
 			}
-#ifdef DP_PATCH_NIO
-#else
+
 			mtk_dp_connect_attach_encoder(mtk_dp);
-#endif
 		} else {
 			DP_MSG("HPD_DISCON\n");
+			for (encoder_id = 0; encoder_id < DP_ENCODER_ID_MAX; encoder_id++) {
+				mtk_dp_video_mute(mtk_dp, encoder_id, true);
+				mtk_dp_audio_mute(mtk_dp, encoder_id, true);
+			}
+
 			if (mtk_dp->uevent_to_hwc) {
 				mtk_dp_hotplug_uevent(0);
 				mtk_dp->uevent_to_hwc = false;
+				mtk_dp->disp_state = DP_DISP_STATE_NONE;
 			} else {
 				DP_MSG("Skip uevent(0)\n");
 			}
 
-			mtk_dp_disconnect_release(mtk_dp);
+			mtk_dp_init_variable(mtk_dp);
+			mtk_dp_phy_set_idle_pattern(mtk_dp, true);
+			if (mtk_dp->has_fec)
+				mtk_dp_fec_enable(mtk_dp, false);
+			for (encoder_id = 0; encoder_id < DP_ENCODER_ID_MAX; encoder_id++)
+				mtk_dp_stop_sent_sdp(mtk_dp, encoder_id);
+
+			DP_MSG("Power OFF:%d", mtk_dp->power_on);
+			mtk_dp_analog_power_on_off(mtk_dp, false);
 
 			fake_cable_in = false;
 			fake_res = FAKE_DEFAULT_RES;
@@ -6983,7 +6767,7 @@ static int mtk_drm_dp_notifier(struct notifier_block *notifier,
 	struct mtk_dp *mtk_dp = container_of(notifier, struct mtk_dp, nb);
 	struct device *dev = mtk_dp->dev;
 
-	pr_info("%s pm_event %lu dev %s usage_count %d nb priority %d\n",
+	pr_info("%s pm_event %d dev %s usage_count %d nb priority %d\n",
 		__func__, pm_event, dev_name(dev), atomic_read(&dev->power.usage_count),
 	       notifier->priority);
 
@@ -7007,8 +6791,6 @@ static int mtk_drm_dp_probe(struct platform_device *pdev)
 	int irq_num = 0;
 	void *base;
 
-	DP_FUNC("+\n");
-
 	mtk_dp = devm_kmalloc(dev, sizeof(*mtk_dp), GFP_KERNEL | __GFP_ZERO);
 	if (!mtk_dp)
 		return -ENOMEM;
@@ -7023,46 +6805,11 @@ static int mtk_drm_dp_probe(struct platform_device *pdev)
 #if ATTACH_BRIDGE
 	ret = drm_of_find_panel_or_bridge(dev->of_node, 2, 0, NULL, &mtk_dp->next_bridge);
 	if (!mtk_dp->next_bridge) {
-		DP_MSG("Can not find next_bridge %d\n", ret);
+		DP_DBG("Can not find next_bridge %d\n", ret);
 		return -EPROBE_DEFER;
 	}
 	DP_MSG("Found next bridge node: %pOF\n", mtk_dp->next_bridge->of_node);
 #endif
-
-	mtk_dp->genpd_dp_tx = dev_pm_domain_attach_by_name(dev, "pd_dp_tx");
-	if (IS_ERR_OR_NULL(mtk_dp->genpd_dp_tx)) {
-		ret = PTR_ERR(mtk_dp->genpd_dp_tx) ? : -ENODATA;
-		DP_MSG("failed to attach pd_dp_tx pm-domain: %d\n", ret);
-		return -ENODEV;
-	}
-
-	mtk_dp->genpd_dp_phy = dev_pm_domain_attach_by_name(dev, "pd_dp_phy");
-	if (IS_ERR_OR_NULL(mtk_dp->genpd_dp_phy)) {
-		ret = PTR_ERR(mtk_dp->genpd_dp_phy) ? : -ENODATA;
-		dev_pm_domain_detach(mtk_dp->genpd_dp_tx, false);
-		DP_MSG("failed to attach pd_dp_phy pm-domain: %d\n", ret);
-		return -ENODEV;
-	}
-
-	mtk_dp->genpd_dl_dp_tx = device_link_add(dev, mtk_dp->genpd_dp_tx,
-					DL_FLAG_PM_RUNTIME |
-					DL_FLAG_STATELESS);
-	if (!mtk_dp->genpd_dl_dp_tx) {
-		dev_pm_domain_detach(mtk_dp->genpd_dp_tx, false);
-		dev_pm_domain_detach(mtk_dp->genpd_dp_phy, false);
-		dev_info(dev, "failed to add usb genpd u2 link\n");
-		return -ENODEV;
-	}
-
-	mtk_dp->genpd_dl_dp_phy = device_link_add(dev, mtk_dp->genpd_dp_phy,
-					DL_FLAG_PM_RUNTIME |
-					DL_FLAG_STATELESS);
-	if (!mtk_dp->genpd_dl_dp_phy) {
-		dev_pm_domain_detach(mtk_dp->genpd_dp_tx, false);
-		dev_pm_domain_detach(mtk_dp->genpd_dp_phy, false);
-		dev_info(dev, "failed to add usb genpd u3 link\n");
-		return -ENODEV;
-	}
 
 	pm_runtime_enable(mtk_dp->dev);
 	pm_runtime_get_sync(mtk_dp->dev);

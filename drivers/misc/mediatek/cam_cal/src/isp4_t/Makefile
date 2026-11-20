@@ -14,6 +14,15 @@ CAM_CAL_OBJ := \
 	cam_cal_list.o \
 	eeprom_i2c_dev.o \
 
+ifeq ($(CONFIG_CONFIG_WING_CAM_CAL),$(filter $(CONFIG_WING_CAM_CAL),y))
+CAM_CAL_OBJ += ../custom/eeprom_wing_custom.o
+ccflags-y += -D__CONFIG_WING_CAM_CAL__
+subdir-ccflags-y += -D__CONFIG_WING_CAM_CAL__
+ccflags-y += -D__CONFIG_WING_CAM_CAL__V1__
+subdir-ccflags-y += -I$(CAM_CAL_SRC_PATH)/common/v2
+subdir-ccflags-y += -I$(CAM_CAL_SRC_PATH)/custom
+endif
+
 ifeq ($(CONFIG_MTK_CAM_CAL_ISP4_T), m)
 obj-$(CONFIG_MTK_CAM_CAL_ISP4_T) += $(MTK_PLATFORM_KO).o
 $(eval $(MTK_PLATFORM_KO)-objs += $(CAM_CAL_OBJ))

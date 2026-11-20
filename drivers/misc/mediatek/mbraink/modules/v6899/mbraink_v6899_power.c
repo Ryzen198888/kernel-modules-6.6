@@ -287,6 +287,8 @@ static int mbraink_v6899_power_get_spm_l2_info(struct mbraink_power_spm_l2_info 
 	if (spm_l2_info == NULL)
 		return 0;
 
+	pr_notice("mbraink spm get_sig(%d)\n", get_sig);
+
 	sys_res_mbrain_ops = get_mbraink_dbg_ops();
 	if (sys_res_mbrain_ops &&
 		sys_res_mbrain_ops->get_over_threshold_num &&
@@ -317,8 +319,7 @@ static int mbraink_v6899_power_get_spm_l2_info(struct mbraink_power_spm_l2_info 
 
 			if (sys_res_mbrain_ops->get_over_threshold_num(g_spm_l2_ls_ptr,
 				SPM_L2_LS_SZ, thr, 4) == 0) {
-				memcpy(&g_spm_l2_sig_num, g_spm_l2_ls_ptr + 24,
-					sizeof(g_spm_l2_sig_num));
+				memcpy(&g_spm_l2_sig_num, g_spm_l2_ls_ptr + 24, sizeof(g_spm_l2_sig_num));
 
 				if (g_spm_l2_sig_num > SPM_TOTAL_MAX_SIG_NUM) {
 					bfree = true;
@@ -332,8 +333,8 @@ static int mbraink_v6899_power_get_spm_l2_info(struct mbraink_power_spm_l2_info 
 					goto End;
 				}
 
-				if (sys_res_mbrain_ops->get_over_threshold_data(
-					g_spm_l2_sig_tbl_ptr, g_spm_l2_sig_tbl_size) != 0) {
+				if (sys_res_mbrain_ops->get_over_threshold_data(g_spm_l2_sig_tbl_ptr,
+					g_spm_l2_sig_tbl_size) != 0) {
 					bfree = true;
 					goto End;
 				}
@@ -425,16 +426,13 @@ static int mbraink_v6899_power_get_spm_info(struct mbraink_power_spm_raw *spm_bu
 		if (spm_buffer->type == 1) {
 			size = sizeof(struct mbraink_sys_res_mbrain_header);
 			bufIdx = 0;
-
-			if (((bufIdx + size) <= g_data_size) &&
-				(size <= sizeof(spm_buffer->spm_data))) {
+			if ((bufIdx + size) <= g_data_size) {
 				memcpy(spm_buffer->spm_data + bufIdx, g_spm_raw, size);
 				bufIdx += size;
 			}
 
 			size = sizeof(struct mbraink_sys_res_scene_info)*MBRAINK_SCENE_RELEASE_NUM;
-			if (((bufIdx + size) <= g_data_size) &&
-				(size <= sizeof(spm_buffer->spm_data))) {
+			if ((bufIdx + size) <= g_data_size) {
 				memcpy(spm_buffer->spm_data + bufIdx, g_spm_raw + bufIdx, size);
 				bufIdx += size;
 			}

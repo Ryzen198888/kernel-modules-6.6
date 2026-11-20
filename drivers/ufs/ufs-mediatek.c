@@ -45,6 +45,10 @@
 #include "ufs-mediatek-sysfs.h"
 #include "ufs-mediatek.h"
 
+#if IS_ENABLED(CONFIG_SEC_UFS_FEATURE)
+#include "ufs-sec-feature.h"
+#endif
+
 /* Power Throttling */
 #if IS_ENABLED(CONFIG_MTK_LOW_BATTERY_POWER_THROTTLING)
 #include <mtk_low_battery_throttling.h>
@@ -1899,6 +1903,7 @@ static int ufs_mtk_pwr_change_notify(struct ufs_hba *hba,
 				     struct ufs_pa_layer_attr *dev_max_params,
 				     struct ufs_pa_layer_attr *dev_req_params)
 {
+	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
 	int ret = 0;
 	static u32 reg;
 
@@ -1914,6 +1919,7 @@ static int ufs_mtk_pwr_change_notify(struct ufs_hba *hba,
 	case POST_CHANGE:
 		if (ufshcd_is_auto_hibern8_supported(hba))
 			ufshcd_writel(hba, reg, REG_AUTO_HIBERNATE_IDLE_TIMER);
+		host->skip_flush = false;
 		break;
 	default:
 		ret = -EINVAL;
@@ -2027,7 +2033,16 @@ static int ufs_mtk_link_startup_notify(struct ufs_hba *hba,
 
 static int ufs_mtk_device_reset(struct ufs_hba *hba)
 {
+	struct ufs_mtk_host *host = ufshcd_get_variant(hba);
 	struct arm_smccc_res res;
+
+	/* guarantee device internal cache flush */
+	if (hba->eh_flags && !host->skip_flush) {
+		host->skip_flush = true;
+#if IS_ENABLED(CONFIG_SEC_UFS_FEATURE)
+		ufs_sec_inc_hwrst_cnt();
+#endif
+	}
 
 	ufs_mtk_device_reset_ctrl(0, res);
 
@@ -2484,6 +2499,11 @@ static int ufs_mtk_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 			return err;
 	}
 
+#if IS_ENABLED(CONFIG_SEC_UFS_FEATURE)
+	if (hba->shutting_down)
+		ufs_sec_print_err_info(hba);
+#endif
+
 	if (ufshcd_is_link_hibern8(hba)) {
 		err = ufs_mtk_link_set_lpm(hba);
 		if (err)
@@ -2698,6 +2718,15 @@ static int ufs_mtk_apply_dev_quirks(struct ufs_hba *hba)
 	else
 		ufs_mtk_setup_ref_clk_wait_us(hba,
 					      REFCLK_DEFAULT_WAIT_US);
+
+#if IS_ENABLED(CONFIG_SEC_UFS_FEATURE)
+	/* check only at the first init */
+	if (!(hba->eh_flags || hba->pm_op_in_progress)) {
+		/* sec special features
+		 * */
+		ufs_sec_set_features(hba);
+	}
+#endif
 	return 0;
 }
 
@@ -2822,6 +2851,9 @@ out_mb:
 	if (evt == UFS_EVT_ABORT)
 		ufs_mtk_eh_abort(val);
 
+#if IS_ENABLED(CONFIG_SEC_UFS_FEATURE)
+	ufs_sec_inc_op_err(hba, evt, data);
+#endif
 }
 
 int ufs_mtk_auto_hibern8_disable(struct ufs_hba *hba)
@@ -3305,6 +3337,11 @@ skip_phy:
 	 */
 	ufs_mtk_dev_vreg_set_lpm(hba, false);
 
+#if IS_ENABLED(CONFIG_SEC_UFS_FEATURE)
+	ufs_sec_register_vendor_hooks();
+	ufs_sec_init_logging(dev);
+#endif
+
 out:
 	of_node_put(phy_node);
 	of_node_put(reset_node);
@@ -3330,6 +3367,10 @@ static int ufs_mtk_remove(struct platform_device *pdev)
 	ufs_mtk_btag_exit(hba);
 
 	ufs_mtk_remove_sysfs(hba);
+
+#if IS_ENABLED(CONFIG_SEC_UFS_FEATURE)
+	ufs_sec_remove_features(hba);
+#endif
 
 	ufshcd_remove(hba);
 

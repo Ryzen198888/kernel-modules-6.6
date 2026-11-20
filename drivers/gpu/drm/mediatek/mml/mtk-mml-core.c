@@ -198,43 +198,31 @@ void mml_save_log_record(const char *fmt, ...)
 }
 EXPORT_SYMBOL_GPL(mml_save_log_record);
 
-u32 mml_print_log_buffer(char *debug_buffer, u32 buffer_size)
+void mml_print_log_record(struct seq_file *seq)
 {
-	u32 idx, end;
+	int ret = 0;
+	u32 idx, end, size = seq->size;
 	unsigned long flags = 0;
-	u32 len, buf_idx = 0, copy_sz;
 
-	len = snprintf(debug_buffer, buffer_size, "\nMML log buffer begin:\n");
-	if (len <= 0 || len >= buffer_size)
-		goto done;
-	buf_idx += len;
-	buffer_size -= len;
+	seq_puts(seq, "\nMML log buffer begin:\n");
 
 	spin_lock_irqsave(&mml_log_lock, flags);
-	idx = mml_log_idx;
+	idx = mml_log_idx + 1;
 	end = mml_log_end;
 
-	if (buffer_size && idx > 0 && end > idx) {
-		copy_sz = min_t(u32, end - idx, buffer_size);
-
-		memcpy(debug_buffer + buf_idx, mml_log_record + idx, copy_sz);
-		buf_idx += copy_sz;
-		buffer_size -= copy_sz;
+	if (idx > 0 && end > idx) {
+		ret = seq_write(seq, mml_log_record + idx,
+			min_t(u32, end - idx - 1, seq->size));
+		if (!ret)
+			seq_puts(seq, "\n");
 	}
-
-	if (buffer_size) {
-		copy_sz = min_t(u32, idx, buffer_size);
-		memcpy(debug_buffer + buf_idx, mml_log_record, copy_sz);
-		buf_idx += copy_sz;
-		buffer_size -= copy_sz;
+	if (!ret) {
+		ret = seq_write(seq, mml_log_record, min_t(u32, idx - 1, seq->size));
+		if (!ret)
+			seq_puts(seq, "\n");
 	}
-
 	spin_unlock_irqrestore(&mml_log_lock, flags);
-
-done:
-	mml_msg("%s print log index %u end %u write %u remain %u",
-		__func__, mml_log_idx, mml_log_end, buf_idx, buffer_size);
-	return buf_idx;
+	mml_log("%s print log index %u end %u sz %u ret %d", __func__, idx, end, size, ret);
 }
 
 int mml_topology_register_ip(const char *ip, const struct mml_topology_ops *op)
@@ -1141,16 +1129,16 @@ static void mml_core_qos_update_dpc(struct mml_frame_config *cfg, bool trigger)
 		mml_mmp(dpc_bw_srt, MMPROFILE_FLAG_PULSE, sysid, srt_bw[sysid]);
 		mml_mmp(dpc_bw_hrt, MMPROFILE_FLAG_PULSE, sysid, hrt_bw_max);
 
-		/* set channel bw for dpc2.0 */
 		mml_dpc_channel_bw_set_by_idx(sysid, stash_srt_bw[sysid], false);
 		mml_dpc_channel_bw_set_by_idx(sysid, stash_hrt_bw[sysid], true);
 	}
 
 	/* set dpc dvfs (mminfra, bus) */
 	mml_dpc_dvfs_set(dpc_dvfs_lv, true);
+	mml_dpc_dvfs_bw_set(path->mmlsys->id, hrt_bw_max);
 
-	/* set channel bw total for dpc1.0 */
-	mml_dpc_channel_bw_set(path->mmlsys->id, hrt_bw_max);
+	if (path->mmlsys2)
+		mml_dpc_dvfs_bw_set(path->mmlsys2->id, hrt_bw_max);
 
 	/* and update in dvfs end case */
 	if (trigger)
@@ -1422,7 +1410,6 @@ static void mml_core_dvfs_end(struct mml_task *task, u32 pipe)
 	if (mml_isdc(cfg->info.mode) && timespec64_compare(&curr_time, &task->end_time) > 0) {
 		overdue = true;
 		mml_trace_tag_start(MML_TTAG_OVERDUE);
-		mml_mmp(overdue, MMPROFILE_FLAG_PULSE, task->job.jobid, 0);
 	}
 
 	mml_msg_qos("task dvfs end %p job %i pipe %u cur %2u.%03llu end %2u.%03llu clt id %hhu%s",
@@ -1850,9 +1837,6 @@ static void core_taskdone_check(struct mml_task *task)
 	mml_mmp(taskdone, MMPROFILE_FLAG_PULSE, task->job.jobid, ((cfg->dual << 16) | cnt));
 	if (cfg->dual && cnt <= 1)
 		return;
-
-	if (task->config->task_ops->signal_irq)
-		task->config->task_ops->signal_irq(task);
 
 	task->done = true;
 	if (task->fence) {

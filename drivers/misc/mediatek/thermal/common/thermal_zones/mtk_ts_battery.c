@@ -98,7 +98,21 @@ static int polling_factor2 = 10000;
 
 /* static int battery_write_flag=0; */
 
-#define mtktsbattery_TEMP_CRIT 60000	/* 60.000 degree Celsius */
+//+chk512 , xiaozheng2.wt, modify, 20240912, modify the threshold of thermal shutdownBatteryTemperature to 70 degree for S96901AA5
+#if defined(CONFIG_WT_PROJECT_S96901AA1)
+	#define mtktsbattery_TEMP_CRIT 70000    /* 70.000 degree Celsius */
+#elif defined(CONFIG_WT_PROJECT_S96901WA1)
+	#define mtktsbattery_TEMP_CRIT 70000    /* 70.000 degree Celsius */
+#elif defined(CONFIG_WT_PROJECT_S96902AA1)
+	#define mtktsbattery_TEMP_CRIT 90000    /* 90.000 degree Celsius */
+#elif defined(CONFIG_WT_PROJECT_S96818AA1)
+	#define mtktsbattery_TEMP_CRIT 70000    /* 70.000 degree Celsius */
+#elif defined(CONFIG_WT_PROJECT_S96818BA1)
+	#define mtktsbattery_TEMP_CRIT 70000    /* 70.000 degree Celsius */
+#else
+	#define mtktsbattery_TEMP_CRIT 70000	/* 70.000 degree Celsius */
+#endif
+//-chk512 , xiaozheng2.wt, modify, 20240912, modify the threshold of thermal shutdownBatteryTemperature to 70 degree for S96901AA5
 
 #define mtktsbattery_dprintk(fmt, args...)   \
 do {                                    \

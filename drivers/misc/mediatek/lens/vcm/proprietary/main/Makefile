@@ -69,4 +69,10 @@ mainaf-y  += common/bu63169af/OIS_user.o
 mainaf-y  += common/bu64253gwzaf/BU64253GWZAF.o
 mainaf-y  += common/gt9768af/GT9768AF.o
 mainaf-y  += common/gt9772af/GT9772AF.o
-
+mainaf-y  += common/truly_s5kjn1_gt9778af/truly_s5kjn1_gt9778af.o
+mainaf-y  += common/st_s5kjn1_gt9778af/st_s5kjn1_gt9778af.o
+mainaf-y  += common/txd_hi5022q_gt9778af/txd_hi5022q_gt9778af.o
+mainaf-y  += common/n28trulyhi5021q_aw8601waf/n28trulyhi5021q_aw8601waf.o
+mainaf-y  += common/n28hi5021qdc_dw9800waf/n28hi5021qdc_dw9800waf.o
+mainaf-y  += common/n28s5kjn1truly_gt9778af/n28s5kjn1truly_gt9778af.o
+mainaf-y  += common/n28s5kjn1dc_gt9778af/n28s5kjn1dc_gt9778af.o

@@ -456,6 +456,12 @@ READ_START:
 	}
 	ts_1 = local_clock();
 
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+	if (port->rx_ch == CCCI_RIL_IPC0_RX || port->rx_ch == CCCI_RIL_IPC1_RX) {
+		print_hex_dump(KERN_INFO, "3. mif: RX: ",
+				DUMP_PREFIX_NONE, 32, 1, skb->data, 32, 0);
+	}
+#endif
 	skb_pull(skb, read_len);
 	/* 4. free request */
 	if (full_req_done)
@@ -471,6 +477,12 @@ READ_START:
 
 
  exit:
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+	if (ret < 0 && (port->rx_ch == CCCI_RIL_IPC0_RX || port->rx_ch == CCCI_RIL_IPC1_RX))
+		CCCI_ERROR_LOG(0, CHAR,
+				"RILD failed to read ipc packet, ret = %d, rx_ch = %d\n",
+				ret, port->rx_ch);
+#endif
 	return ret ? ret : read_len;
 }
 
@@ -993,9 +1005,12 @@ static inline int port_adjust_skb(struct port_t *port, struct sk_buff *skb)
 int port_recv_skb(struct port_t *port, struct sk_buff *skb)
 {
 	unsigned long flags;
-	struct ccci_header *ccci_h = (struct ccci_header *)skb->data;
+	struct ccci_header ccci_h;
 	unsigned long rem_nsec;
 	u64 ts_nsec;
+
+	memset(&ccci_h, 0, sizeof(struct ccci_header));
+	memcpy((void *)(&ccci_h), skb->data, sizeof(struct ccci_header));
 
 	spin_lock_irqsave(&port->rx_skb_list.lock, flags);
 	CCCI_DEBUG_LOG(0, TAG,
@@ -1005,25 +1020,32 @@ int port_recv_skb(struct port_t *port, struct sk_buff *skb)
 		port->flags &= ~PORT_F_RX_FULLED;
 		if (port->flags & PORT_F_ADJUST_HEADER)
 			port_adjust_skb(port, skb);
-		if (ccci_h->channel == CCCI_STATUS_RX)
+		if (ccci_h.channel == CCCI_STATUS_RX)
 			port->skb_handler(port, skb);
 		else  {
 			__skb_queue_tail(&port->rx_skb_list, skb);
-			if (ccci_h->channel == CCCI_SYSTEM_RX) {
+			if (ccci_h.channel == CCCI_SYSTEM_RX) {
 				ts_nsec = sched_clock();
 				rem_nsec = do_div(ts_nsec, 1000000000);
 				CCCI_HISTORY_LOG(0, TAG,
 					"[%5lu.%06lu]sysmsg+%08x %08x %04x\n",
 					(unsigned long)ts_nsec, rem_nsec / 1000,
-					ccci_h->data[1], ccci_h->reserved,
-					ccci_h->seq_num);
+					ccci_h.data[1], ccci_h.reserved,
+					ccci_h.seq_num);
 			}
 		}
 
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+		if (ccci_h.channel == CCCI_RIL_IPC0_RX
+			|| ccci_h.channel == CCCI_RIL_IPC1_RX) {
+			print_hex_dump(KERN_INFO, "2. mif: RX: ",
+				DUMP_PREFIX_NONE, 32, 1, skb->data, 32, 0);
+		}
+#endif
 		atomic_inc(&port->rx_pkg_cnt);
 		spin_unlock_irqrestore(&port->rx_skb_list.lock, flags);
 		//print log after unlock
-		if (ccci_h->channel == CCCI_STATUS_RX) {
+		if (ccci_h.channel == CCCI_STATUS_RX) {
 			CCCI_NORMAL_LOG(0, TAG,
 				"received MD status response 0x%x\n", *(((u32 *)skb->data) + 2));
 			ccci_free_skb(skb);
@@ -1042,9 +1064,15 @@ int port_recv_skb(struct port_t *port, struct sk_buff *skb)
 			"port %s Rx full, drop packet\n",
 			port->name);
 		goto drop;
-	} else
+	} else {
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+		__pm_wakeup_event(port->rx_wakelock, jiffies_to_msecs(HZ/2));
+		spin_lock_irqsave(&port->rx_wq.lock, flags);
+		wake_up_all_locked(&port->rx_wq);
+		spin_unlock_irqrestore(&port->rx_wq.lock, flags);
+#endif
 		return -CCCI_ERR_PORT_RX_FULL;
-
+	}
  drop:
 	/* only return drop and caller do drop */
 	CCCI_NORMAL_LOG(0, TAG,
@@ -1131,8 +1159,10 @@ int port_user_register(struct port_t *port)
 
 	if (rx_ch == CCCI_FS_RX)
 		proxy_set_critical_user(port_proxyp, CRIT_USR_FS, 1);
+#ifndef CONFIG_MTK_SRIL_SUPPORT
 	if (rx_ch == CCCI_UART2_RX)
 		proxy_set_critical_user(port_proxyp, CRIT_USR_MUXD, 1);
+#endif
 	if (rx_ch == CCCI_MD_LOG_RX || (rx_ch == CCCI_SMEM_CH &&
 		strcmp(port->name, "ccci_ccb_dhl") == 0))
 		proxy_set_critical_user(port_proxyp, CRIT_USR_MDLOG, 1);
@@ -1141,6 +1171,9 @@ int port_user_register(struct port_t *port)
 
 	return 0;
 }
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+EXPORT_SYMBOL(port_user_register);
+#endif
 
 int port_user_unregister(struct port_t *port)
 {
@@ -1700,6 +1733,9 @@ struct port_t *port_get_by_minor(int minor)
 	return proxy_get_port(port_proxyp, minor,
 			CCCI_INVALID_CH_ID);
 }
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+EXPORT_SYMBOL(port_get_by_minor);
+#endif
 struct port_t *port_get_by_channel(enum CCCI_CH ch)
 {
 	return proxy_get_port(port_proxyp, -1, ch);
@@ -2289,14 +2325,8 @@ int exec_ccci_kern_func(unsigned int id, char *buf, unsigned int len)
 		ret = ccci_md_force_assert(MD_FORCE_ASSERT_BY_USER_TRIGGER, NULL, 0);
 		break;
 	case ID_SPMI_FORCE_MD_ASSERT:
-		CCCI_NORMAL_LOG(0, CORE, "Force MD assert called by %s (SPMI)\n",
-			current->comm);
+		CCCI_NORMAL_LOG(0, CORE, "Force MD assert called by SPMI\n");
 		ret = ccci_md_force_assert(MD_FORCE_ASSERT_BY_SPMI_TRIGGER, NULL, 0);
-		break;
-	case ID_PMIF_FORCE_MD_ASSERT:
-		CCCI_NORMAL_LOG(0, CORE, "Force MD assert called by %s (PMIF)\n",
-			current->comm);
-		ret = ccci_md_force_assert(MD_FORCE_ASSERT_BY_PMIF_TRIGGER, buf, len);
 		break;
 	case ID_MD_MPU_ASSERT:
 		if (buf != NULL && strlen(buf)) {
@@ -2344,6 +2374,15 @@ int exec_ccci_kern_func(unsigned int id, char *buf, unsigned int len)
 
 			ret = ccci_port_send_msg_to_md(CCCI_SYSTEM_TX,
 				msg_id, mode, 0);
+			if (ret != 0)
+				CCCI_ERROR_LOG(0, TAG, "send msg id error %d\n", ret);
+#ifdef MTK_TC10_FEATURE_CARKIT
+			ret = ccci_port_send_msg_to_md(CCCI_SYSTEM_TX,
+				MD_CARKIT_STATUS, mode, 0);
+			if (ret != 0)
+				CCCI_ERROR_LOG(0, TAG, "send carkit status error %d\n", ret);
+#endif
+
 		}
 		break;
 	case ID_DUMP_MD_SLEEP_MODE:

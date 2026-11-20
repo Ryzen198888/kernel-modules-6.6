@@ -55,7 +55,9 @@
 #if defined(MTK_GPU_SLC_POLICY)
 #include "ged_gpu_slc.h"
 #endif /* MTK_GPU_SLC_POLICY */
-
+#ifdef GED_SKI_SUPPORT
+#include "ged_ski.h"
+#endif
 /**
  * ===============================================
  * SECTION : Local functions declaration
@@ -830,6 +832,14 @@ static int ged_pdrv_probe(struct platform_device *pdev)
 		goto ERROR;
 	}
 
+#ifdef GED_SKI_SUPPORT
+	err = ged_ski_init();
+	if (unlikely(err != GED_OK)) {
+		GED_LOGE("Failed to init SKI!\n");
+		goto ERROR;
+	}
+#endif
+
 #if defined(MTK_GPU_SLC_POLICY)
 	err = ged_gpu_slc_init();
 	if (unlikely(err != GED_OK)) {
@@ -909,7 +919,9 @@ static int ged_pdrv_remove(struct platform_device *pdev)
 	ged_log_buf_free(ghLogBuf_GPU);
 	ghLogBuf_GPU = 0;
 #endif /* GED_BUFFER_LOG_DISABLE */
-
+#ifdef GED_SKI_SUPPORT
+	ged_ski_exit();
+#endif
 	ged_gpu_tuner_exit();
 
 	ged_kpi_system_exit();

@@ -45,6 +45,7 @@
 			};
 		};
 
+#if 0
 		mt6370_chg: charger {
 			compatible = "mediatek,mt6370-charger";
 			interrupts = <48>, <68>, <6>, <4>, <15>, <27>, <32>, <35>, <37>, <39>, <55>;
@@ -224,6 +225,7 @@
 				};
 			};
 		};
+#endif
 
 		mt6370_backlight: backlight {
 			compatible = "mediatek,mt6370-backlight";

@@ -18733,29 +18733,29 @@ static char *ddp_sys_1_clock_0_mt6991(int bit)
 	case 3:
 		return "disp_dli_async20, ";
 	case 4:
-		return "disp_dli_async21, ";
+		return "disp_dli_async2, ";
 	case 5:
-		return "disp_dli_async22, ";
+		return "disp_mdp_rdma0, ";
 	case 6:
-		return "disp_dli_async23, ";
+		return "disp_r2y0, ";
 	case 7:
-		return "disp_dli_async24, ";
+		return "disp_splitter0, ";
 	case 8:
-		return "disp_dli_async25, ";
+		return "disp_splitter1, ";
 	case 9:
-		return "disp_dli_async26, ";
+		return "disp_vdcm0, ";
 	case 10:
-		return "disp_dli_async27, ";
+		return "disp_dsc_wrap0, ";
 	case 11:
-		return "disp_dli_async28, ";
+		return "disp_dsc_wrap1, ";
 	case 12:
-		return "disp_relay0, ";
+		return "disp_dsc_wrap2, ";
 	case 13:
-		return "disp_relay1, ";
+		return "disp_dp_intf0, ";
 	case 14:
-		return "disp_relay2, ";
+		return "disp_dsi0, ";
 	case 15:
-		return "disp_relay3, ";
+		return "disp_dsi1, ";
 	case 16:
 		return "disp_dp_intf0, ";
 	case 17:
@@ -22761,6 +22761,9 @@ static int mtk_ddp_ovl_rsz_in_cb_MT6991(enum mtk_ddp_comp_id cur, enum mtk_ddp_c
 	case DDP_COMPONENT_OVL1_EXDMA_OUT_CB3:
 		value = MT6991_DISP_OVL_RSZ_IN_CB_TO_OVL_EXDMA_OUT_CB3;
 		break;
+	case DDP_COMPONENT_ID_MAX:
+		value = 0;
+		break;
 	default:
 		value = -1;
 		DDPPR_ERR("%s, cur=%s->next=%s not found in RSZ_IN_CB\n", __func__,
@@ -22856,8 +22859,8 @@ static int mtk_ddp_ovl_exdma_out_cb_MT6991(enum mtk_ddp_comp_id cur, enum mtk_dd
 
 	/* set value according to dst comp */
 	switch (next) {
-	case DDP_COMPONENT_OVLSYS_DLO_ASYNC1:
-	case DDP_COMPONENT_OVLSYS1_DLO_ASYNC1:
+	case DDP_COMPONENT_OVLSYS_DLO_ASYNC0:
+	case DDP_COMPONENT_OVLSYS1_DLO_ASYNC0:
 		value = MT6991_DISP_OVL_EXDMA_OUT_CB_TO_OVL_DLO_RELAY1;
 		break;
 	case DDP_COMPONENT_OVL0_BLENDER0:
@@ -23042,7 +23045,7 @@ static int mtk_ddp_ovl_blender_out_cb_MT6991(enum mtk_ddp_comp_id cur, enum mtk_
 			mtk_dump_comp_str_id(cur), mtk_dump_comp_str_id(next));
 		return value;
 	}
-	DDPDBG("%s, cur=%s->next=%s, addr:0x%x, value:0x%x\n", __func__,
+	DDPINFO("%s, cur=%s->next=%s, addr:0x%x, value:0x%x\n", __func__,
 		mtk_dump_comp_str_id(cur), mtk_dump_comp_str_id(next),
 		*addr, value);
 
@@ -24087,6 +24090,9 @@ static int mtk_ddp_mout_en_MT6991(const struct mtk_mmsys_reg_data *data,
 			   unsigned int *addr)
 {
 	int value = -1;
+
+	DDPINFO("%s, cur=%s->next=%s\n", __func__,
+		mtk_dump_comp_str_id(cur), mtk_dump_comp_str_id(next));
 
 	if (cur == DDP_COMPONENT_MML_MML0 ||
 		cur == DDP_COMPONENT_MML_MUTEX0 || cur == DDP_COMPONENT_MML_MUTEX1)
@@ -26769,7 +26775,7 @@ void mtk_gce_event_config_MT6991(struct drm_device *drm)
 	writel(MT6991_DISP1_GCE_FRAME_DONE_SEL5_WDMA3_FRAME_DONE,
 		priv->side_config_regs + MT6991_DISP1_GCE_FRAME_DONE_SEL5);
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	writel(MT6991_DISP1_GCE_FRAME_DONE_SEL6_DSI2_FRAME_DONE,
 		priv->side_config_regs + MT6991_DISP1_GCE_FRAME_DONE_SEL6);
 
@@ -30708,7 +30714,7 @@ void mtk_ddp_insert_dsc_prim_MT6991(struct mtk_drm_crtc *mtk_crtc,
 	unsigned int addr, value;
 
 	if (panel_ext && panel_ext->dsc_params.dual_dsc_enable) {
-		addr = MT6991_SPLITTER_IN_CB1_MOUT_EN;
+		addr = MT6991_SPLITTER_IN_CB0_MOUT_EN;
 		value = MT6991_DISP_SPLITTER_IN_CB_TO_SPLITTER0;
 		cmdq_pkt_write(handle, mtk_crtc->gce_obj.base,
 			       mtk_crtc->side_config_regs_pa + addr, value, ~0);
@@ -31915,6 +31921,8 @@ void mtk_disp_mutex_remove_comp_with_cmdq(struct mtk_drm_crtc *mtk_crtc,
 		}
 		break;
 	}
+	DDPINFO("mutex_remove_comp /w cmdq mutex%d remove %s\n", mutex->id,
+			mtk_dump_comp_str_id(id));
 }
 
 void mtk_disp_mutex_trigger(struct mtk_disp_mutex *mutex, void *handle)
@@ -32405,26 +32413,20 @@ static irqreturn_t mtk_disp_mutex_irq_handler(int irq, void *dev_id)
 		}
 	}
 
-	ret = IRQ_HANDLED;
-
-out:
-	mtk_drm_top_clk_isr_put(&ddp->ddp_comp);
-
-	if (irq_time_index < IRQ_DEBUG_MAX) {
-		irq_time[irq_time_index].comp = NULL;
-		irq_time[irq_time_index].time = sched_clock();
-		irq_time_index++;
-	}
-
 	if (((sched_clock() - irq_time[0].time) > 4800000) &&
 			__ratelimit(&irq_ratelimit)) {
-		DDPMSG("%s > 4800 us\n", __func__);
+		DDPMSG("%s > 850 us\n", __func__);
 		for (i = 0; i < irq_time_index; i++) {
 			comp_name[0] = '\0';
 			mtk_ddp_comp_get_name(irq_time[i].comp, comp_name, sizeof(comp_name));
 			DDPMSG("comp:%s, clock_time:%llu\n", comp_name, irq_time[i].time);
 		}
 	}
+
+	ret = IRQ_HANDLED;
+
+out:
+	mtk_drm_top_clk_isr_put(&ddp->ddp_comp);
 
 	return ret;
 }
@@ -36498,7 +36500,7 @@ void mmsys_config_dump_analysis_mt6991(void __iomem *config_regs, int sys_id)
 		}
 	}
 
-	reg = readl_relaxed(config_regs + DISP_REG_CONFIG_MMSYS_CG_CON1_MT6991);
+	reg = readl_relaxed(config_regs + DISP_REG_CONFIG_MMSYS_CG_CON1_MT6989);
 	for (bit = 0; bit < 32; bit++) {
 		if ((reg & (1 << bit)) == 0) {
 			name = ddp_clock_mt6991(1, bit, sys_id);
@@ -38230,18 +38232,17 @@ int mtk_ddp_exdma_mout_MT6991(enum mtk_ddp_comp_id cur, enum mtk_ddp_comp_id nex
 			   unsigned int *addr)
 {
 	int value = -1;
-	DDPDBG("%s, cur=%s->next=%s\n", __func__,
+	DDPINFO("%s, cur=%s->next=%s\n", __func__,
 		mtk_dump_comp_str_id(cur), mtk_dump_comp_str_id(next));
 
 	if (cur == DDP_COMPONENT_MML_MML0 ||
 		cur == DDP_COMPONENT_MML_MUTEX0 || cur == DDP_COMPONENT_MML_MUTEX1)
 		return 0;
 
-	if (mtk_ddp_comp_get_type(cur) == MTK_OVL_EXDMA) {
-		if (cur == DDP_COMPONENT_OVL_EXDMA2 && next == DDP_COMPONENT_OVL0_MDP_RSZ0)
+	if (mtk_ddp_comp_get_type(cur) == MTK_OVL_EXDMA ||
+		mtk_ddp_comp_get_type(next) == MTK_OVL_BLENDER) {
+		if (cur == DDP_COMPONENT_OVL_EXDMA2)
 			value = mtk_ddp_ovl_rsz_in_cb_MT6991(cur, next, addr);
-		else if (cur == DDP_COMPONENT_OVL_EXDMA2)
-			value = mtk_ddp_ovl_exdma_out_cb_MT6991(DDP_COMPONENT_OVL0_MDP_RSZ0, next, addr);
 		else
 			value = mtk_ddp_ovl_exdma_out_cb_MT6991(cur, next, addr);
 		return value;
@@ -38273,7 +38274,13 @@ int mtk_ddp_exdma_mout_reset_MT6991(enum mtk_ddp_comp_type type, int *offset,
 
 		if (type ==  MTK_OVL_BLENDER) {
 			*addr_begin = MT6991_OVL_BLENDER_OUT_CROSSBAR0_MOUT_EN;
-			*addr_end = MT6991_OVL_BLENDER_OUT_CROSSBAR9_MOUT_EN;
+			*addr_end = MT6991_OVL_BLENDER_OUT_CROSSBAR6_MOUT_EN;
+			*offset = 4;
+		}
+
+		if (type ==  MTK_DISP_MDP_RSZ) {
+			*addr_begin = MT6991_OVL_RSZ_IN_CROSSBAR0_MOUT_EN;
+			*addr_end = MT6991_OVL_RSZ_IN_CROSSBAR3_MOUT_EN;
 			*offset = 4;
 		}
 	} else if (crtc_id == 1) {

@@ -20,6 +20,9 @@
 #include "port_char.h"
 #include "port_smem.h"
 #include "ccci_fsm.h"
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+#include "modem_prj.h"
+#endif
 
 #define MAX_QUEUE_LENGTH 32
 
@@ -66,6 +69,14 @@ static const struct file_operations char_dev_fops = {
 	.mmap = &port_dev_mmap,
 };
 
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+const struct file_operations *get_port_char_ops(void)
+{
+	return &char_dev_fops;
+}
+EXPORT_SYMBOL(get_port_char_ops);
+#endif
+
 static void port_char_md_state_notify(struct port_t *port, unsigned int state)
 {
 	struct sk_buff *skb = NULL;
@@ -88,6 +99,18 @@ static void port_char_md_state_notify(struct port_t *port, unsigned int state)
 	default:
 		break;
 	};
+
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+	if ((port->rx_ch == CCCI_RIL_IPC0_RX || port->rx_ch == CCCI_RIL_IPC1_RX)
+		&& (state == GATED || state == BOOT_WAITING_FOR_HS2
+			|| state == READY || state == RESET
+			|| state == EXCEPTION)) {
+		wake_up_all(&port->rx_wq);
+		port->md_state_changed = 1;
+		pr_err("mif: %s port: %d state: %d\n",
+			__func__, port->rx_ch, state);
+	}
+#endif
 }
 
 static int port_char_init(struct port_t *port)

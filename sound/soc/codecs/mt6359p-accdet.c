@@ -55,6 +55,20 @@
 
 #define ACCDET_MOISTURE_DETECTED	BIT(15)
 
+/* for headset pole type definition  */
+#define TYPE_AB_00		(0x00)/* 3-pole or hook_switch */
+#define TYPE_AB_01		(0x01)/* 4-pole */
+#define TYPE_AB_11		(0x03)/* plug-out */
+#define TYPE_AB_10		(0x02)/* Illegal state */
+struct Vol_Set {/* mv */
+	unsigned int vol_min_3pole;
+	unsigned int vol_max_3pole;
+	unsigned int vol_min_4pole;
+	unsigned int vol_max_4pole;
+	unsigned int vol_bias;/* >2500: 2800; others: 2500 */
+};
+static struct Vol_Set cust_vol_set;
+
 #define RET_LT_5K			(-1)
 #define RET_GT_5K			(0)
 
@@ -62,6 +76,7 @@
 #define EINT_PLUG_OUT			(0)
 #define EINT_PLUG_IN			(1)
 #define EINT_MOISTURE_DETECTED	(2)
+#define EINT_THING_IN			(3)
 
 struct mt63xx_accdet_data {
 	struct snd_soc_jack jack;
@@ -166,6 +181,12 @@ static bool debug_thread_en;
 static bool dump_reg;
 static struct task_struct *thread;
 
+#define ACCDET_OPEN_CABLE_TIMER   (1 * HZ)
+static struct timer_list  accdet_open_cable_timer;
+static void check_open_cable_timerhandler(struct timer_list *t);
+
+static int moisture_ver = 0xff;
+
 static u32 button_press_debounce = 0x400;
 static u32 button_press_debounce_01 = 0x800;
 
@@ -193,6 +214,8 @@ static void recover_eint_digital_setting(void);
 static void recover_eint_setting(u32 eintsts);
 static void recover_moisture_setting(u32 moistureID);
 static void send_status_event(u32 cable_type, u32 status);
+static inline void check_cable_type(void);
+static unsigned int check_pole_type(void);
 
 /* global function declaration */
 inline u32 accdet_read(u32 addr)
@@ -793,14 +816,16 @@ static void accdet_get_efuse(void)
 		pr_info("%s internal moisture_vm=%d mv\n", __func__,
 			accdet->moisture_vm);
 	} else if (accdet_dts.moisture_use_ext_res == 0x1) {
-		accdet->moisture_vm = (2800 + accdet->moisture_vdd_offset);
-		accdet->moisture_vm = accdet->moisture_vm * accdet->water_r;
-		accdet->moisture_vm /=
-			(accdet->water_r + accdet->moisture_ext_r);
-		accdet->moisture_vm +=
-			(accdet->moisture_offset >> 1);
-		pr_info("%s external moisture_vm=%d mv\n", __func__,
-			accdet->moisture_vm);
+		if (accdet->moisture_vm == 0x0) {
+			accdet->moisture_vm = (2800 + accdet->moisture_vdd_offset);
+			accdet->moisture_vm = accdet->moisture_vm * accdet->water_r;
+			accdet->moisture_vm /=
+				(accdet->water_r + accdet->moisture_ext_r);
+			accdet->moisture_vm +=
+				(accdet->moisture_offset >> 1);
+			pr_info("%s external moisture_vm=%d mv\n", __func__,
+				accdet->moisture_vm);
+		}
 	}
 	pr_info("%s efuse=0x%x,auxadc_val=%dmv\n", __func__, efuseval,
 		accdet->auxadc_offset);
@@ -1078,6 +1103,7 @@ static u32 get_moisture_sw_auxadc_check(void)
 			if (moisture_vol > accdet->moisture_vm) {
 				pr_info("%s water in detectecd!\n",
 					__func__);
+				accdet->cur_eint_state = EINT_MOISTURE_DETECTED;
 				return M_WATER_IN;
 			} else {
 				return M_HP_PLUG_IN;
@@ -1290,6 +1316,9 @@ static u32 adjust_moisture_analog_setting(u32 eintID)
 static u32 adjust_moisture_setting(u32 moistureID, u32 eintID)
 {
 	unsigned int ret = 0;
+
+	pr_notice("%s moistureID:%d accdet_thing_in_flag:%d cur_eint_state:%d\n",
+			__func__, moistureID, accdet->thing_in_flag, accdet->cur_eint_state);
 
 	if (moistureID == M_PLUG_IN) {
 		if (accdet->thing_in_flag == true) {
@@ -1515,6 +1544,16 @@ static void recover_moisture_analog_setting(void)
 		accdet_update_bits(RG_EINTCOMPVTH_ADDR,
 			RG_EINTCOMPVTH_SFT,
 			RG_EINTCOMPVTH_MASK, 0x2);
+		accdet_clear_bit(RG_EINT0HIRENB_ADDR, RG_EINT0HIRENB_SFT);
+		/* enable mtest en */
+		accdet_update_bit(RG_MTEST_EN_ADDR, RG_MTEST_EN_SFT);
+		accdet_update_bit(AUDACCDETAUXADCSWCTRL_SEL_ADDR,
+			AUDACCDETAUXADCSWCTRL_SEL_SFT);
+		accdet_update_bit(ACCDET_DA_STABLE_ADDR,
+			ACCDET_EINT0_CEN_STABLE_SFT);
+
+		accdet_set_debounce(eint_state011,
+			accdet_dts.pwm_deb.eint_debounce3);
 	} else if (accdet_dts.moisture_detect_mode == 0x2) {
 	} else if (accdet_dts.moisture_detect_mode == 0x3) {
 	} else if (accdet_dts.moisture_detect_mode == 0x4) {
@@ -1625,6 +1664,10 @@ static void dis_micbias_timerhandler(struct timer_list *t)
 {
 	int ret = 0;
 
+#if IS_ENABLED(CONFIG_WT_HP_MISDETECTION)
+	return;
+#endif
+
 	ret = queue_work(accdet->dis_micbias_workqueue,
 			&accdet->dis_micbias_work);
 	if (!ret)
@@ -1685,6 +1728,16 @@ static void eint_work_callback(struct work_struct *work)
 		accdet_init();
 
 		enable_accdet(0);
+
+		if (accdet_dts.no_use_comparator == 0x1) {
+			msleep(180);/* may be need delay more, relevant to Bias vol. */
+			check_cable_type();
+			if (accdet->accdet_status  == MIC_BIAS)
+				accdet->cali_voltage = accdet_get_auxadc();
+			mod_timer(&accdet_open_cable_timer,
+				jiffies + ACCDET_OPEN_CABLE_TIMER);
+		}
+
 	} else {
 		mutex_lock(&accdet->res_lock);
 		accdet->eint_sync_flag = false;
@@ -1765,12 +1818,41 @@ void accdet_set_debounce(int state, unsigned int debounce)
 	}
 }
 
+static unsigned int check_pole_type(void)
+{
+	unsigned int vol = 0;
+
+	vol = accdet_get_auxadc();
+	if ((vol < (cust_vol_set.vol_max_4pole + 1)) &&
+		(vol > (cust_vol_set.vol_min_4pole - 1))) {
+		pr_notice("[accdet] pole check:%d mv, AB=%d\n",
+			vol, TYPE_AB_01);
+		return TYPE_AB_01;
+	} else if ((vol < (cust_vol_set.vol_max_3pole + 1)) &&
+			(vol > cust_vol_set.vol_min_3pole)) {
+		pr_notice("[accdet] pole check:%d mv, AB=%d\n",
+			vol, TYPE_AB_00);
+		return TYPE_AB_00;
+	} else if(vol > (cust_vol_set.vol_max_4pole)) {
+        	pr_notice("[accdet] pole check:%d mv, AB=%d\n",
+            		vol, TYPE_AB_11);
+        	return TYPE_AB_11;
+	}
+	/* illegal state */
+	pr_notice("[accdet] pole check:%d mv, AB=%d\n", vol, TYPE_AB_10);
+	return TYPE_AB_10;
+}
+
 static inline void check_cable_type(void)
 {
 	u32 cur_AB = 0;
 
-	cur_AB = accdet_read(ACCDET_MEM_IN_ADDR) >> ACCDET_STATE_MEM_IN_OFFSET;
+	if (accdet_dts.no_use_comparator == 0x1) {
+		cur_AB = check_pole_type();
+	} else {
+		cur_AB = accdet_read(ACCDET_MEM_IN_ADDR) >> ACCDET_STATE_MEM_IN_OFFSET;
 		cur_AB = cur_AB & ACCDET_STATE_AB_MASK;
+	}
 
 	accdet->button_status = 0;
 
@@ -1849,9 +1931,10 @@ static inline void check_cable_type(void)
 		} else if (cur_AB == ACCDET_STATE_AB_11) {
 			/* accdet Don't send plug out in MIC_BIAS */
 			mutex_lock(&accdet->res_lock);
-			if (accdet->eint_sync_flag)
+			if (accdet->eint_sync_flag) {
 				accdet->accdet_status = PLUG_OUT;
-			else
+				accdet->cable_type = NO_DEVICE;
+			} else
 				pr_notice("accdet hp has been plug-out\n");
 			mutex_unlock(&accdet->res_lock);
 		} else {
@@ -1882,9 +1965,10 @@ static inline void check_cable_type(void)
 		} else if (cur_AB == ACCDET_STATE_AB_11) {
 			/* accdet Don't send plugout in HOOK_SWITCH */
 			mutex_lock(&accdet->res_lock);
-			if (accdet->eint_sync_flag)
+			if (accdet->eint_sync_flag) {
 				accdet->accdet_status = PLUG_OUT;
-			else
+				accdet->cable_type = NO_DEVICE;
+			} else
 				pr_notice("accdet hp has been plug-out\n");
 			mutex_unlock(&accdet->res_lock);
 		} else {
@@ -1910,7 +1994,12 @@ static void accdet_work_callback(struct work_struct *work)
 
 	mutex_lock(&accdet->res_lock);
 	if (accdet->eint_sync_flag) {
-		if (pre_cable_type != accdet->cable_type)
+		if ((pre_cable_type != accdet->cable_type) && (accdet->cable_type == NO_DEVICE)) {
+			pr_info("%s() Headset has been plugout.set state here\n",__func__);
+			accdet->cable_type = pre_cable_type;
+			headset_plug_out();
+		} else if ((pre_cable_type != accdet->cable_type) ||
+			(accdet->cable_type == HEADSET_MIC))
 			send_status_event(accdet->cable_type, 1);
 	}
 	mutex_unlock(&accdet->res_lock);
@@ -2056,6 +2145,12 @@ static u32 config_moisture_detect_1_0(void)
 	accdet_update_bits(RG_EINTCOMPVTH_ADDR,
 		RG_EINTCOMPVTH_SFT, RG_EINTCOMPVTH_MASK, 0x2);
 
+	if (accdet_dts.eint_use_ext_res == 0x1) {
+		accdet_update_bit(RG_ACCDETSPARE_ADDR, 8);
+		pr_notice("[ACCDET Debug] bypass internal series R (0x%x)=0x%x\n",
+			RG_ACCDETSPARE_ADDR,
+			accdet_read(RG_ACCDETSPARE_ADDR));
+	}
 	return 0;
 }
 
@@ -2141,6 +2236,8 @@ void accdet_irq_handle(void)
 	eint_sts = accdet_read(ACCDET_EINT0_MEM_IN_ADDR);
 
 	if ((irq_status & ACCDET_IRQ_MASK_SFT) && (eintID == 0)) {
+		/* delete open cable timer if normal HP in */
+		del_timer_sync(&accdet_open_cable_timer);
 		clear_accdet_int();
 		accdet_queue_work();
 		clear_accdet_int_check();
@@ -2153,7 +2250,7 @@ void accdet_irq_handle(void)
 		if (get_moisture_det_en() == 0x1) {
 			/* adjust moisture digital/analog setting */
 			ret = adjust_moisture_setting(accdet->eint_id, eintID);
-			if (ret == M_NO_ACT)
+			if ((ret == M_NO_ACT) || (ret == M_WATER_IN))
 				return;
 		} else {
 			/* adjust eint digital/analog setting */
@@ -2176,6 +2273,15 @@ static irqreturn_t mtk_accdet_irq_handler_thread(int irq, void *data)
 	accdet_irq_handle();
 
 	return IRQ_HANDLED;
+}
+
+static void check_open_cable_timerhandler(struct timer_list *t)
+{
+	int ret;
+
+	ret = queue_work(accdet->accdet_workqueue, &accdet->accdet_work);
+	if (!ret)
+		pr_info("%s return:%d!\n", __func__, ret);
 }
 
 static irqreturn_t ex_eint_handler(int irq, void *data)
@@ -2281,6 +2387,7 @@ static int accdet_get_dts_data(void)
 	struct device_node *node = NULL;
 	int pwm_deb[15] = {0};
 	int three_key[4] = {0};
+	unsigned int vol_thresh[5] = { 0 };
 	u32 tmp = 0;
 
 	node = of_find_matching_node(node, accdet_of_match);
@@ -2289,6 +2396,10 @@ static int accdet_get_dts_data(void)
 			__func__);
 		return -1;
 	}
+
+	ret = of_property_read_u32(node, "moisture-ver", &moisture_ver);
+	if (ret)
+		moisture_ver = 0x2;
 
 	/* moisture customized configuration */
 	ret = of_property_read_u32(node, "moisture_detect_enable",
@@ -2302,6 +2413,12 @@ static int accdet_get_dts_data(void)
 	if (ret) {
 		/* eint use internal resister */
 		accdet_dts.eint_use_ext_res = 0x0;
+	}
+	ret = of_property_read_u32(node, "eint_comp_vth",
+		&accdet_dts.eint_comp_vth);
+	if (ret) {
+		/* eint compare vth is 2.8v */
+		accdet_dts.eint_comp_vth = 0x0;
 	}
 	ret = of_property_read_u32(node, "eint_detect_mode",
 		&accdet_dts.eint_detect_mode);
@@ -2450,6 +2567,35 @@ static int accdet_get_dts_data(void)
 	}
 	dis_micbias_done = false;
 
+	ret = of_property_read_u32(node, "no-use-comparator",
+		&accdet_dts.no_use_comparator);
+	if (ret) {
+		/* use accdet comparator */
+		accdet_dts.no_use_comparator = 0x0;
+	}
+	pr_notice("accdet_dts.no_use_comparator = %d\n", accdet_dts.no_use_comparator);
+
+	if (accdet_dts.no_use_comparator == 0x1) {
+		ret = of_property_read_u32_array(node, "headset-vol-threshold",
+			vol_thresh, ARRAY_SIZE(vol_thresh));
+		if (!ret)
+			memcpy(&cust_vol_set, vol_thresh, sizeof(vol_thresh));
+		else
+			pr_info("accdet get headset-vol-thrsh fail\n");
+
+		pr_info("[Accdet] min_3pole = %d, max_3pole = %d\n",
+			cust_vol_set.vol_min_3pole, cust_vol_set.vol_max_3pole);
+		pr_info("[Accdet] min_4pole = %d, max_4pole = %d\n",
+			cust_vol_set.vol_min_4pole, cust_vol_set.vol_max_4pole);
+		if (cust_vol_set.vol_bias > 2600) {
+			cust_vol_set.vol_bias = 2600;/* 2600mv */
+			pr_notice("[Accdet]bias vol set %d mv--->2600 mv\n",
+					cust_vol_set.vol_bias);
+		} else {
+			pr_info("[Accdet]bias vol set %d mv\n", cust_vol_set.vol_bias);
+		}
+	}
+
 	ret = of_property_read_u32(node, "moisture-water-r", &accdet->water_r);
 	if (ret) {
 		/* no moisture detection */
@@ -2471,6 +2617,12 @@ static int accdet_get_dts_data(void)
 			&accdet->moisture_int_r);
 		pr_info("Moisture_INT support water_r=%d, int_r=%d\n",
 		     accdet->water_r, accdet->moisture_int_r);
+	}
+	ret = of_property_read_u32(node, "moisture-vm",
+		&accdet->moisture_vm);
+	if (ret) {
+		/* moisture_vm threshold */
+		accdet->moisture_vm = 0x0;
 	}
 	ret = of_property_read_u32(node, "eint_use_ext_res",
 		&accdet_dts.eint_use_ext_res);
@@ -2997,6 +3149,9 @@ int mt6359p_accdet_init(struct snd_soc_component *component,
 {
 	int ret;
 
+	if (!accdet)
+		return -1;
+
 	/* Enable Headset and 4 Buttons Jack detection */
 	ret = snd_soc_card_jack_new(card,
 				    "Headset Jack",
@@ -3010,7 +3165,7 @@ int mt6359p_accdet_init(struct snd_soc_component *component,
 	}
 
 	accdet->jack.jack->input_dev->id.bustype = BUS_HOST;
-	snd_jack_set_key(accdet->jack.jack, SND_JACK_BTN_0, KEY_PLAYPAUSE);
+	snd_jack_set_key(accdet->jack.jack, SND_JACK_BTN_0, KEY_MEDIA);
 	snd_jack_set_key(accdet->jack.jack, SND_JACK_BTN_1, KEY_VOLUMEDOWN);
 	snd_jack_set_key(accdet->jack.jack, SND_JACK_BTN_2, KEY_VOLUMEUP);
 	snd_jack_set_key(accdet->jack.jack, SND_JACK_BTN_3, KEY_VOICECOMMAND);
@@ -3221,6 +3376,13 @@ static int accdet_probe(struct platform_device *pdev)
 	micbias_timer.expires = jiffies + MICBIAS_DISABLE_TIMER;
 	timer_setup(&accdet_init_timer, delay_init_timerhandler, 0);
 	accdet_init_timer.expires = jiffies + ACCDET_INIT_WAIT_TIMER;
+	timer_setup(&accdet_open_cable_timer,
+			check_open_cable_timerhandler, 0);
+	accdet_open_cable_timer.expires = jiffies + ACCDET_OPEN_CABLE_TIMER;
+
+	timer_setup(&accdet_open_cable_timer,
+			check_open_cable_timerhandler, 0);
+	accdet_open_cable_timer.expires = jiffies + ACCDET_OPEN_CABLE_TIMER;
 
 	/* Create workqueue */
 	accdet->delay_init_workqueue =

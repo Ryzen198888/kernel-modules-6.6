@@ -1484,10 +1484,35 @@ static void u2_phy_instance_set_mode(struct mtk_tphy *tphy,
 		tmp = readl(u2_banks->com + U3P_U2PHYDTM1);
 		switch (mode) {
 		case PHY_MODE_USB_DEVICE:
+#if defined(CONFIG_W2_CHARGER_PRIVATE)
+			instance->eye_vrt = 0x7;
+			instance->eye_term = 0x5;
+			instance->rev6 = 0x3;
+#elif defined(CONFIG_N28_CHARGER_PRIVATE)
+			instance->eye_vrt = 0x7;
+			instance->eye_term = 0x3;
+			instance->rev6 = 0x3;
+			instance->discth = 0xf;
+#endif
+			dev_info(tphy->dev, "%s USB Device:eye_vrt(%x), eye_term(%x), eye_rev6(%x), eye_disc(%x)\n", __func__,
+				instance->eye_vrt, instance->eye_term, instance->rev6, instance->discth);
 			u2_phy_props_set(tphy, instance);
 			tmp |= P2C_FORCE_IDDIG | P2C_RG_IDDIG;
 			break;
 		case PHY_MODE_USB_HOST:
+#if defined(CONFIG_W2_CHARGER_PRIVATE)
+			instance->eye_vrt_host = 0x7;
+			instance->eye_term_host = 0x5;
+			instance->rev6_host = 0x3;
+			instance->discth_host = 0xf;
+#elif defined(CONFIG_N28_CHARGER_PRIVATE)
+			instance->eye_vrt_host = 0x7;
+			instance->eye_term_host = 0x3;
+			instance->rev6_host = 0x3;
+			instance->discth_host = 0x9;
+#endif
+			dev_info(tphy->dev, "%s USB Host:eye_vrt(%x), eye_term(%x), eye_rev6(%x), eye_disc(%x)\n", __func__,
+				instance->eye_vrt_host, instance->eye_term_host, instance->rev6_host, instance->discth_host);
 			u2_phy_host_props_set(tphy, instance);
 			tmp |= P2C_FORCE_IDDIG;
 			tmp &= ~P2C_RG_IDDIG;

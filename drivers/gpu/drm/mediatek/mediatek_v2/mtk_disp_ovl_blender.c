@@ -239,6 +239,9 @@ struct mtk_disp_ovl_blender {
 
 static int mtk_ovl_blender_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 			  enum mtk_ddp_io_cmd io_cmd, void *params);
+static void mtk_ovl_blender_connect(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
+			    enum mtk_ddp_comp_id prev,
+			    enum mtk_ddp_comp_id next);
 
 static inline struct mtk_disp_ovl_blender *comp_to_ovl_blender(struct mtk_ddp_comp *comp)
 {
@@ -415,17 +418,47 @@ static void _get_bg_roi(struct mtk_ddp_comp *comp, int *h, int *w)
 	*w = ovl->bg_w;
 }
 
+bool mtk_ovl_blender_keep_layer(struct mtk_ddp_comp *comp, int keep_first_layer, bool dual_layer)
+{
+	int ret = -1;
+
+	if (keep_first_layer && (comp->id == DDP_COMPONENT_OVL0_BLENDER0 ||
+			comp->id == DDP_COMPONENT_OVL0_BLENDER1 ||
+			(dual_layer && comp->id == DDP_COMPONENT_OVL0_BLENDER2)))
+		ret = 0;
+
+	return (!ret) ? true : false;
+}
+
 static void mtk_ovl_blender_all_layer_off(struct mtk_ddp_comp *comp,
 	struct cmdq_pkt *handle, int keep_first_layer)
 {
 	int i = 0;
-	DDPDBG("%s+ %s\n", __func__, mtk_dump_comp_str(comp));
-#if IS_ENABLED(CONFIG_MTK_LCM_DUAL_PORT_SUPPORT)
-	if (comp->id == DDP_COMPONENT_OVL0_BLENDER3){
-#else
-	if (comp->id == DDP_COMPONENT_OVL0_BLENDER0 || comp->id == DDP_COMPONENT_OVL0_BLENDER1){
-#endif
-		DDPDBG("%s+ %s not off\n", __func__, mtk_dump_comp_str(comp));
+	DDPINFO("%s+ %s\n", __func__, mtk_dump_comp_str(comp));
+	int next = 0, prev = 0;
+	struct mtk_drm_crtc *mtk_crtc = (comp->mtk_crtc) ? comp->mtk_crtc : NULL;
+	bool dual_layer = (mtk_crtc) ? mtk_crtc->path_data->is_exdma_dual_layer : false;
+
+	if (mtk_ovl_blender_keep_layer(comp, keep_first_layer, dual_layer)) {
+		if (mtk_crtc && mtk_crtc->path_data &&
+			mtk_crtc->path_data->is_exdma_dual_layer &&
+			!comp->mtk_crtc->last_blender) {
+			next = comp->id + 1;
+		} else if (mtk_crtc && mtk_crtc->path_data &&
+			mtk_crtc->path_data->is_exdma_dual_layer &&
+			comp->mtk_crtc->last_blender)
+			prev = comp->mtk_crtc->last_blender->id;
+
+		DDPINFO("%s+ %s not off, mtk_crtc[%p] dual_layer[%d] prev[%d %s] next[%d %s]\n",
+			__func__, mtk_dump_comp_str(comp), comp->mtk_crtc,
+			comp->mtk_crtc->path_data->is_exdma_dual_layer, next,
+			mtk_dump_comp_str_id(next), prev, mtk_dump_comp_str_id(prev));
+
+		if (comp->mtk_crtc->last_blender && comp->mtk_crtc->last_blender->id)
+			comp->mtk_crtc->last_blender = comp;
+
+		mtk_drm_crtc_blender_ovl_path(comp->mtk_crtc, comp, handle, false);
+		mtk_ovl_blender_connect(comp, handle, prev, next);
 		return;
 	}
 
@@ -465,6 +498,8 @@ static void mtk_ovl_blender_config(struct mtk_ddp_comp *comp,
 
 static void mtk_ovl_blender_config_begin(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle, const u32 idx)
 {
+	DDPINFO("%s,%s\n", __func__, mtk_dump_comp_str_id(comp->id));
+
 #ifdef IF_ZERO
 	u32 value = 0;	//0x10
 	u32 mask = DISP_BGCLR_IN_SEL | DISP_BGCLR_OUT_TO_PROC | DISP_BGCLR_OUT_TO_NEXT_LAYER;
@@ -562,19 +597,40 @@ static void mtk_ovl_blender_reset(struct mtk_ddp_comp *comp, struct cmdq_pkt *ha
 static void mtk_ovl_blender_layer_on(struct mtk_ddp_comp *comp, unsigned int idx,
 			     unsigned int ext_idx, struct cmdq_pkt *handle)
 {
-	cmdq_pkt_write(handle, comp->cmdq_base,
+	if (ext_idx != LYE_NORMAL)
+		cmdq_pkt_write(handle, comp->cmdq_base,
+		   comp->regs_pa + DISP_REG_OVL_BLD_L_EN(ext_idx), DISP_OVL_L_EN, DISP_OVL_L_EN);
+	else
+		cmdq_pkt_write(handle, comp->cmdq_base,
 		   comp->regs_pa + DISP_REG_OVL_BLD_L_EN(idx), DISP_OVL_L_EN, DISP_OVL_L_EN);
 }
 
 static void mtk_ovl_blender_layer_off(struct mtk_ddp_comp *comp, unsigned int idx,
 			      unsigned int ext_idx, struct cmdq_pkt *handle)
 {
-	cmdq_pkt_write(handle, comp->cmdq_base,
+	if (unlikely(!comp->mtk_crtc)) {
+		DDPMSG("[E] %s, %s has no CRTC\n", __func__, mtk_dump_comp_str(comp));
+		return;
+	}
+
+	if (ext_idx != LYE_NORMAL) {
+		DDPINFO("REMOVE EXT BLENDER %d\n", comp->id);
+		cmdq_pkt_write(handle, comp->cmdq_base,
+		   comp->regs_pa + DISP_REG_OVL_BLD_L_EN(ext_idx), 0x0, ~0);
+	} else {
+		cmdq_pkt_write(handle, comp->cmdq_base,
 		   comp->regs_pa + DISP_REG_OVL_BLD_L_EN(idx), 0x0, ~0);
-	/**
-	 * cmdq_pkt_write(handle, comp->cmdq_base,
-	 *	   comp->regs_pa + DISP_REG_OVL_BLD_DATAPATH_CON, 0, ~0);
-	 */
+
+		if (comp->blender_hold) {
+			comp->blender_hold = false;
+			return;
+		}
+
+		cmdq_pkt_write(handle, comp->cmdq_base,
+		   comp->regs_pa + DISP_REG_OVL_BLD_DATAPATH_CON, 0, ~0);
+
+		mtk_drm_crtc_blender_ovl_path(comp->mtk_crtc, comp, handle, true);
+	}
 }
 
 static void mtk_ovl_blender_prepare(struct mtk_ddp_comp *comp)
@@ -619,7 +675,9 @@ static int mtk_ovl_blender_first_layer_mt6991(struct mtk_ddp_comp *comp)
 
 	DDPDBG("%s %s\n", __func__, mtk_dump_comp_str(comp));
 
-	if (first_blender && (first_blender->id == comp->id))
+	if (first_blender && ((first_blender->id == comp->id) ||
+		(first_blender->id == comp->id+1 &&
+		comp->mtk_crtc->path_data->is_exdma_dual_layer)))
 		return 1;
 	else
 		return 0;
@@ -633,7 +691,7 @@ static void mtk_ovl_blender_connect(struct mtk_ddp_comp *comp, struct cmdq_pkt *
 
 	if (comp->funcs->first_layer)
 		crtc_first_layer = comp->funcs->first_layer(comp);
-	DDPINFO("%s,%d, prev %d, next %d, %d\n", __func__, __LINE__, prev, next, comp->id);
+
 
 	if (handle == NULL)
 		writel_relaxed(0, comp->regs + DISP_REG_OVL_BLD_DATAPATH_CON);
@@ -663,14 +721,10 @@ static void mtk_ovl_blender_connect(struct mtk_ddp_comp *comp, struct cmdq_pkt *
 				       DISP_BGCLR_IN_SEL);
 	}
 
-	if ((mtk_ddp_comp_get_type(next) == MTK_OVL_BLENDER ||
-#if IS_ENABLED(CONFIG_MTK_LCM_DUAL_PORT_SUPPORT)
-			mtk_ddp_comp_get_type(next) == MTK_OVL_EXDMA ||
-			mtk_ddp_comp_get_type(next) == MTK_DISP_VIRTUAL) &&
-#else
+	if (comp->mtk_crtc->last_blender != comp ||
+			((mtk_ddp_comp_get_type(next) == MTK_OVL_BLENDER ||
 			mtk_ddp_comp_get_type(next) == MTK_OVL_EXDMA) &&
-#endif
-			next != DDP_COMPONENT_ID_MAX) {
+			next != DDP_COMPONENT_ID_MAX)) {
 		if (handle == NULL)
 			mtk_ddp_cpu_mask_write(comp, DISP_REG_OVL_BLD_DATAPATH_CON,
 					   DISP_BGCLR_OUT_TO_NEXT_LAYER,
@@ -680,7 +734,6 @@ static void mtk_ovl_blender_connect(struct mtk_ddp_comp *comp, struct cmdq_pkt *
 					   comp->regs_pa + DISP_REG_OVL_BLD_DATAPATH_CON,
 					   DISP_BGCLR_OUT_TO_NEXT_LAYER,
 					   DISP_BGCLR_OUT_TO_NEXT_LAYER);
-
 	} else {
 		if (handle == NULL)
 			mtk_ddp_cpu_mask_write(comp, DISP_REG_OVL_BLD_DATAPATH_CON,
@@ -692,6 +745,7 @@ static void mtk_ovl_blender_connect(struct mtk_ddp_comp *comp, struct cmdq_pkt *
 				       DISP_BGCLR_OUT_TO_PROC,
 				       DISP_BGCLR_OUT_TO_PROC);
 	}
+
 }
 
 static int mtk_ovl_blender_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
@@ -938,7 +992,7 @@ static void _ovl_bld_common_config(struct mtk_ddp_comp *comp, unsigned int idx,
 
 
 	if (ext_lye_idx != LYE_NORMAL)
-		id = ext_lye_idx - 1;
+		id = ext_lye_idx;
 	else
 		id = lye_idx;
 
@@ -949,14 +1003,8 @@ static void _ovl_bld_common_config(struct mtk_ddp_comp *comp, unsigned int idx,
 
 	DDPDBG("%s, %d\n", __func__, comp->id);
 
-	/*bind_comp == NULL => when it does not use EXDMA2, no bind_comp, config size.*/
-	/*comp->id != bind_comp->id => exdma2->bind_comp does not need to be config size again.*/
-	if ((priv->data->mmsys_id == MMSYS_MT6991) &&
-		((priv->ddp_comp[DDP_COMPONENT_OVL_EXDMA2]->bind_comp == NULL)
-		|| (comp->id != priv->ddp_comp[DDP_COMPONENT_OVL_EXDMA2]->bind_comp->id))) {
-		cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_REG_BLD_OVL_SRC_SIZE(id), src_size, ~0);
-	}
+	cmdq_pkt_write(handle, comp->cmdq_base,
+		comp->regs_pa + DISP_REG_BLD_OVL_SRC_SIZE(id), src_size, ~0);
 
 	cmdq_pkt_write(handle, comp->cmdq_base,
 		comp->regs_pa + DISP_REG_BLD_OVL_CLIP(id), clip, ~0);
@@ -1035,6 +1083,7 @@ static void mtk_ovl_blender_layer_config(struct mtk_ddp_comp *comp, unsigned int
 
 	if (fmt == DRM_FORMAT_RGB332) {
 		pending->enable = false;
+		comp->blender_hold = true;
 		DDPINFO("%s: DRM_FORMAT_RGB332 not support, so skip it\n", __func__);
 	}
 	if (ovl->ovl_dis == true && pending->enable == true) {
@@ -1058,10 +1107,6 @@ static void mtk_ovl_blender_layer_config(struct mtk_ddp_comp *comp, unsigned int
 			pixel_blend_mode = state->base.pixel_blend_mode;
 	}
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
-	pixel_blend_mode = state->base.pixel_blend_mode;
-#endif
-
 	if (pixel_blend_mode == DRM_MODE_BLEND_PREMULTI)
 		modifier |= MTK_FMT_PREMULTIPLIED;
 
@@ -1083,13 +1128,17 @@ static void mtk_ovl_blender_layer_config(struct mtk_ddp_comp *comp, unsigned int
 		unsigned int id = ext_lye_idx - 1;
 
 		cmdq_pkt_write(handle, comp->cmdq_base,
-			       comp->regs_pa + DISP_REG_BLD_OVL_OFFSET(id),
+			       comp->regs_pa + DISP_REG_BLD_OVL_OFFSET(ext_lye_idx),
 			       offset, ~0);
 		cmdq_pkt_write(handle, comp->cmdq_base,
-			       comp->regs_pa + OVL_BLD_L_CLR(id),
+			       comp->regs_pa + OVL_BLD_L_CLR(ext_lye_idx),
 			       dim_color, ~0);
 
-		disp_reg_ovl_pitch = OVL_BLD_L_PITCH(id);
+		cmdq_pkt_write(handle, comp->cmdq_base,
+			       comp->regs_pa + OVL_BLD_L_CON2(ext_lye_idx),
+			       con, ~0);
+
+		disp_reg_ovl_pitch = OVL_BLD_L_PITCH(ext_lye_idx);
 
 	} else {
 		cmdq_pkt_write(handle, comp->cmdq_base,
@@ -1157,7 +1206,8 @@ static void mtk_ovl_blender_layer_config(struct mtk_ddp_comp *comp, unsigned int
 		} else
 			ratio_tmp = 125;
 
-		mtk_ovl_blender_layer_on(comp, lye_idx, ext_lye_idx, handle);
+		if (fmt != DRM_FORMAT_C8)
+			mtk_ovl_blender_layer_on(comp, lye_idx, ext_lye_idx, handle);
 	}
 }
 

@@ -11,6 +11,205 @@
 
 /* Legacy design */
 struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
+#if defined(W2S5KJN1REARTRULY_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_W2S5KJN1REARTRULY_MIPI_RAW,
+		{
+			{AFVDD, Vol_2800, 2},
+			{DOVDD, Vol_1800, 0},
+			{PDN, Vol_High, 0},
+			{DVDD, Vol_High, 1},
+			{AVDD, Vol_2800, 1},
+			{SensorMCLK, Vol_High,5 },
+			{RST, Vol_Low, 2},
+			{RST, Vol_High, 5},
+		},
+	},
+#endif
+#if defined(W2S5KJN1REARST_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_W2S5KJN1REARST_MIPI_RAW,
+		{
+			{AFVDD, Vol_2800, 2},
+			{DOVDD, Vol_1800, 0},
+			{PDN, Vol_High, 0},
+			{DVDD, Vol_High, 1},
+			{AVDD, Vol_2800, 1},
+			{SensorMCLK, Vol_High,5 },
+			{RST, Vol_Low, 2},
+			{RST, Vol_High, 5},
+		},
+	},
+#endif
+#if defined(W2HI5022QREARTXD_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_W2HI5022QREARTXD_MIPI_RAW,
+		{
+			{AFVDD, Vol_2800, 2},
+			{DOVDD, Vol_1800, 1},
+			{AVDD, Vol_2800, 1},
+			{PDN, Vol_High, 1},
+			{DVDD, Vol_High, 1},
+			{SensorMCLK, Vol_High,5 },
+			{RST, Vol_Low, 2},
+			{RST, Vol_High, 5},
+		},
+	},
+#endif
+//+bugS96901AA5-742,daizheng.wt,ADD,2024/08/15,add hi1336/sc1300mcs bringup code.
+#if defined(W2HI1336FRONTTRULY_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_W2HI1336FRONTTRULY_MIPI_RAW,
+		{
+			{DOVDD, Vol_1800, 1},
+			{AVDD, Vol_High, 1},
+			{PDN, Vol_Low,1},
+			{DVDD, Vol_High, 1},
+			{RST, Vol_High, 1},
+			{SensorMCLK, Vol_High, 5},
+		},
+	},
+#endif
+#if defined(W2SC1300MCSFRONTTXD_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_W2SC1300MCSFRONTTXD_MIPI_RAW,
+		{
+			{DOVDD, Vol_1800, 1},
+			{PDN, Vol_Low,0},
+			{DVDD, Vol_High, 2},
+			{AVDD, Vol_High, 2},
+			{RST, Vol_High, 1},
+			{RST, Vol_Low, 1},
+			{RST, Vol_High, 1},
+			{SensorMCLK, Vol_High, 4},
+		},
+	},
+#endif
+#if defined(W2SC1300MCSFRONTST_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_W2SC1300MCSFRONTST_MIPI_RAW,
+		{
+			{DOVDD, Vol_1800, 1},
+			{PDN, Vol_Low,0},
+			{DVDD, Vol_High, 2},
+			{AVDD, Vol_High, 2},
+			{RST, Vol_High, 1},
+			{RST, Vol_Low, 1},
+			{RST, Vol_High, 1},
+			{SensorMCLK, Vol_High, 4},
+		},
+	},
+#endif
+//-bugS96901AA5-742,daizheng.wt,ADD,2024/08/15,add hi1336/sc1300mcs bringup code.
+//+S96901aa5-742,huangmiao.wt,ADD,2024/08/26, camera depth/micro sensor bringup
+#if defined(W2SC202CSDEPLH_MIPI_MONO)
+	{
+		SENSOR_DRVNAME_W2SC202CSDEPLH_MIPI_MONO,
+		{
+			{PDN, Vol_Low, 0},
+			{DOVDD, Vol_1800, 1},
+			{AVDD, Vol_High, 1},
+			{PDN, Vol_High, 1},
+			{PDN, Vol_Low, 1},
+			{PDN, Vol_High, 5},
+			{SensorMCLK, Vol_High, 2},
+		},
+	},
+#endif
+#if defined(W2SC202CSDEPLH2_MIPI_MONO)
+	{
+		SENSOR_DRVNAME_W2SC202CSDEPLH2_MIPI_MONO,
+		{
+			{PDN, Vol_Low, 0},
+			{DOVDD, Vol_1800, 1},
+			{AVDD, Vol_High, 1},
+			{PDN, Vol_High, 1},
+			{PDN, Vol_Low, 1},
+			{PDN, Vol_High, 5},
+			{SensorMCLK, Vol_High, 2},
+		},
+	},
+#endif
+#if defined(W2C2519DEPCXT_MIPI_MONO)
+	{
+		SENSOR_DRVNAME_W2C2519DEPCXT_MIPI_MONO,
+		{
+			{PDN, Vol_Low, 1},
+			{DOVDD, Vol_1800, 20},
+			{AVDD, Vol_High, 10},
+			{PDN, Vol_High, 10},
+			{SensorMCLK, Vol_High, 10},
+		},
+	},
+#endif
+#if defined(W2C2519DEPCXT2_MIPI_MONO)
+	{
+		SENSOR_DRVNAME_W2C2519DEPCXT2_MIPI_MONO,
+		{
+			{PDN, Vol_Low, 1},
+			{DOVDD, Vol_1800, 20},
+			{AVDD, Vol_High, 10},
+			{PDN, Vol_High, 10},
+			{SensorMCLK, Vol_High, 10},
+		},
+	},
+#endif
+
+#if defined(W2GC02M1DEPSJ_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_W2GC02M1DEPSJ_MIPI_RAW,
+		{
+			{PDN, Vol_Low, 15},
+			{DOVDD, Vol_1800, 1},
+			{AVDD, Vol_High, 1},
+			{SensorMCLK, Vol_High, 0},
+			{PDN, Vol_Low, 0},
+			{PDN, Vol_High, 0},
+		},
+	},
+#endif
+#if defined(W2GC02M1MICROCXT_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_W2GC02M1MICROCXT_MIPI_RAW,
+		{
+			{RST, Vol_Low, 0},
+			{DOVDD, Vol_1800, 1},
+			{AVDD, Vol_2800, 1},
+			{SensorMCLK, Vol_High, 2},
+			{RST, Vol_Low, 0},
+			{RST, Vol_High, 2},
+		},
+	},
+#endif
+#if defined(W2BF2253LMICROSJ_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_W2BF2253LMICROSJ_MIPI_RAW,
+		{
+			{RST, Vol_Low, 1,Vol_Low},
+			{DOVDD, Vol_1800, 1,Vol_Low},
+			{AVDD, Vol_Low, 1,Vol_Low},
+			{SensorMCLK, Vol_High, 1,Vol_Low},
+			{AVDD, Vol_2800, 1,Vol_2800},
+			{RST, Vol_High, 1,Vol_Low},
+			{RST, Vol_Low, 1,Vol_Low},
+		},
+	},
+#endif
+#if defined(W2SC202CSMICROLH_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_W2SC202CSMICROLH_MIPI_RAW,
+		{
+			{RST, Vol_Low, 0},
+			{DOVDD, Vol_1800, 1},
+			{AVDD, Vol_2800, 1},
+			{RST, Vol_High, 1},
+			{RST, Vol_Low, 1},
+			{RST, Vol_High, 5},
+			{SensorMCLK, Vol_High, 2},
+		},
+	},
+#endif
+//-S96901aa5-742,huangmiao.wt,ADD,2024/08/26, camera depth/micro sensor bringup
 #if defined(HI1339_MIPI_RAW)
 		{
 			SENSOR_DRVNAME_HI1339_MIPI_RAW,
@@ -65,6 +264,7 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		},
 	},
 #endif
+#if 0
 #if defined(IMX766_MIPI_RAW)
 	{
 		SENSOR_DRVNAME_IMX766_MIPI_RAW,
@@ -1212,7 +1412,7 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		},
 	},
 #endif
-
+#endif
 	/* add new sensor before this line */
 	{NULL,},
 };

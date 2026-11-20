@@ -30,3 +30,9 @@ obj-$(CONFIG_SND_SOC_MTK_SMART_PHONE) += mtk-sp-spk-amp.o
 
 # BT CVSD driver
 obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MTK_BTCVSD) += mtk-btcvsd.o
+
+#+S96901AA5-563, wangdawen.wt, add, 2024/08/14, external spk amp
+ifeq ($(CONFIG_SND_SOC_FS1815N),m)
+subdir-ccflags-m += -I$(srctree)/sound/soc/codecs/fs1815/
+endif
+#-S96901AA5-563, wangdawen.wt, add, 2024/08/14, external spk amp

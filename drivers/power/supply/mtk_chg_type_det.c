@@ -77,10 +77,11 @@ wait:
 
 		dev_info(mci->dev, "%s port%d attach = %d\n", __func__,
 				   i, attach);
-
 		if (mci->bc12_sel[i] == MTK_CTD_BY_SUBPMIC_PWR_RDY)
 			continue;
-
+#if IS_ENABLED(CONFIG_MTK_CHARGER) && IS_ENABLED(CONFIG_N28_CHARGER_PRIVATE)
+		charger_dev_enable_chg_type_det(mci->chg_dev[0], attach);
+#endif /* CONFIG_MTK_CHARGER */
 		val.intval = ONLINE(i, attach);
 		ret = power_supply_set_property(mci->bc12_psy[i],
 						POWER_SUPPLY_PROP_ONLINE, &val);
@@ -152,6 +153,9 @@ static void handle_audio_attach(struct mtk_ctd_info *mci, int idx,
 						     ATTACH_TYPE_NONE);
 }
 
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+extern void set_cc_orientation(int cc_ori);
+#endif
 static int pd_tcp_notifier_call(struct notifier_block *nb,
 				unsigned long event, void *data)
 {
@@ -178,9 +182,12 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 		     new_state == TYPEC_ATTACHED_NORP_SRC ||
 		     new_state == TYPEC_ATTACHED_CUSTOM_SRC ||
 		     new_state == TYPEC_ATTACHED_DBGACC_SNK)) {
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+			set_cc_orientation(noti->typec_state.polarity + 1);
+#endif
 			dev_info(mci->dev,
-				 "%s Charger plug in, polarity = %d\n",
-				 __func__, noti->typec_state.polarity);
+				 "%s Charger plug in, polarity = %d, cc_ori = %d\n",
+				 __func__, noti->typec_state.polarity, noti->typec_state.polarity + 1);
 			handle_typec_pd_attach(mci, idx, ATTACH_TYPE_TYPEC);
 		} else if ((old_state == TYPEC_ATTACHED_SNK ||
 			    old_state == TYPEC_ATTACHED_NORP_SRC ||
@@ -188,6 +195,9 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 			    old_state == TYPEC_ATTACHED_DBGACC_SNK ||
 			    old_state == TYPEC_ATTACHED_AUDIO) &&
 			    new_state == TYPEC_UNATTACHED) {
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+			set_cc_orientation(0);
+#endif
 			dev_info(mci->dev, "%s Charger plug out\n", __func__);
 			handle_typec_pd_attach(mci, idx, ATTACH_TYPE_NONE);
 		}

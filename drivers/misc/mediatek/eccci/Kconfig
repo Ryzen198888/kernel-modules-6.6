@@ -61,3 +61,12 @@ config MTK_ECCCI_DEBUG_LOG
 	  Say Y here if you need dump ECID info,
 	  only be opened on userdebug load, if unsure, say N.
 	  The option default disabled.
+
+config MTK_SRIL_SUPPORT
+	bool "MTK support S-RIL"
+	default n
+	help
+	  To support S-RIL
+	  if yes, then it is supported,
+	  if no, it is disabled.
+	  The option default disabled.

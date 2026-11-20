@@ -30,6 +30,10 @@ enum GPIO_CTRL_STATE_CAM  {
 	GPIO_CTRL_STATE_LDO_VCAMIO_L,
 	GPIO_CTRL_STATE_LDO_VCAMAF_H,
 	GPIO_CTRL_STATE_LDO_VCAMAF_L,
+	//+S96818AA3-866,lihaisong.wt,ADD,2024/09/09,add avdd ldo supprot for main sensor.
+	GPIO_CTRL_STATE_LDO_VCAMA_2V8_H,
+	GPIO_CTRL_STATE_LDO_VCAMA_2V8_L,
+	//-S96818AA3-866,lihaisong.wt,ADD,2024/09/09,add avdd ldo supprot for main sensor.
 	GPIO_CTRL_STATE_MAX_NUM_CAM,
 };
 

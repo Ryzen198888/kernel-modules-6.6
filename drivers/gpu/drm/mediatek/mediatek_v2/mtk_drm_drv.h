@@ -18,11 +18,10 @@
 #include "mtk_drm_session.h"
 #include "mtk_drm_helper.h"
 #include "../mml/mtk-mml-drm-adaptor.h"
+#include "mtk_notify.h"
 
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 #define MAX_CONNECTOR 7
-#elif IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
-#define MAX_CONNECTOR 6
 #else
 #define MAX_CONNECTOR 3
 #endif
@@ -30,7 +29,6 @@
 //#define DRM_BYPASS_PQ
 //#define DRM_OVL_SELF_PATTERN
 //#define MTK_DSI1_SUPPORT_DSC1
-//#define MTK_DSI2_SUPPORT_R2Y0
 
 #define MTK_DRM_FENCE_SUPPORT
 #if IS_ENABLED(CONFIG_MTK_CMDQ_MBOX_EXT)
@@ -67,13 +65,15 @@ struct mtk_fake_eng_data {
 struct mtk_mmsys_driver_data {
 	const struct mtk_crtc_path_data *main_path_data;
 	const struct mtk_crtc_path_data *main_bypass_pc_path_data;
+	const struct mtk_crtc_path_data *main_bypass_pc_dual_path_data;
+	const struct mtk_crtc_path_data *main_dual_path_data;
 	const struct mtk_crtc_path_data *ext_path_data;
 	const struct mtk_crtc_path_data *ext_alter_path_data;
 	const struct mtk_crtc_path_data *third_path_data;
 	const struct mtk_crtc_path_data *third_path_data_wo_tdshp;
 	const struct mtk_crtc_path_data *fourth_path_data_secondary;
 	const struct mtk_crtc_path_data *fourth_path_data_discrete;
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	const struct mtk_crtc_path_data *fifth_path_data;
 	const struct mtk_crtc_path_data *sixth_path_data;
 	const struct mtk_crtc_path_data *seventh_path_data;
@@ -192,7 +192,7 @@ struct mtk_drm_private {
 	struct device *dpc_dev;
 	struct device *dsi_phy0_dev;
 	struct device *dsi_phy1_dev;
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	struct device *dsi_phy2_dev;
 #endif
 
@@ -203,6 +203,7 @@ struct mtk_drm_private {
 	unsigned int ovlsys_usage[MAX_CRTC]; //describe each CRTC OVLSYS connect state
 	unsigned int req_hrt[MAX_CRTC];
 	unsigned int req_hrt_channel_bw[MAX_CRTC][BW_CHANNEL_NR];
+	unsigned int last_max_channel_req;
 	unsigned int num_pipes;
 
 	unsigned int sw_ver;
@@ -315,8 +316,8 @@ struct mtk_drm_private {
 
 	unsigned int srt_channel_bw_sum[MAX_CRTC][BW_CHANNEL_NR];
 	unsigned int total_srt[MAX_CRTC];
-	unsigned int no_hwc_layers;
-	unsigned int no_hwc_overlap;
+
+	struct mtk_uevent_dev uevent_data;
 };
 
 struct mtk_drm_property {
@@ -589,4 +590,6 @@ bool mtk_disp_is_svp_on_mtee(void);
 void _mtk_sent_aod_scp_sema(void __iomem *_SPM_SEMA_AP);
 int mtk_drm_get_mml_mode_caps(void);
 int mtk_drm_get_mml_hw_caps(void);
+
+extern int mtk_notifier_call_chain(unsigned long val, void *v);
 #endif /* MTK_DRM_DRV_H */

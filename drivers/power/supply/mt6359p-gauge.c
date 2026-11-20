@@ -615,6 +615,12 @@ int nafg_vbat_get(struct mtk_gauge *gauge,
 int bat_plugout_en_set(struct mtk_gauge *gauge,
 	struct mtk_gauge_sysfs_field_info *attr, int val)
 {
+	if (gauge->gm->nouse_baton_undet == 1) {
+		val = 0;
+		bm_debug(gauge->gm, "[%s] nouse_baton_undet don't enable BAT_PLUGOUT_IRQ\n",
+			__func__);
+	}
+
 	if (val != 0) {
 		val = 1;
 		enable_gauge_irq(gauge, BAT_PLUGOUT_IRQ);
@@ -2688,6 +2694,12 @@ static int battery_exist_get(struct mtk_gauge *gauge,
 	*val = 0;
 	return 0;
 #endif
+
+	if (gauge->gm->nouse_baton_undet == 1) {
+		*val = 1;
+		bm_debug(gauge->gm, "[%s] nouse_baton_undet force return true.\n", __func__);
+		return 0;
+	}
 
 	regmap_read(gauge->regmap, PMIC_AD_BATON_UNDET_ADDR, &regval);
 	regval =

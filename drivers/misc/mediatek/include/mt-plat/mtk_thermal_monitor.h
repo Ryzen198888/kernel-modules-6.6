@@ -99,6 +99,8 @@ enum mtk_thermal_sensor_id {
 	MTK_THERMAL_SENSOR_NR_PA,
 	MTK_THERMAL_SENSOR_DCTM,
 	MTK_THERMAL_SENSOR_CHARGER,
+	MTK_THERMAL_SENSOR_MAINBOARD, //S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC;
+    MTK_THERMAL_SENSOR_FLASH, //S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC;
 
 	MTK_THERMAL_SENSOR_COUNT
 };

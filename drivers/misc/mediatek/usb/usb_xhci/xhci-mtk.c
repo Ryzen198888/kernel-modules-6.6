@@ -394,6 +394,8 @@ static void xhci_mtk_snd_disconnect(struct snd_usb_audio *chip)
 	if (!chip)
 		return;
 
+	xhci_mtk_deinit_snd_quirk(chip);
+
 	xhci = hcd_to_xhci(bus_to_hcd(chip->dev->bus));
 	ops = xhci_vendor_get_ops_(xhci);
 
@@ -437,6 +439,28 @@ static void xhci_mtk_init_quirk(struct xhci_hcd_mtk *mtk)
 	/* workaround for SoCs using SSUSB about before IPM v1.6.0 */
 	xhci_mtk_rxfifo_depth_set(mtk);
 }
+
+int mtk_xhci_wakelock_lock(struct xhci_hcd_mtk *mtk)
+{
+	struct xhci_hcd *xhci = hcd_to_xhci(mtk->hcd);
+
+	pm_stay_awake(mtk->dev);
+	xhci_info(xhci, "wakelock_lock\n");
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mtk_xhci_wakelock_lock);
+
+int mtk_xhci_wakelock_unlock(struct xhci_hcd_mtk *mtk)
+{
+	struct xhci_hcd *xhci = hcd_to_xhci(mtk->hcd);
+
+	pm_relax(mtk->dev);
+	xhci_info(xhci, "wakelock_unlock\n");
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mtk_xhci_wakelock_unlock);
 
 static int xhci_mtk_host_enable(struct xhci_hcd_mtk *mtk)
 {
@@ -983,6 +1007,10 @@ static int xhci_mtk_probe(struct platform_device *pdev)
 	snd_usb_register_platform_ops(&snd_ops);
 	xhci_mtk_trace_init(dev);
 
+	device_set_wakeup_enable(&hcd->self.root_hub->dev, 1);
+	device_set_wakeup_enable(&xhci->shared_hcd->self.root_hub->dev, 1);
+	mtk_xhci_wakelock_lock(mtk);
+
 	return 0;
 
 dealloc_usb3_hcd:
@@ -1047,6 +1075,8 @@ static void xhci_mtk_remove(struct platform_device *pdev)
 	xhci->xhc_state |= XHCI_STATE_REMOVING;
 	dev_pm_clear_wake_irq(dev);
 	device_init_wakeup(dev, false);
+
+	mtk_xhci_wakelock_unlock(mtk);
 
 	xhci_mtk_halt_and_cleanup(xhci);
 

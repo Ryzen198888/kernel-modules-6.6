@@ -115,7 +115,7 @@ int get_battery_voltage(struct mtk_charger *info)
 
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s retry to get bat_psy\n", __func__);
-		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "gauge");
+		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "battmanager");
 		info->bat_psy = bat_psy;
 	}
 
@@ -137,6 +137,7 @@ int get_battery_voltage(struct mtk_charger *info)
 		ret);
 	return ret;
 }
+EXPORT_SYMBOL(get_battery_voltage);
 
 int get_cs_side_battery_voltage(struct mtk_charger *info, int *vbat)
 {
@@ -185,7 +186,7 @@ int get_battery_temperature(struct mtk_charger *info)
 
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s retry to get bat_psy\n", __func__);
-		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "gauge");
+		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "battmanager");
 		info->bat_psy = bat_psy;
 	}
 
@@ -204,6 +205,32 @@ int get_battery_temperature(struct mtk_charger *info)
 		ret);
 	return ret;
 }
+EXPORT_SYMBOL(get_battery_temperature);
+
+int set_battery_temperature(struct mtk_charger *info, union power_supply_propval batt_temp)
+{
+	struct power_supply *bat_psy = NULL;
+	int ret = 0;
+
+	bat_psy = info->bat_psy;
+
+	if (bat_psy == NULL || IS_ERR(bat_psy)) {
+		chr_err("%s retry to get bat_psy\n", __func__);
+		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "battmanager");
+		info->bat_psy = bat_psy;
+	}
+	if (!IS_ERR_OR_NULL(bat_psy)) {
+		batt_temp.intval /= 10;
+		ret = power_supply_set_property(bat_psy,
+			POWER_SUPPLY_PROP_TEMP, &batt_temp);
+		if (ret < 0)
+			chr_err("set battery temp fail\n");
+	}
+
+	chr_err("%s:%d,%d\n", __func__, ret, batt_temp.intval);
+	return ret;
+}
+EXPORT_SYMBOL(set_battery_temperature);
 
 int get_battery_current(struct mtk_charger *info)
 {
@@ -216,7 +243,7 @@ int get_battery_current(struct mtk_charger *info)
 
 	if (bat_psy == NULL || IS_ERR(bat_psy)) {
 		chr_err("%s retry to get bat_psy\n", __func__);
-		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "gauge");
+		bat_psy = devm_power_supply_get_by_phandle(&info->pdev->dev, "battmanager");
 		info->bat_psy = bat_psy;
 	}
 
@@ -235,6 +262,7 @@ int get_battery_current(struct mtk_charger *info)
 		ret);
 	return ret;
 }
+EXPORT_SYMBOL(get_battery_current);
 
 int get_cs_side_battery_current(struct mtk_charger *info, int *ibat)
 {
@@ -310,6 +338,7 @@ int get_vbus(struct mtk_charger *info)
 
 	return vchr;
 }
+EXPORT_SYMBOL(get_vbus);
 
 int get_ibat(struct mtk_charger *info)
 {
@@ -404,6 +433,17 @@ bool is_charger_exist(struct mtk_charger *info)
 	return ret;
 }
 
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+int adapter_is_support_pd_pps(struct mtk_charger *info)
+{
+	if (info->ta_type == MTK_PD_CONNECT_PE_READY_SNK_APDO)
+		return true;
+
+	return false;
+}
+EXPORT_SYMBOL(adapter_is_support_pd_pps);
+#endif
+
 int get_charger_type(struct mtk_charger *info)
 {
 	union power_supply_propval prop = {0};
@@ -411,7 +451,6 @@ int get_charger_type(struct mtk_charger *info)
 	union power_supply_propval prop3 = {0};
 	static struct power_supply *bc12_psy;
 	int ret;
-
 	bc12_psy = info->bc12_psy;
 
 	if (bc12_psy == NULL || IS_ERR(bc12_psy)) {
@@ -451,6 +490,7 @@ int get_charger_type(struct mtk_charger *info)
 
 	return prop2.intval;
 }
+EXPORT_SYMBOL(get_charger_type);
 
 int get_usb_type(struct mtk_charger *info)
 {
@@ -486,6 +526,7 @@ int get_usb_type(struct mtk_charger *info)
 		prop2.intval);
 	return prop2.intval;
 }
+EXPORT_SYMBOL(get_usb_type);
 
 int get_charger_temperature(struct mtk_charger *info,
 	struct charger_device *chg)

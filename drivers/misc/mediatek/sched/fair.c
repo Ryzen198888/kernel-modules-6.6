@@ -1051,10 +1051,22 @@ inline void compute_effective_softmask(struct task_struct *p,
 	struct task_group *tg;
 	struct cpumask *task_mask;
 	struct cpumask *tg_mask;
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+	bool low_prio_task = false;
+	bool high_prio_task = false;
 
+	if (sysctl_prio_control_low && (p->prio >= sysctl_prio_control_low))
+		low_prio_task = true;
+	if (sysctl_prio_control_high && (p->prio <= sysctl_prio_control_high) && !rt_task(p))
+		high_prio_task = true;
+#endif
 	*latency_sensitive = is_task_latency_sensitive(p);
 	css = task_css(p, cpu_cgrp_id);
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+	if (!low_prio_task && !high_prio_task && (!*latency_sensitive || !css)) {
+#else
 	if (!*latency_sensitive || !css) {
+#endif
 		cpumask_copy(dst_mask, cpu_possible_mask);
 		return;
 	}
@@ -1064,6 +1076,13 @@ inline void compute_effective_softmask(struct task_struct *p,
 
 	task_mask = &((struct mtk_task *) p->android_vendor_data1)->sa_task.soft_cpumask;
 
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+	if (low_prio_task) {
+		cpumask_andnot(task_mask, task_mask, &bcpus);
+	} else if (high_prio_task) {
+		cpumask_and(task_mask, task_mask, &bcpus);	
+	}
+#endif
 	if (!cpumask_and(dst_mask, task_mask, tg_mask)) {
 		cpumask_copy(dst_mask, tg_mask);
 		return;
@@ -1106,6 +1125,12 @@ void mtk_can_migrate_task(void *data, struct task_struct *p,
 	compute_effective_softmask(p, &latency_sensitive, &eff_mask);
 	if (latency_sensitive && !(cpumask_test_cpu(dst_cpu, &eff_mask)))
 		*can_migrate = 0;
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+	if (((sysctl_prio_control_low && (p->prio >= sysctl_prio_control_low)) ||
+		(sysctl_prio_control_high && (p->prio <= sysctl_prio_control_high) && !rt_task(p)))  &&	
+		!(cpumask_test_cpu(dst_cpu, &eff_mask)))
+		*can_migrate = 0;
+#endif
 }
 
 __read_mostly int num_sched_clusters;
@@ -1837,6 +1862,12 @@ void mtk_get_gear_indicies(struct task_struct *p, int *order_index, int *end_ind
 	/* task has customized gear prefer */
 	if (gear_hints_enable && ghts->gear_start >= 0) {
 		*order_index = ghts->gear_start;
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+	} else if (sysctl_prio_control_low && (p->prio >= sysctl_prio_control_low)) {
+		*order_index = 0;
+	} else if (sysctl_prio_control_high && (p->prio <= sysctl_prio_control_high) && !rt_task(p)) {
+		*order_index = 1;
+#endif
 	} else {
 		for (i = *order_index; i < num_sched_clusters - 1; i++) {
 			if (task_demand_fits(p, cpumask_first(&cpu_array[i][0][0])))
@@ -1947,7 +1978,6 @@ static void mtk_find_best_candidates(struct cpumask *candidates, struct task_str
 		int cpu_order[MAX_NR_CPUS]  ____cacheline_aligned, cnt, i;
 
 #endif
-
 		cpumask_and(cpus, &cpu_array[order_index][cluster][reverse], cpu_active_mask);
 
 		if (cpumask_empty(cpus))
@@ -1960,6 +1990,11 @@ static void mtk_find_best_candidates(struct cpumask *candidates, struct task_str
 			cpu = cpu_order[i];
 #else
 		for_each_cpu(cpu, cpus) {
+#endif
+			
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+			if (!cpumask_test_cpu(cpu, effective_softmask))
+				continue;
 #endif
 			track_sched_cpu_util(p, cpu, min_cap, max_cap);
 
@@ -2521,6 +2556,13 @@ static struct task_struct *detach_a_hint_task(struct rq *src_rq, int dst_cpu)
 		if (latency_sensitive && !cpumask_test_cpu(dst_cpu, &effective_softmask))
 			continue;
 
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+		if (((sysctl_prio_control_low && (p->prio >= sysctl_prio_control_low)) ||
+			(sysctl_prio_control_high && (p->prio <= sysctl_prio_control_high))) &&
+			!cpumask_test_cpu(dst_cpu, &effective_softmask))
+			continue;
+#endif
+
 		if (in_many_heavy_tasks &&
 			!fits_capacity(task_util, src_capacity, get_adaptive_margin(src_rq->cpu))) {
 			/* when too many big task, pull misfit runnable task */
@@ -2611,7 +2653,14 @@ int migrate_running_task(int this_cpu, struct task_struct *p, struct rq *target,
 	raw_spin_rq_lock_irqsave(target, flags);
 	if (!target->active_balance &&
 		(task_rq(p) == target) && READ_ONCE((p)->__state) != TASK_DEAD &&
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+		 !(latency_sensitive && !cpumask_test_cpu(this_cpu, &effective_softmask)) &&
+		 (((sysctl_prio_control_low && (p->prio >= sysctl_prio_control_low)) ||
+		 (sysctl_prio_control_high && (p->prio <= sysctl_prio_control_high))) &&
+		 cpumask_test_cpu(this_cpu, &effective_softmask))) {
+#else
 		 !(latency_sensitive && !cpumask_test_cpu(this_cpu, &effective_softmask))) {
+#endif
 		target->active_balance = 1;
 		target->push_cpu = this_cpu;
 		active_balance = true;

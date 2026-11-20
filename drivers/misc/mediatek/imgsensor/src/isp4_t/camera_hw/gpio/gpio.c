@@ -17,6 +17,12 @@ struct GPIO_PINCTRL gpio_pinctrl_list_cam[GPIO_CTRL_STATE_MAX_NUM_CAM] = {
 	{"vcamd_off"},
 	{"vcamio_on"},
 	{"vcamio_off"},
+	{"vcamaf_on"},
+	{"vcamaf_off"},
+	//+S96818AA3-866,lihaisong.wt,ADD,2024/09/09,add avdd ldo supprot for main sensor.
+	{"ldo_vcama_2v8_1"},
+	{"ldo_vcama_2v8_0"},
+	//-S96818AA3-866,lihaisong.wt,ADD,2023/07/22,add avdd ldo supprot for main sensor.
 };
 
 #ifdef MIPI_SWITCH
@@ -36,12 +42,10 @@ static struct GPIO gpio_instance;
 static enum IMGSENSOR_RETURN gpio_release(void *pinstance)
 {
 	unsigned int    i, j;
-	struct platform_device *pplatform_dev = gpimgsensor_hw_platform_device;
 	struct GPIO            *pgpio         = (struct GPIO *)pinstance;
 	enum   IMGSENSOR_RETURN ret           = IMGSENSOR_RETURN_SUCCESS;
 	char *lookup_names = NULL;
 
-	pgpio->ppinctrl = devm_pinctrl_get(&pplatform_dev->dev);
 	if (IS_ERR(pgpio->ppinctrl))
 		return IMGSENSOR_RETURN_ERROR;
 	for (j = IMGSENSOR_SENSOR_IDX_MIN_NUM;
@@ -158,7 +162,11 @@ static enum IMGSENSOR_RETURN gpio_set(
 #ifdef MIPI_SWITCH
 	   pin > IMGSENSOR_HW_PIN_MIPI_SWITCH_SEL ||
 #else
+#ifdef CONFIG_MTK_S96818_CAMERA
+	   pin > IMGSENSOR_HW_PIN_AVDD_2V8 ||
+#else
 	   pin > IMGSENSOR_HW_PIN_AFVDD ||
+#endif
 #endif
 	   pin_state < IMGSENSOR_HW_PIN_STATE_LEVEL_0 ||
 	   pin_state > IMGSENSOR_HW_PIN_STATE_LEVEL_HIGH)

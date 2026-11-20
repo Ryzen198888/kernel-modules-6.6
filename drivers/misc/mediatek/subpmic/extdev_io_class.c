@@ -70,16 +70,9 @@ static int extdev_io_read(struct extdev_io_device *extdev, char *buf)
 		return ret;
 	data = extdev->data_buffer;
 	cnt = snprintf(buf + cnt, 256, "0x");
-	if (cnt >= 256)
-		return -ENOMEM;
-	for (i = 0; i < extdev->size; i++) {
+	for (i = 0; i < extdev->size; i++)
 		cnt += snprintf(buf + cnt, 256, "%02x,", *(data + i));
-		if (cnt >= 256)
-			return -ENOMEM;
-	}
 	cnt = snprintf(buf + cnt, 256, "\n");
-	if (cnt >= 256)
-		return -ENOMEM;
 	return ret;
 }
 
@@ -135,27 +128,19 @@ static ssize_t extdev_io_show(struct device *dev,
 	mutex_lock(&extdev->io_lock);
 	switch (offset) {
 	case EXTDEV_IO_DESC_REG:
-		ret = snprintf(buf, 256, "0x%04x\n", extdev->reg);
-		if (ret >= 256)
-			ret = -ENOMEM;
+		snprintf(buf, 256, "0x%04x\n", extdev->reg);
 		break;
 	case EXTDEV_IO_DESC_SIZE:
-		ret = snprintf(buf, 256, "%d\n", extdev->size);
-		if (ret >= 256)
-			ret = -ENOMEM;
+		snprintf(buf, 256, "%d\n", extdev->size);
 		break;
 	case EXTDEV_IO_DESC_DATA:
 		ret = extdev_io_read(extdev, buf);
 		break;
 	case EXTDEV_IO_DESC_TYPE:
-		ret = snprintf(buf, 256, "%s\n", extdev->desc->typestr);
-		if (ret >= 256)
-			ret = -ENOMEM;
+		snprintf(buf, 256, "%s\n", extdev->desc->typestr);
 		break;
 	case EXTDEV_IO_DESC_LOCK:
-		ret = snprintf(buf, 256, "%d\n", extdev->access_lock);
-		if (ret >= 256)
-			ret = -ENOMEM;
+		snprintf(buf, 256, "%d\n", extdev->access_lock);
 		break;
 	default:
 		ret = -EINVAL;
@@ -196,7 +181,7 @@ static ssize_t extdev_io_store(struct device *dev,
 {
 	struct extdev_io_device *extdev = dev_get_drvdata(dev);
 	const ptrdiff_t offset = attr - extdev_io_device_attributes;
-	long val = 0;
+	long int val;
 	int ret = 0;
 
 	mutex_lock(&extdev->io_lock);

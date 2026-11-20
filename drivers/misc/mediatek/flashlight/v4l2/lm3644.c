@@ -759,6 +759,8 @@ static int lm3644_ioctl(unsigned int cmd, unsigned long arg)
 				&lm3644_flash_data->flash_dev_id[LM3644_LED0],
 				lm3644_flash_data->torch_power);
 		}
+#else
+		pr_info("Current scenario is(%d)\n", scenario);
 #endif
 		break;
 	case FLASH_IOC_SET_THERMAL_CUR_STATE:

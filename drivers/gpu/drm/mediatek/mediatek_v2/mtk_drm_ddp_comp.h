@@ -1046,9 +1046,16 @@ enum mtk_ddp_io_cmd {
 	DSI_LTPO_VDO_SET,
 	DSI_LTPO_VDO_UPDATE,
 	DSI_GET_PANEL_VBLANK_PERIOD_US,
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	SET_CRTC_ID,
 #endif
+	/* Simple api start*/
+	SET_LCM_DCS_CMD,
+	SET_LCM_CMDQ,
+	READ_LCM_DCS_CMD,
+	/* Simple api end*/
+	DSI_SET_DISP_ON_CMD,
+	DSI_HBM_SET_LCM,
 };
 
 enum mtk_ddp_comp_apsrc_crtc_id {
@@ -1232,8 +1239,10 @@ struct mtk_ddp_comp {
 	u32 last_hdr_bw;
 	u32 last_stash_bw;
 	u32 last_hdr_stash_bw;
+	u32 layer_idx_bit;
 	bool in_scaling_path;
 	struct mtk_ddp_comp *bind_comp;
+	bool blender_hold;
 	int pm_ret;
 	u32 doze_bypass;
 };

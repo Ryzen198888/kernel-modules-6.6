@@ -41,8 +41,15 @@ struct rt_pd_manager_data {
 	struct usb_pd_identity *partner_identity;
 	struct typec_mux **mux;
 	struct rpmd_notifier_block *pd_nb;
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	int pd_conntected;
+#endif
 };
 
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+int tcpci_typec_cc_orientation = 0;
+EXPORT_SYMBOL(tcpci_typec_cc_orientation);
+#endif
 static int pd_tcp_notifier_call(struct notifier_block *nb,
 				unsigned long event, void *data)
 {
@@ -57,9 +64,15 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 	uint32_t partner_vdos[VDO_MAX_NR];
 	struct typec_displayport_data dp_data = {.status = 0, .conf = 0};
 	struct typec_mux_state state = {.mode = 0, .data = &dp_data};
+	struct power_supply *chg_psy = NULL;
+	union power_supply_propval propval = {.intval = 0};
 
 	mt_dbg(rpmd->dev, "event = %lu, idx = %d ++\n", event, idx);
-
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	if (noti && rpmd) {
+		rpmd->pd_conntected = noti->pd_state.connected;
+	}
+#endif
 	switch (event) {
 	case TCP_NOTIFY_VBUS_SHORT_CC:
 		if (noti->vsc_status.short_status)
@@ -114,7 +127,13 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 			    old_state == TYPEC_ATTACHED_CUSTOM_SRC ||
 			    old_state == TYPEC_ATTACHED_DBGACC_SNK) &&
 			    new_state == TYPEC_UNATTACHED) {
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+			dev_info(rpmd->dev, "%s Charger plug out vbus level=%d\n", __func__, rpmd->tcpc[idx]->vbus_level);
+			if(rpmd->tcpc[idx]->vbus_level == TCPC_VBUS_VALID)
+				rpmd->tcpc[idx]->vbus_level = TCPC_VBUS_INVALID;
+#else
 			dev_info(rpmd->dev, "%s Charger plug out\n", __func__);
+#endif
 			/*
 			 * report charger plug-out,
 			 * and disable device connection
@@ -152,7 +171,14 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 		} else if ((old_state == TYPEC_ATTACHED_SRC ||
 			    old_state == TYPEC_ATTACHED_DEBUG) &&
 			    new_state == TYPEC_UNATTACHED) {
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+			dev_info(rpmd->dev, "%s OTG plug out vbus level=%d\n", __func__, rpmd->tcpc[idx]->vbus_level);
+			if(rpmd->tcpc[idx]->vbus_level == TCPC_VBUS_VALID)
+				rpmd->tcpc[idx]->vbus_level = TCPC_VBUS_INVALID;
+#else
 			dev_info(rpmd->dev, "%s OTG plug out\n", __func__);
+#endif
+
 			/* disable host connection */
 		} else if (old_state == TYPEC_UNATTACHED &&
 			   new_state == TYPEC_ATTACHED_AUDIO) {
@@ -163,7 +189,15 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 			dev_info(rpmd->dev, "%s Audio plug out\n", __func__);
 			/* disable AudioAccessory connection */
 		}
-
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+		if (new_state == TYPEC_UNATTACHED){
+			tcpci_typec_cc_orientation = 0;
+			dev_notice(rpmd->dev,"%s typec_unattached\n",__func__);
+		} else {
+			tcpci_typec_cc_orientation = noti->typec_state.polarity + 1;
+			dev_notice(rpmd->dev,"%s typec_attached(%d)\n",__func__,tcpci_typec_cc_orientation);
+		}
+#endif
 		if (new_state == TYPEC_UNATTACHED) {
 			typec_unregister_partner(rpmd->partner[idx]);
 			rpmd->partner[idx] = NULL;
@@ -232,12 +266,23 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 			 */
 
 			typec_set_pwr_role(rpmd->typec_port[idx], TYPEC_SINK);
+			propval.intval = 0;
 		} else if (noti->swap_state.new_role == PD_ROLE_SOURCE) {
 			dev_info(rpmd->dev, "%s swap power role to source\n",
 					    __func__);
 			/* report charger plug-out */
 
 			typec_set_pwr_role(rpmd->typec_port[idx], TYPEC_SOURCE);
+			propval.intval = 1;
+		}
+		chg_psy = power_supply_get_by_name("primary_chg");
+		if (chg_psy == NULL || IS_ERR(chg_psy)) {
+			dev_info(rpmd->dev,"%s Couldn't get chg_psy\n", __func__);
+		} else {
+			ret = power_supply_set_property(chg_psy, POWER_SUPPLY_PROP_VOLTAGE_MAX, &propval);
+			if (ret < 0) {
+				pr_err("set power_role flag fail(%d)\n", ret);
+			}
 		}
 		break;
 	case TCP_NOTIFY_DR_SWAP:
@@ -262,6 +307,16 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 			 */
 
 			typec_set_data_role(rpmd->typec_port[idx], TYPEC_HOST);
+			propval.intval = 2;
+			chg_psy = power_supply_get_by_name("primary_chg");
+			if (chg_psy == NULL || IS_ERR(chg_psy)) {
+				dev_info(rpmd->dev,"%s Couldn't get chg_psy\n", __func__);
+			} else {
+				ret = power_supply_set_property(chg_psy, POWER_SUPPLY_PROP_VOLTAGE_MAX, &propval);
+				if (ret < 0) {
+					pr_err("set data_role flag fail(%d)\n", ret);
+				}
+			}
 		}
 		break;
 	case TCP_NOTIFY_VCONN_SWAP:
@@ -513,6 +568,10 @@ static int tcpc_typec_vconn_set(struct typec_port *port, enum typec_role role)
 	return 0;
 }
 
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+extern int is_aw35615_pdic;
+extern int aw_port_type_set(int type);
+#endif
 static int tcpc_typec_port_type_set(struct typec_port *port,
 				    enum typec_port_type type)
 {
@@ -520,16 +579,51 @@ static int tcpc_typec_port_type_set(struct typec_port *port,
 	int idx = find_port_index(rpmd, port);
 	bool as_sink = tcpc_typec_is_act_as_sink_role(rpmd->tcpc[idx]);
 	uint8_t typec_role = TYPEC_ROLE_UNKNOWN;
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	struct power_supply *chg_psy = NULL;
+	union power_supply_propval propval = {.intval = 0};
+	int ret = 0;
+#endif
 
 	dev_info(rpmd->dev, "%s type = %d, as_sink = %d, idx = %d\n",
 			    __func__, type, as_sink, idx);
 
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	if (is_aw35615_pdic) {
+		int ret;
+
+		ret = aw_port_type_set(type);
+		if (ret >= 0) {
+			if (ret)
+				return true;
+			else
+				return false;
+		}
+	}
+#endif
 	switch (type) {
 	case TYPEC_PORT_SNK:
 		if (as_sink)
 			return 0;
 		break;
 	case TYPEC_PORT_SRC:
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+		if (rpmd && (rpmd->pd_conntected == PD_CONNECT_TYPEC_ONLY_SNK_DFT)) {
+			dev_info(rpmd->dev, "%s: it's sink only, do not swap to src\n",
+				__func__);
+			chg_psy = power_supply_get_by_name("primary_chg");
+			if (chg_psy == NULL || IS_ERR(chg_psy)) {
+				dev_info(rpmd->dev,"%s Couldn't get chg_psy\n", __func__);
+			} else {
+				propval.intval = 0;
+				ret = power_supply_set_property(chg_psy, POWER_SUPPLY_PROP_INPUT_VOLTAGE_LIMIT, &propval);
+				if (ret < 0) {
+					pr_err("set pr_role flag fail(%d)\n", ret);
+				}
+			}
+			return -EOPNOTSUPP;
+		}
+#endif
 		if (!as_sink)
 			return 0;
 		break;

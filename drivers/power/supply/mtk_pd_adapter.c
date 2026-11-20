@@ -162,8 +162,18 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 	struct adapter_device *adapter = info->adapter;
 	int idx = pd_nb - info->pd_nb;
 	uint8_t old_state = TYPEC_UNATTACHED, new_state = TYPEC_UNATTACHED;
+	static struct power_supply *chg_psy = NULL;
+	union power_supply_propval prop = {0};
+	int ret = 0;
 
 	dev_info(info->dev, "%s event = %lu, idx = %d\n", __func__, event, idx);
+
+	if (chg_psy == NULL) {
+		chg_psy = power_supply_get_by_name("mtk-master-charger");
+		if(chg_psy == NULL) {
+			pr_err("[%s] chg_psy == NULL\n", __func__);
+		}
+	}
 
 	switch (event) {
 	case TCP_NOTIFY_PD_STATE:
@@ -177,6 +187,14 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 				pd_connect_tbl[noti->pd_state.connected];
 		find_active_idx_and_notification(info, idx);
 		mutex_unlock(&info->idx_lock);
+		if (idx == PD && chg_psy) {
+			prop.intval = info->pd_type[idx];
+			ret = power_supply_set_property(chg_psy,
+				POWER_SUPPLY_PROP_TYPE, &prop);
+			if (ret < 0) {
+				pr_err("%s Couldn't set pd type\n", __func__);
+			}
+		}
 		break;
 	case TCP_NOTIFY_TYPEC_STATE:
 		old_state = noti->typec_state.old_state;
@@ -199,18 +217,18 @@ static int pd_tcp_notifier_call(struct notifier_block *nb,
 			find_active_idx_and_notification(info, idx);
 			mutex_unlock(&info->idx_lock);
 		}
+		if (idx == PD && chg_psy) {
+			prop.intval = info->pd_type[idx];
+			ret = power_supply_set_property(chg_psy,
+				POWER_SUPPLY_PROP_TYPE, &prop);
+			if (ret < 0) {
+				pr_err("%s Couldn't set pd type\n", __func__);
+			}
+		}
 		break;
 	case TCP_NOTIFY_WD_STATUS:
 		srcu_notifier_call_chain(&adapter->evt_nh, MTK_TYPEC_WD_STATUS,
 					 &noti->wd_status.water_detected);
-		break;
-	case TCP_NOTIFY_SINK_VBUS:
-		dev_info(info->dev, "%s: sink vbus mv:%d, ma:%d, type:%d\n",
-			__func__, noti->vbus_state.mv, noti->vbus_state.ma,
-			noti->vbus_state.type);
-		if (noti->vbus_state.type & TCP_VBUS_CTRL_PD_DETECT)
-			srcu_notifier_call_chain(&adapter->evt_nh,
-					 MTK_SINK_VBUS, &noti->vbus_state.ma);
 		break;
 	}
 
@@ -236,13 +254,6 @@ static int pd_get_property(struct adapter_device *dev,
 	case CAP_TYPE:
 		mutex_lock(&info->idx_lock);
 		ret = pd_type_to_cap_type(info->pd_type[info->active_idx]);
-		mutex_unlock(&info->idx_lock);
-		break;
-	/*Ryan*/
-	case PD_SRC_PDO_SUPPORT_USB_SUSPEND:
-		mutex_lock(&info->idx_lock);
-		ret = tcpm_inquire_dpm_flags(info->tcpc[info->active_idx])
-		& DPM_FLAGS_PARTNER_USB_SUSPEND;
 		mutex_unlock(&info->idx_lock);
 		break;
 	default:
@@ -635,10 +646,9 @@ static void mtk_pd_adapter_remove_helper(struct mtk_pd_adapter_info *info)
 	for (i = 0; i < info->nr_port; i++) {
 		if (!info->tcpc[i])
 			return;
-		if (info->pd_nb)
-			ret = unregister_tcp_dev_notifier(info->tcpc[i],
-							  &info->pd_nb[i].nb,
-							  TCP_NOTIFY_TYPE_ALL);
+		ret = unregister_tcp_dev_notifier(info->tcpc[i],
+						  &info->pd_nb[i].nb,
+						  TCP_NOTIFY_TYPE_ALL);
 		if (ret < 0)
 			return;
 	}
@@ -737,9 +747,7 @@ out:
 		mutex_destroy(&info->idx_lock);
 		return ret;
 	}
-
-	if (info)
-		mtk_pd_adapter_remove_helper(info);
+	mtk_pd_adapter_remove_helper(info);
 
 	return ret;
 }
@@ -748,8 +756,7 @@ static int mtk_pd_adapter_remove(struct platform_device *pdev)
 {
 	struct mtk_pd_adapter_info *info = platform_get_drvdata(pdev);
 
-	if (info)
-		mtk_pd_adapter_remove_helper(info);
+	mtk_pd_adapter_remove_helper(info);
 	return 0;
 }
 

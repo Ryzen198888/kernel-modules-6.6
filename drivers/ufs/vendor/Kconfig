@@ -68,6 +68,14 @@ config UFSHID_POC
 	  3. set flag bDefragOperation
 	  4. debug msg enable (default : disable)
 
+config SEC_UFS_FEATURE
+	tristate "SEC specific UFS feature"
+	depends on SCSI_UFSHCD && DEVICE_MODULES_SCSI_UFS_MEDIATEK
+	help
+	  Enable Samsung feature support
+	  Enabling this allows kernel to use SEC specific feature
+	  defined and implemented by SEC.
+
 config UFSHID_DEBUG
 	bool "HID Debug Enable"
 	depends on SCSI_UFSHCD && UFSFEATURE && UFSHID

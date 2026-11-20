@@ -344,6 +344,7 @@ struct ufs_mtk_host {
 	u32 ufs_mtk_qcmd_w_cmd_cnt;
 	struct work_struct err_handle_work; // mtk specific err handling work
 	bool read_write_hw_err;  // boolean flag to capture hw error
+	bool skip_flush;
 };
 
 #define UFSHCD_MAX_TAG	256

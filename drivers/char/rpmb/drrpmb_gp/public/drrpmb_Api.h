@@ -54,7 +54,7 @@ struct rsp_t {
 
 #if RPMB_MULTI_BLOCK_ACCESS
 /* 16 blocks per request. */
-#define MAX_RPMB_TRANSFER_BLK (16U)
+#define MAX_RPMB_TRANSFER_BLK (32U)
 #define MAX_RPMB_REQUEST_SIZE (512U*MAX_RPMB_TRANSFER_BLK) /* 8KB */
 #else
 /* 1 block per request. */

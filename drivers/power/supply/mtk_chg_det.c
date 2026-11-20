@@ -191,6 +191,9 @@ static void do_charger_detection_work(struct work_struct *dwork)
 	if (chrdet) {
 		do_charger_detect(info, chrdet);
 	} else {
+#if IS_ENABLED(CONFIG_DRV_SAMSUNG)
+		return;
+#endif
 		/* 8 = KERNEL_POWER_OFF_CHARGING_BOOT */
 		/* 9 = LOW_POWER_OFF_CHARGING_BOOT */
 		if (info->bootmode == 8 || info->bootmode == 9) {

@@ -25,6 +25,11 @@
 #endif
 #include "../common/mtk-sp-spk-amp.h"
 
+//+S96901AA5-740, shenwenlei.wt, add, 2024/08/19, external spk amp
+#if IS_ENABLED(CONFIG_SND_SOC_SIA8159)
+#include "../../codecs/sia8159/sipa_aux_dev_if.h"
+#endif
+//-S96901AA5-740, shenwenlei.wt, add, 2024/08/19, external spk amp
 /*
  * if need additional control for the ext spk amp that is connected
  * after Lineout Buffer / HP Buffer on the codec, put the control in
@@ -1192,6 +1197,15 @@ static int mt6833_mt6359_dev_probe(struct platform_device *pdev)
 	}
 
 	card->dev = &pdev->dev;
+
+//+S96901AA5-740, shenwenlei.wt, add, 2024/08/19, external spk amp
+#if IS_ENABLED(CONFIG_SND_SOC_SIA8159)
+	ret = soc_aux_init_only_sia81xx(pdev, card);
+	if (ret)
+		dev_err(&pdev->dev, "%s soc_aux_init_only_sia81xx fail %d\n",
+			__func__, ret);
+#endif
+//-S96901AA5-740, shenwenlei.wt, add, 2024/08/19, external spk amp
 
 	ret = devm_snd_soc_register_card(&pdev->dev, card);
 	if (ret)

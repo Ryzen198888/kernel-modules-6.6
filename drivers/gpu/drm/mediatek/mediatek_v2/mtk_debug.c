@@ -3,6 +3,7 @@
  * Copyright (c) 2021 MediaTek Inc.
  */
 
+#include <linux/syscalls.h>
 #include <linux/string.h>
 #include <linux/time.h>
 #include <linux/delay.h>
@@ -59,6 +60,8 @@
 #include "mmevent_function.h"
 #endif
 
+#include "mtk_notify.h"
+
 #define DISP_REG_CONFIG_MMSYS_CG_SET(idx) (0x104 + 0x10 * (idx))
 #define DISP_REG_CONFIG_MMSYS_CG_CLR(idx) (0x108 + 0x10 * (idx))
 #define DISP_REG_CONFIG_DISP_FAKE_ENG_EN(idx) (0x200 + 0x20 * (idx))
@@ -82,6 +85,7 @@
 #define __pa_nodebug __pa
 #endif
 #endif
+#define INIT_TID 1
 
 #if IS_ENABLED(CONFIG_DEBUG_FS)
 static struct dentry *mtkfb_dbgfs;
@@ -178,13 +182,15 @@ static struct logger_buffer dprec_logger_buffer[DPREC_LOGGER_PR_NUM] = {
 };
 static atomic_t is_buffer_init = ATOMIC_INIT(0);
 static char *debug_buffer;
+
 #if IS_ENABLED(CONFIG_MTK_DISP_LOGGER)
-static bool logger_enable = 1;
 unsigned int g_trace_log = 1;
 #else
-static bool logger_enable;
 unsigned int g_trace_log;
 #endif
+
+static bool logger_enable = 1;
+
 
 struct DISP_PANEL_BASE_VOLTAGE base_volageg;
 #if IS_ENABLED(POLLING_RDMA_OUTPUT_LINE_ENABLE)
@@ -958,13 +964,13 @@ void mtk_disp_osc_ccci_callback(unsigned int en, unsigned int usrdata)
 }
 EXPORT_SYMBOL(mtk_disp_osc_ccci_callback);
 
-void display_enter_tui(void)
+int display_enter_tui(void)
 {
 	struct drm_crtc *crtc;
 
 	if (IS_ERR_OR_NULL(drm_dev)) {
 		DDPPR_ERR("%s, invalid drm dev\n", __func__);
-		return;
+		return -1;
 	}
 
 	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
@@ -972,20 +978,20 @@ void display_enter_tui(void)
 
 	if (IS_ERR_OR_NULL(crtc)) {
 		DDPPR_ERR("find crtc fail\n");
-		return;
+		return -1;
 	}
-	mtk_crtc_enter_tui(crtc);
+	return mtk_crtc_enter_tui(crtc);
 }
 EXPORT_SYMBOL(display_enter_tui);
 
 
-void display_exit_tui(void)
+int display_exit_tui(void)
 {
 	struct drm_crtc *crtc;
 
 	if (IS_ERR_OR_NULL(drm_dev)) {
 		DDPPR_ERR("%s, invalid drm dev\n", __func__);
-		return;
+		return -1;
 	}
 
 	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
@@ -993,9 +999,9 @@ void display_exit_tui(void)
 
 	if (IS_ERR_OR_NULL(crtc)) {
 		DDPPR_ERR("find crtc fail\n");
-		return;
+		return -1;
 	}
-	mtk_crtc_exit_tui(crtc);
+	return mtk_crtc_exit_tui(crtc);
 }
 EXPORT_SYMBOL(display_exit_tui);
 
@@ -1378,8 +1384,243 @@ static void mtk_ddic_send_cb(struct cmdq_cb_data data)
 	CRTC_MMP_MARK(0, ddic_send_cmd, 1, 1);
 }
 
+int mtk_drm_set_frame_skip(bool skip)
+{
+	struct drm_crtc *crtc;
+	struct mtk_drm_crtc *mtk_crtc;
+
+	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
+				typeof(*crtc), head);
+	if (!crtc) {
+		pr_info("find crtc fail\n");
+		return 0;
+	}
+	mtk_crtc = to_mtk_crtc(crtc);
+	if (skip) {
+		mtk_crtc->cust_skip_frame = true;
+		pr_info("skip frame set 1\n");
+	} else {
+		mtk_crtc->cust_skip_frame = false;
+		pr_info("skip frame set 0\n");
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL(mtk_drm_set_frame_skip);
+
+void reset_frame_wq(struct frame_condition_wq *wq)
+{
+	atomic_set(&wq->condition, 0);
+}
+
+void wakeup_frame_wq(struct frame_condition_wq *wq)
+{
+	atomic_set(&wq->condition, 1);
+	wake_up(&wq->wq);
+}
+
+static int wait_frame_wq(struct frame_condition_wq *wq, int timeout)
+{
+	int ret;
+
+	ret = wait_event_timeout(wq->wq, atomic_read(&wq->condition), timeout);
+
+	atomic_set(&wq->condition, 0);
+
+	return ret;
+}
+
+int wait_frame_condition(enum DISP_FRAME_STATE state, unsigned int timeout)
+{
+	struct drm_crtc *crtc;
+	struct mtk_drm_crtc *mtk_crtc;
+	unsigned int ret = 0;
+
+	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
+		typeof(*crtc), head);
+	if (!crtc) {
+		DDPPR_ERR("crtc error\n");
+		return -EINVAL;
+	}
+	mtk_crtc = to_mtk_crtc(crtc);
+
+	if (state == DISP_FRAME_START) {
+		reset_frame_wq(&mtk_crtc->frame_start);
+		ret = wait_frame_wq(&mtk_crtc->frame_start, timeout);
+	} else if (state == DISP_FRAME_DONE) {
+		reset_frame_wq(&mtk_crtc->frame_done);
+		ret = wait_frame_wq(&mtk_crtc->frame_done, timeout);
+	}
+
+	if (ret)
+		DDPMSG("%s %d : success\n", __func__, state);
+	else
+		DDPMSG("%s %d : timeout\n", __func__, state);
+	return ret;
+}
+
+int mtk_crtc_lock_control(bool en)
+{
+	struct drm_crtc *crtc;
+	struct mtk_drm_crtc *mtk_crtc;
+	struct mtk_drm_private *private;
+
+	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
+		typeof(*crtc), head);
+
+	if (!crtc) {
+		DDPPR_ERR("crtc error\n");
+		return -EINVAL;
+	}
+
+	private = crtc->dev->dev_private;
+	mtk_crtc = to_mtk_crtc(crtc);
+
+	if (!private) {
+		DDPPR_ERR("private error\n");
+		return -EINVAL;
+	}
+
+	if (en) {
+		DDP_COMMIT_LOCK(&private->commit.lock, __func__, __LINE__);
+		DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+#ifndef CONFIG_ARCH_HAS_SYSCALL_WRAPPER
+		mtk_crtc->customer_lock_tid = (int) sys_gettid();
+#else
+		mtk_crtc->customer_lock_tid = current->pid;
+#endif
+	} else {
+		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		mtk_crtc->customer_lock_tid = 0;
+		DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL(mtk_crtc_lock_control);
+
+int set_lcm_wrapper(struct cmdq_pkt *handle, struct mtk_ddic_dsi_msg *cmd_msg, int blocking)
+{
+	int ret = 0;
+	int current_tid = 0;
+	bool recursive_check = false;
+	bool need_lock = false;
+	struct drm_crtc *crtc;
+	struct mtk_drm_crtc *mtk_crtc;
+	struct mtk_ddp_comp *output_comp;
+
+#ifndef CONFIG_ARCH_HAS_SYSCALL_WRAPPER
+	current_tid = sys_gettid();
+#else
+	current_tid = current->pid;
+#endif
+
+	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
+			typeof(*crtc), head);
+	if (!crtc) {
+		pr_info("find crtc fail\n");
+		return -EINVAL;
+	}
+
+	mtk_crtc = to_mtk_crtc(crtc);
+	if (!mtk_crtc) {
+		pr_info("find mtk_crtc fail\n");
+		return -EINVAL;
+	}
+
+	output_comp = mtk_ddp_comp_request_output(mtk_crtc);
+	if (unlikely(!output_comp)) {
+		pr_info("%s:invalid output comp\n", __func__);
+		return -EINVAL;
+	}
+
+	recursive_check = (((int)mtk_crtc->need_lock_tid !=
+							(int)current_tid) &&
+							(int)current_tid != INIT_TID);
+
+	need_lock = (current_tid != mtk_crtc->customer_lock_tid);
+
+	/* There is an exception from U vendor*/
+	if (mtk_crtc->set_lcm_scn == SET_LCM_FPS_CHANGE ||
+				mtk_crtc->set_lcm_scn == SET_LCM_BL)
+		recursive_check = 0;
+
+	DDPMSG("%s + %d_%d_%d_%d_%d_%d\n", __func__, current_tid, mtk_crtc->need_lock_tid,
+			mtk_crtc->customer_lock_tid, recursive_check,
+			need_lock, mtk_crtc->set_lcm_scn);
+
+	if (recursive_check)
+		ret = mtk_ddic_dsi_send_cmd(cmd_msg, blocking, need_lock);
+	else if (mtk_crtc->set_lcm_scn > SET_LCM_CMDQ_AVAILABLE &&
+				mtk_crtc->set_lcm_scn < SET_LCM_CMDQ_FRAME_DONE)
+		ret = mtk_ddp_comp_io_cmd(output_comp, handle, SET_LCM_CMDQ, cmd_msg);
+	else if (mtk_crtc->set_lcm_scn > SET_LCM_CMDQ_FRAME_DONE)
+		ret = mtk_ddic_dsi_send_cmd(cmd_msg, blocking, FALSE);
+	else
+		ret = mtk_ddp_comp_io_cmd(output_comp, NULL,
+		SET_LCM_DCS_CMD, cmd_msg);
+	return ret;
+}
+EXPORT_SYMBOL(set_lcm_wrapper);
+
+int read_lcm_wrapper(struct cmdq_pkt *handle, struct mtk_ddic_dsi_msg *cmd_msg)
+{
+	int ret = 0;
+	int current_tid = 0;
+	bool recursive_check = false;
+	bool need_lock = false;
+	struct drm_crtc *crtc;
+	struct mtk_drm_crtc *mtk_crtc;
+	struct mtk_ddp_comp *output_comp;
+
+#ifndef CONFIG_ARCH_HAS_SYSCALL_WRAPPER
+	current_tid = sys_gettid();
+#else
+	current_tid = current->pid;
+#endif
+
+	crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list,
+			typeof(*crtc), head);
+	if (!crtc) {
+		pr_info("find crtc fail\n");
+		return -EINVAL;
+	}
+
+	mtk_crtc = to_mtk_crtc(crtc);
+	if (!mtk_crtc) {
+		pr_info("find mtk_crtc fail\n");
+		return -EINVAL;
+	}
+
+	output_comp = mtk_ddp_comp_request_output(mtk_crtc);
+	if (unlikely(!output_comp)) {
+		pr_info("%s:invalid output comp\n", __func__);
+		return -EINVAL;
+	}
+
+	recursive_check = (((int)mtk_crtc->need_lock_tid !=
+							(int)current_tid) &&
+							(int)current_tid != INIT_TID);
+
+	need_lock = (current_tid != mtk_crtc->customer_lock_tid);
+
+	DDPMSG("%s + %d_%d_%d_%d_%d_%d\n", __func__, current_tid, mtk_crtc->need_lock_tid,
+			mtk_crtc->customer_lock_tid, recursive_check, need_lock,
+			mtk_crtc->set_lcm_scn);
+
+	if (recursive_check)
+		ret = mtk_ddic_dsi_read_cmd(cmd_msg, need_lock);
+	else if (mtk_crtc->set_lcm_scn > SET_LCM_CMDQ_FRAME_DONE)
+		ret = mtk_ddic_dsi_read_cmd(cmd_msg, FALSE);
+	else
+		ret = mtk_ddp_comp_io_cmd(output_comp, handle,
+		READ_LCM_DCS_CMD, cmd_msg);
+	return ret;
+}
+EXPORT_SYMBOL(read_lcm_wrapper);
+
 int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
-			bool blocking)
+			int blocking, bool need_lock)
 {
 	struct drm_crtc *crtc;
 	struct mtk_drm_crtc *mtk_crtc;
@@ -1415,22 +1656,27 @@ int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 
 	private = crtc->dev->dev_private;
 	mtk_crtc = to_mtk_crtc(crtc);
-
-	DDP_COMMIT_LOCK(&private->commit.lock, __func__, __LINE__);
-	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+	if (need_lock) {
+		DDP_COMMIT_LOCK(&private->commit.lock, __func__, __LINE__);
+		DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+	}
 
 	if (!mtk_crtc->enabled) {
 		DDPMSG("crtc%d disable skip %s\n",
 			drm_crtc_index(&mtk_crtc->base), __func__);
-		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-		DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		if (need_lock) {
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+			DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		}
 		CRTC_MMP_EVENT_END(index, ddic_send_cmd, 0, 1);
 		return -EINVAL;
 	} else if (mtk_crtc->ddp_mode == DDP_NO_USE) {
 		DDPMSG("skip %s, ddp_mode: NO_USE\n",
 			__func__);
-		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-		DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		if (need_lock) {
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+			DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		}
 		CRTC_MMP_EVENT_END(index, ddic_send_cmd, 0, 2);
 		return -EINVAL;
 	}
@@ -1438,8 +1684,10 @@ int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 	output_comp = mtk_ddp_comp_request_output(mtk_crtc);
 	if (unlikely(!output_comp)) {
 		DDPPR_ERR("%s:invalid output comp\n", __func__);
-		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-		DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		if (need_lock) {
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+			DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		}
 		CRTC_MMP_EVENT_END(index, ddic_send_cmd, 0, 3);
 		return -EINVAL;
 	}
@@ -1490,6 +1738,27 @@ int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 			mtk_crtc->gce_obj.event[EVENT_STREAM_BLOCK]);
 	}
 
+#if defined (CUSTOMER_USE_SIMPLE_API)
+	if (blocking == SET_LCM_BLOCKING_NOWAIT) {
+		cmdq_pkt_flush_async(cmdq_handle, NULL, NULL);
+		mtk_drm_idlemgr_kick(__func__, crtc, 0);
+		if (need_lock) {
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+			mutex_unlock(&private->commit.lock);
+		}
+		DDPMSG("%s flush done\n", __func__);
+		cmdq_pkt_wait_complete(cmdq_handle);
+		cmdq_pkt_destroy(cmdq_handle);
+
+		DDPMSG("%s - %d\n", __func__, blocking);
+
+		CRTC_MMP_EVENT_END(index, ddic_send_cmd, (unsigned long)crtc,
+			blocking);
+
+		return ret;
+	}
+#endif
+
 	if (blocking) {
 		cmdq_pkt_flush(cmdq_handle);
 		cmdq_pkt_destroy(cmdq_handle);
@@ -1497,8 +1766,10 @@ int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 		cb_data = kmalloc(sizeof(*cb_data), GFP_KERNEL);
 		if (!cb_data) {
 			DDPPR_ERR("%s:cb data creation failed\n", __func__);
-			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-			DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+			if (need_lock) {
+				DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+				DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+			}
 			CRTC_MMP_EVENT_END(index, ddic_send_cmd, 0, 4);
 			return -EINVAL;
 		}
@@ -1507,8 +1778,10 @@ int mtk_ddic_dsi_send_cmd(struct mtk_ddic_dsi_msg *cmd_msg,
 		cmdq_pkt_flush_threaded(cmdq_handle, mtk_ddic_send_cb, cb_data);
 	}
 	DDPMSG("%s -\n", __func__);
-	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-	DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+	if (need_lock) {
+		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+	}
 	CRTC_MMP_EVENT_END(index, ddic_send_cmd, (unsigned long)crtc,
 			blocking);
 
@@ -1553,7 +1826,7 @@ static void set_cwb_info_buffer(struct drm_crtc *crtc, int format)
 	}
 }
 
-int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg)
+int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg, bool need_lock)
 {
 	struct drm_crtc *crtc;
 	struct mtk_drm_crtc *mtk_crtc;
@@ -1584,21 +1857,26 @@ int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg)
 	private = crtc->dev->dev_private;
 	mtk_crtc = to_mtk_crtc(crtc);
 
-	DDP_COMMIT_LOCK(&private->commit.lock, __func__, __LINE__);
-	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
-
+	if (need_lock) {
+		DDP_COMMIT_LOCK(&private->commit.lock, __func__, __LINE__);
+		DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+	}
 	if (!mtk_crtc->enabled) {
 		DDPMSG("crtc%d disable skip %s\n",
 			drm_crtc_index(&mtk_crtc->base), __func__);
-		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-		DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		if (need_lock) {
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+			DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		}
 		CRTC_MMP_EVENT_END(index, ddic_read_cmd, 0, 1);
 		return -EINVAL;
 	} else if (mtk_crtc->ddp_mode == DDP_NO_USE) {
 		DDPMSG("skip %s, ddp_mode: NO_USE\n",
 			__func__);
-		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-		DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		if (need_lock) {
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+			DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		}
 		CRTC_MMP_EVENT_END(index, ddic_read_cmd, 0, 2);
 		return -EINVAL;
 	}
@@ -1606,8 +1884,10 @@ int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg)
 	output_comp = mtk_ddp_comp_request_output(mtk_crtc);
 	if (unlikely(!output_comp)) {
 		DDPPR_ERR("%s:invalid output comp\n", __func__);
-		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-		DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		if (need_lock) {
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+			DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+		}
 		CRTC_MMP_EVENT_END(index, ddic_read_cmd, 0, 3);
 		return -EINVAL;
 	}
@@ -1627,8 +1907,10 @@ int mtk_ddic_dsi_read_cmd(struct mtk_ddic_dsi_msg *cmd_msg)
 	CRTC_MMP_MARK(index, ddic_read_cmd, 3, 0);
 
 	DDPMSG("%s -\n", __func__);
-	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-	DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+	if (need_lock) {
+		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		DDP_COMMIT_UNLOCK(&private->commit.lock, __func__, __LINE__);
+	}
 	CRTC_MMP_EVENT_END(index, ddic_read_cmd, (unsigned long)crtc, 4);
 
 	return ret;
@@ -1767,7 +2049,7 @@ void ddic_dsi_send_cmd_test(unsigned int case_num)
 		}
 	}
 
-	ret = mtk_ddic_dsi_send_cmd(cmd_msg, true);
+	ret = mtk_ddic_dsi_send_cmd(cmd_msg, true, true);
 	if (ret != 0) {
 		DDPPR_ERR("mtk_ddic_dsi_send_cmd error\n");
 		goto  done;
@@ -1836,7 +2118,7 @@ void ddic_dsi_send_switch_pgt(unsigned int cmd_num, u8 addr,
 		}
 	}
 
-	ret = mtk_ddic_dsi_send_cmd(cmd_msg, true);
+	ret = mtk_ddic_dsi_send_cmd(cmd_msg, true, true);
 	if (ret != 0) {
 		DDPPR_ERR("mtk_ddic_dsi_send_cmd error\n");
 		goto  done;
@@ -1877,7 +2159,7 @@ void ddic_dsi_read_long_cmd(u8 cm_addr)
 	memset(cmd_msg->rx_buf[0], 0, 16);
 	cmd_msg->rx_len[0] = 16;
 
-	ret = mtk_ddic_dsi_read_cmd(cmd_msg);
+	ret = mtk_ddic_dsi_read_cmd(cmd_msg, 1);
 	if (ret != 0) {
 		DDPPR_ERR("%s error\n", __func__);
 		goto  done;
@@ -1932,7 +2214,7 @@ void ddic_dsi_read_cm_cmd(u8 cm_addr)
 	memset(cmd_msg->rx_buf[0], 0, 4);
 	cmd_msg->rx_len[0] = 1;
 
-	ret = mtk_ddic_dsi_read_cmd(cmd_msg);
+	ret = mtk_ddic_dsi_read_cmd(cmd_msg, true);
 	if (ret != 0) {
 		DDPPR_ERR("%s error\n", __func__);
 		goto  done;
@@ -2086,7 +2368,7 @@ void ddic_dsi_read_cmd_test(unsigned int case_num)
 		break;
 	}
 
-	ret = mtk_ddic_dsi_read_cmd(cmd_msg);
+	ret = mtk_ddic_dsi_read_cmd(cmd_msg, true);
 	if (ret != 0) {
 		DDPPR_ERR("%s error\n", __func__);
 		goto  done;
@@ -2405,6 +2687,8 @@ void mtk_wakeup_pf_wq(unsigned int m_id)
 			__func__);
 		return;
 	}
+
+	wakeup_frame_wq(&mtk_crtc->frame_start);
 
 	mtk_crtc->sof_time = ktime_get();
 	drm_priv = mtk_crtc->base.dev->dev_private;
@@ -3018,6 +3302,27 @@ static void process_dbg_opt(const char *opt)
 			if (mtk_crtc)
 				mtk_crtc->is_force_mml_scen = !!value;
 		}
+	} else if (strncmp(opt, "view_disp_info", 14) == 0) {
+		struct drm_crtc *crtc;
+		struct mtk_drm_crtc *mtk_crtc;
+
+		/* this debug cmd only for crtc0 */
+		crtc = list_first_entry(&(drm_dev)->mode_config.crtc_list, typeof(*crtc),
+					head);
+		if (IS_ERR_OR_NULL(crtc)) {
+			DDPMSG("find crtc fail\n");
+			return;
+		}
+		mtk_crtc = to_mtk_crtc(crtc);
+		if (!mtk_crtc){
+			DDPMSG("find mtk_crtc fail\n");
+			return;
+		}
+		DDPMSG("FPS = %d, display mode idx = %d, %s mode %d\n",
+			drm_mode_vrefresh(&(mtk_crtc->avail_modes[mtk_crtc->mode_idx])),
+			mtk_crtc->mode_idx,
+			(mtk_crtc_is_frame_trigger_mode(crtc) ?
+			"cmd" : "vdo"), hrt_lp_switch_get());
 	} else if (strncmp(opt, "mobile:", 7) == 0) {
 		if (strncmp(opt + 7, "on", 2) == 0)
 			g_mobile_log = 1;
@@ -3090,7 +3395,11 @@ static void process_dbg_opt(const char *opt)
 		}
 	} else if (strncmp(opt, "logger:", 7) == 0) {
 		if (strncmp(opt + 7, "on", 2) == 0) {
+#if IS_ENABLED(CONFIG_MTK_MME_SUPPORT)
+			init_mme_buffer();
+#else
 			init_log_buffer();
+#endif
 			logger_enable = 1;
 		} else if (strncmp(opt + 7, "off", 3) == 0) {
 			logger_enable = 0;
@@ -3477,6 +3786,7 @@ static void process_dbg_opt(const char *opt)
 
 		kfree(cust_data);
 	} else if (strncmp(opt, "lcm0_reset", 10) == 0) {
+		DDPMSG("lcm0_reset\n");
 		struct mtk_ddp_comp *comp;
 		struct drm_crtc *crtc;
 		struct mtk_drm_crtc *mtk_crtc;
@@ -5118,6 +5428,18 @@ static void process_dbg_opt(const char *opt)
 
 		ret = mtk_drm_get_conn_obj_id_from_idx(value, 0);
 		DDPINFO("disp_idx %u, conn_obj_id %d\n", value, ret);
+	} else if (strncmp(opt, "lcd:", 4) == 0) {
+		struct mtk_drm_private *priv = drm_dev->dev_private;
+
+		if (strncmp(opt + 4, "on", 2) == 0)
+			noti_uevent_user(&priv->uevent_data, 1);
+		else if (strncmp(opt + 4, "off", 3) == 0)
+			noti_uevent_user(&priv->uevent_data, 0);
+	} else if (strncmp(opt, "wait_frame_test:", strlen("wait_frame_test:")) == 0) {
+		if (strncmp(opt + strlen("wait_frame_test:"), "1", 1) == 0)
+			wait_frame_condition(DISP_FRAME_START, HZ * 3);
+		else if (strncmp(opt + strlen("wait_frame_test:"), "2", 1) == 0)
+			wait_frame_condition(DISP_FRAME_DONE, HZ * 3);
 	}
 
 
@@ -6005,8 +6327,6 @@ void mtk_ovl_set_aod_scp_hrt(void)
 				sizeof(mtk_crtc->usage_ovl_fmt));
 	memset(mtk_crtc->usage_ovl_compr, 0,
 				sizeof(mtk_crtc->usage_ovl_compr));
-	memset(mtk_crtc->usage_ovl_ext_compr, 0,
-				sizeof(mtk_crtc->usage_ovl_ext_compr));
 	for (i = 0; i < MAX_LAYER_NR; i++)
 		mtk_crtc->usage_ovl_fmt[i] = 4;
 

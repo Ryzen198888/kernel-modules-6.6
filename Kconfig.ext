@@ -8,6 +8,10 @@ config DEVICE_MODULES_ALLOW_BUILTIN
 	  into the kernel image.
 	  If unsure, say N.
 
+source "$(KCONFIG_EXT_PREFIX)drivers/mm/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)drivers/block/zram/Kconfig"
+
 source "$(KCONFIG_EXT_PREFIX)drivers/memory/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/iio/adc/Kconfig"
@@ -50,6 +54,8 @@ source "$(KCONFIG_EXT_PREFIX)drivers/rpmsg/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/input/keyboard/Kconfig"
 
+source "$(KCONFIG_EXT_PREFIX)drivers/input/fingerprint/Kconfig"
+
 source "$(KCONFIG_EXT_PREFIX)drivers/phy/mediatek/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/thermal/mediatek/Kconfig"
@@ -72,6 +78,10 @@ source "$(KCONFIG_EXT_PREFIX)drivers/pwm/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/spi/Kconfig"
 
+source "$(KCONFIG_EXT_PREFIX)drivers/sensors/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)drivers/input/SAR/Kconfig"
+
 source "$(KCONFIG_EXT_PREFIX)drivers/iommu/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/tee/Kconfig"
@@ -81,6 +91,10 @@ source "$(KCONFIG_EXT_PREFIX)drivers/mmc/host/Kconfig"
 source "$(KCONFIG_EXT_PREFIX)drivers/gpu/drm/mediatek/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/input/touchscreen/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)drivers/sensors/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)drivers/input/SAR/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/gpu/drm/panel/Kconfig"
 
@@ -92,6 +106,8 @@ source "$(KCONFIG_EXT_PREFIX)drivers/media/platform/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/usb/Kconfig"
 
+source "$(KCONFIG_EXT_PREFIX)drivers/nfc/Kconfig"
+
 source "$(KCONFIG_EXT_PREFIX)drivers/net/ethernet/stmicro/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/net/phy/Kconfig"
@@ -99,6 +115,8 @@ source "$(KCONFIG_EXT_PREFIX)drivers/net/phy/Kconfig"
 source "$(KCONFIG_EXT_PREFIX)drivers/devfreq/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)drivers/misc/drb/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)sound/soc/codecs/Kconfig"
 
@@ -122,4 +140,18 @@ source "$(KCONFIG_EXT_PREFIX)drivers/hypervisor/host/Kconfig"
 
 source "$(KCONFIG_EXT_PREFIX)drivers/hypervisor/nebula/Kconfig"
 
+source "$(KCONFIG_EXT_PREFIX)/drivers/media/virtio/Kconfig"
+
 source "$(KCONFIG_EXT_PREFIX)/drivers/video/backlight/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)/drivers/wingtechsh/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)drivers/wt_security/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)drivers/samsung/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)block/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)mm/sec_mm/Kconfig"
+
+source "$(KCONFIG_EXT_PREFIX)drivers/input/input_booster/Kconfig"

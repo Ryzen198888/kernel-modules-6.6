@@ -21,6 +21,8 @@
 #include <linux/swap.h>
 #include <linux/vmalloc.h>
 #include <linux/kernel.h>
+#include <linux/sec_mm.h>
+#include <trace/hooks/mm.h>
 
 #include "mtk_page_pool.h"
 #include "mtk-deferred-free-helper.h"
@@ -38,6 +40,11 @@
 
 atomic64_t dma_heap_normal_total = ATOMIC64_INIT(0);
 EXPORT_SYMBOL(dma_heap_normal_total);
+
+atomic64_t sys_heap_total_bytes = ATOMIC64_INIT(0);
+atomic64_t sys_uncached_heap_total_bytes = ATOMIC64_INIT(0);
+atomic64_t mtk_mm_heap_total_bytes = ATOMIC64_INIT(0);
+atomic64_t mtk_mm_uncached_heap_total_bytes = ATOMIC64_INIT(0);
 
 static dmaheap_slc_callback slc_callback;
 
@@ -86,6 +93,43 @@ static struct iova_cache_data *get_iova_cache(struct system_heap_buffer *buffer,
 	return NULL;
 }
 
+/* vendor hook functions */
+static atomic64_t *get_total_bytes_ptr(struct dma_heap *heap)
+{
+	if (!strncmp(dma_heap_get_name(heap), "system", 6))
+		return &sys_heap_total_bytes;
+	else if (!strncmp(dma_heap_get_name(heap), "system-uncached", 15))
+		return &sys_uncached_heap_total_bytes;
+	else if (!strncmp(dma_heap_get_name(heap), "mtk_mm", 6))
+		return &mtk_mm_heap_total_bytes;
+	else if (!strncmp(dma_heap_get_name(heap), "mtk_mm-uncached", 15))
+		return &mtk_mm_uncached_heap_total_bytes;
+	return NULL;
+}
+
+static long get_total_bytes(void)
+{
+	return atomic64_read(&sys_heap_total_bytes) +
+		atomic64_read(&mtk_mm_heap_total_bytes);
+}
+
+static long get_total_bytes_uncached(void)
+{
+	return atomic64_read(&sys_uncached_heap_total_bytes) +
+		atomic64_read(&mtk_mm_uncached_heap_total_bytes);
+}
+
+static void mtk_system_heap_show_mem(void *data, unsigned int filter, nodemask_t *nodemask)
+{
+	pr_info("%s: %ld kB\n", "system", get_total_bytes() >> 10);
+	pr_info("%s: %ld kB\n", "system-uncached", get_total_bytes_uncached() >> 10);
+}
+
+static void mtk_system_heap_meminfo(void *data, struct seq_file *m)
+{
+	show_val_meminfo(m, "system", get_total_bytes() >> 10);
+	show_val_meminfo(m, "system-uncached", get_total_bytes_uncached() >> 10);
+}
 
 /* function declare */
 static int system_buf_priv_dump(const struct dma_buf *dmabuf,
@@ -832,6 +876,7 @@ static void mtk_mm_heap_dma_buf_release(struct dma_buf *dmabuf)
 	struct sg_table *table;
 	unsigned long attrs;
 	int k;
+	atomic64_t *total_bytes_ptr = get_total_bytes_ptr(buffer->heap);
 
 	/*
 	 * in 32bit project compile the arithmetic division, the "/" will
@@ -883,6 +928,12 @@ static void mtk_mm_heap_dma_buf_release(struct dma_buf *dmabuf)
 			__func__, atomic64_read(&dma_heap_normal_total));
 		atomic64_set(&dma_heap_normal_total, 0);
 	}
+
+	if (total_bytes_ptr && atomic64_sub_return(buf_len, total_bytes_ptr) < 0) {
+		pr_info("warn: %s, total memory underflow, 0x%llx!!, reset as 0\n",
+			__func__, atomic64_read(total_bytes_ptr));
+		atomic64_set(total_bytes_ptr, 0);
+	}
 }
 
 static void system_heap_dma_buf_release(struct dma_buf *dmabuf)
@@ -894,6 +945,7 @@ static void system_heap_dma_buf_release(struct dma_buf *dmabuf)
 	struct sg_table *table;
 	struct scatterlist *sg;
 	int i, j;
+	atomic64_t *total_bytes_ptr = get_total_bytes_ptr(buffer->heap);
 
 	dmabuf_release_check(dmabuf);
 
@@ -933,6 +985,12 @@ static void system_heap_dma_buf_release(struct dma_buf *dmabuf)
 		pr_info("warn: %s, total memory underflow, 0x%llx!!, reset as 0\n",
 			__func__, atomic64_read(&dma_heap_normal_total));
 		atomic64_set(&dma_heap_normal_total, 0);
+	}
+
+	if (total_bytes_ptr && atomic64_sub_return(buf_len, total_bytes_ptr) < 0) {
+		pr_info("warn: %s, total memory underflow, 0x%llx!!, reset as 0\n",
+			__func__, atomic64_read(total_bytes_ptr));
+		atomic64_set(total_bytes_ptr, 0);
 	}
 }
 
@@ -1167,6 +1225,7 @@ static struct dma_buf *system_heap_do_allocate(struct dma_heap *heap,
 	struct mtk_dmabuf_page_pool **page_pools;
 	struct mtk_heap_priv_info *heap_priv = dma_heap_get_drvdata(heap);
 	u64 tm1, tm2, tm_mid;
+	atomic64_t *total_bytes_ptr = get_total_bytes_ptr(heap);
 
 	tm1 = sched_clock();
 	DMABUF_TRACE_BEGIN("%s(%s,%lu)", __func__, dma_heap_get_name(heap), len);
@@ -1291,6 +1350,8 @@ static struct dma_buf *system_heap_do_allocate(struct dma_heap *heap,
 	}
 
 	atomic64_add(dmabuf->size, &dma_heap_normal_total);
+	if (total_bytes_ptr)
+		atomic64_add(dmabuf->size, total_bytes_ptr);
 
 	tm2 = sched_clock();
 	dmabuf_log_allocate(heap, tm2 - tm1, i, len);
@@ -1551,6 +1612,9 @@ static int mtk_heap_create(const char *name, const struct dma_heap_ops *ops,
 
 		pr_info("%s add heap[%s] success\n", __func__, exp_info.name);
 	}
+
+	register_trace_android_vh_show_mem(mtk_system_heap_show_mem, NULL);
+	register_trace_android_vh_meminfo_proc_show(mtk_system_heap_meminfo, NULL);
 
 	return 0;
 

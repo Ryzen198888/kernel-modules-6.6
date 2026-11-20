@@ -754,11 +754,15 @@ static void mtk_ovl_exdma_all_layer_off(struct mtk_ddp_comp *comp,
 		DDPPR_ERR("%s comp is null\n", __func__);
 		return;
 	}
+
 	int i = 0;
-	DDPINFO("%s+ %s\n", __func__, mtk_dump_comp_str(comp));
+
+	DDPINFO("%s+ %s pkt: %p\n", __func__, mtk_dump_comp_str(comp), handle);
 	if (keep_first_layer) {
-		if (comp->id == DDP_COMPONENT_OVL_EXDMA2 || comp->id == DDP_COMPONENT_OVL_EXDMA3) {
-			DDPMSG("%s+ %s not off\n", __func__, mtk_dump_comp_str(comp));
+		if (comp->id == DDP_COMPONENT_OVL_EXDMA2 ||
+			comp->id == DDP_COMPONENT_OVL_EXDMA3 ||
+			comp->id == DDP_COMPONENT_OVL_EXDMA4) {
+			DDPINFO("%s+ %s not off\n", __func__, mtk_dump_comp_str(comp));
 			return;
 		}
 	}
@@ -767,12 +771,6 @@ static void mtk_ovl_exdma_all_layer_off(struct mtk_ddp_comp *comp,
 		DDPINFO("%s+ %s bind stop\n", __func__, mtk_dump_comp_str(comp));
 		comp->bind_comp->funcs->layer_off(comp->bind_comp, 0, 0, handle);
 	}
-
-	/*
-	cmdq_pkt_write(handle, comp->cmdq_base,
-		       comp->regs_pa + DISP_REG_OVL_EN,
-		       DISP_OVL_FORCE_RELAY_MODE, ~0);
-	*/
 
 	for (i = 0; i < 2; i++)
 		cmdq_pkt_write(handle, comp->cmdq_base,
@@ -934,7 +932,7 @@ static void mtk_ovl_exdma_config(struct mtk_ddp_comp *comp,
 	int fps;
 	struct mtk_disp_ovl_exdma *ovl = comp_to_ovl_exdma(comp);
 
-	DDPINFO("exdma_config:%s\n", mtk_dump_comp_str(comp));
+	DDPINFO("%s exdma_config:%spkt:%p\n", __func__, mtk_dump_comp_str(comp), handle);
 
 	if (comp->mtk_crtc->is_dual_pipe) {
 		if (cfg->tile_overhead.is_support) {
@@ -1036,8 +1034,13 @@ static void mtk_ovl_exdma_layer_on(struct mtk_ddp_comp *comp, unsigned int idx,
 {
 	unsigned int con;
 
-	DDPDBG("%s %s idx:%d, ext_idx:%d\n", __func__,
-		mtk_dump_comp_str(comp), idx, ext_idx);
+	if (!comp)
+		return;
+
+	comp->layer_idx_bit |= (1 << ext_idx);
+
+	DDPDBG("%s %s pkt:%p idx:%d, ext_idx:%d layer_idx_bit:0x%08x\n", __func__,
+		mtk_dump_comp_str(comp), handle, idx, ext_idx, comp->layer_idx_bit);
 
 	cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DISP_REG_OVL_EN,
 		       DISP_OVL_EN, DISP_OVL_EN);
@@ -1055,7 +1058,10 @@ static void mtk_ovl_exdma_layer_on(struct mtk_ddp_comp *comp, unsigned int idx,
 			       DISP_OVL_L_EN, DISP_OVL_L_EN);
 	} else
 		cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_REG_OVL_L_EN(ext_idx), DISP_OVL_L_EN, DISP_OVL_L_EN);
+			comp->regs_pa + DISP_REG_OVL_L_EN(0), DISP_OVL_L_EN, DISP_OVL_L_EN);
+
+	cmdq_pkt_write(handle, comp->cmdq_base,
+			comp->regs_pa + DISP_REG_OVL_RDMA_CTRL(0), 0x1, ~0);
 }
 
 static void mtk_ovl_exdma_stash_off(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle)
@@ -1092,13 +1098,15 @@ static void mtk_ovl_exdma_layer_off(struct mtk_ddp_comp *comp, unsigned int idx,
 	if (!comp)
 		return;
 
-	DDPDBG("%s, %s idx:%d, ext_idx:%d\n", __func__,
-		mtk_dump_comp_str(comp), idx, ext_idx);
+	comp->layer_idx_bit = comp->layer_idx_bit & (~(0x0 | 1 << ext_idx));
 
-	cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_REG_OVL_RST, BIT(0), ~0);
-	cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_REG_OVL_RST, 0, ~0);
+	DDPDBG("%s, %s pkt:%p idx:%d, ext_idx:%d layer_idx_bit:0x%08x\n", __func__,
+		mtk_dump_comp_str(comp), handle, idx, ext_idx, comp->layer_idx_bit);
+
+		cmdq_pkt_write(handle, comp->cmdq_base,
+				comp->regs_pa + DISP_REG_OVL_RST, BIT(0), ~0);
+		cmdq_pkt_write(handle, comp->cmdq_base,
+				comp->regs_pa + DISP_REG_OVL_RST, 0, ~0);
 
 	if (ext_idx != LYE_NORMAL) {
 		SET_VAL_MASK(wcg_value, wcg_mask, 0,
@@ -1131,37 +1139,48 @@ static void mtk_ovl_exdma_layer_off(struct mtk_ddp_comp *comp, unsigned int idx,
 		       wcg_mask);
 
 	mtk_ovl_exdma_stash_off(comp, handle);
-	cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DISP_REG_OVL_EN,
-		       0x0, DISP_OVL_EN);
-	cmdq_pkt_write(handle, comp->cmdq_base,
-			   comp->regs_pa + DISP_REG_OVL_RDMA_CTRL(0), 0,
-			   ~0);
 
-	if (ext_idx != LYE_NORMAL)
+	if (ext_idx != LYE_NORMAL) {
+		unsigned int id = ext_idx - 1;
+
+		DDPINFO("REMOVE EXT ext_idx %d comp->bind_comp %d\n", ext_idx, comp->bind_comp->id);
 		cmdq_pkt_write(handle, comp->cmdq_base,
 			       comp->regs_pa + DISP_REG_OVL_L_EN(ext_idx), 0,
 			       DISP_OVL_L_EN | DISP_OVL_L_FBCD_EN);
-	else {
+		cmdq_pkt_write(handle, comp->cmdq_base,	comp->regs_pa + DISP_REG_OVL_EL_ADDR(ovl, id),
+			0x0, ~0);
+
+		cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DISP_REG_OVL_EL_ADDR_MSB(id),
+			0x0, 0xf);
+	} else {
+		cmdq_pkt_write(handle, comp->cmdq_base,
+			comp->regs_pa + DISP_REG_OVL_L_EN(0), 0, DISP_OVL_L_EN | DISP_OVL_L_FBCD_EN);
+
+		cmdq_pkt_write(handle, comp->cmdq_base,	comp->regs_pa + DISP_REG_OVL_ADDR(ovl, 0),
+			0x0, ~0);
+
+		cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DISP_REG_OVL_ADDR_MSB(0),
+			0x0, 0xf);
+
+	}
+
+#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
+	if (comp->bind_comp && !comp->layer_idx_bit) {
+		mtk_drm_crtc_exdma_ovl_path(comp->mtk_crtc, comp, comp->bind_comp->id, handle, true, false);
+		cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DISP_REG_OVL_EN,
+		       0x0, DISP_OVL_EN);
 		cmdq_pkt_write(handle, comp->cmdq_base,
 			       comp->regs_pa + DISP_REG_OVL_DATAPATH_CON, 0,
 			       BIT(0));
 		cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_REG_OVL_L_EN(0), 0, DISP_OVL_L_EN | DISP_OVL_L_FBCD_EN);
-
+			   comp->regs_pa + DISP_REG_OVL_RDMA_CTRL(0), 0,
+			   ~0);
 	}
-
-	cmdq_pkt_write(handle, comp->cmdq_base,	comp->regs_pa + DISP_REG_OVL_ADDR(ovl, 0),
-		0x0, ~0);
-
-	cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa + DISP_REG_OVL_ADDR_MSB(0),
-		0x0, 0xf);
+#endif
 
 	if (comp && comp->bind_comp && comp->bind_comp->funcs
 		&& comp->bind_comp->funcs->layer_off && !comp->bind_comp->blank_mode)
 		comp->bind_comp->funcs->layer_off(comp->bind_comp, idx, ext_idx, handle);
-
-	if (comp->id == DDP_COMPONENT_OVL_EXDMA2)
-		comp->bind_comp	= NULL;
 }
 
 static unsigned int ovl_fmt_convert(struct mtk_disp_ovl_exdma *ovl, unsigned int fmt,
@@ -1257,7 +1276,7 @@ static enum mtk_ovl_colorspace mtk_ovl_map_cs(enum mtk_drm_dataspace ds)
 	case MTK_DRM_DATASPACE_STANDARD_BT2020:
 		fallthrough;
 	case MTK_DRM_DATASPACE_STANDARD_BT2020_CONSTANT_LUMINANCE:
-		DDPPR_ERR("%s: ovl does not support BT2020\n", __func__);
+		DDPMSG("[E] %s: ovl does not support BT2020\n", __func__);
 		fallthrough;
 	default:
 		cs = OVL_SRGB;
@@ -1985,6 +2004,7 @@ static void _ovl_exdma_common_config(struct mtk_ddp_comp *comp, unsigned int idx
 	unsigned int aid_sel_offset = 0;
 	resource_size_t mmsys_reg = 0;
 	int sec_bit;
+	bool rpo_check_flag = false;
 	/* OVL comp might not attach to CRTC in layer_config(), need to check */
 	if (unlikely(!comp->mtk_crtc)) {
 		DDPPR_ERR("%s, %s has no CRTC\n", __func__, mtk_dump_comp_str(comp));
@@ -2037,6 +2057,17 @@ static void _ovl_exdma_common_config(struct mtk_ddp_comp *comp, unsigned int idx
 
 	if (ovl->data->aid_sel_mapping)
 		aid_sel_offset = ovl->data->aid_sel_mapping(comp);
+
+	if (state->comp_state.layer_caps & (MTK_DISP_RSZ_LAYER))
+		rpo_check_flag = true;
+
+	DDPINFO("%s:%d, addr:0x%lx, offset:%u pitch:%d\n",
+		__func__, __LINE__, (unsigned long)pending->addr, offset,
+		pitch);
+	DDPINFO("%s src:(%d,%d) dst(%d,%d), fmt:%d\n",__func__,
+		src_x, src_y,
+		dst_w, dst_h,
+		fmt);
 
 	if (ext_lye_idx != LYE_NORMAL) {
 		unsigned int id = ext_lye_idx - 1;
@@ -2140,7 +2171,7 @@ static void _ovl_exdma_common_config(struct mtk_ddp_comp *comp, unsigned int idx
 
 
 		if (pending->pq_loop_type == 2) {
-			if (priv->data->mmsys_id == MMSYS_MT6991 && comp->id == DDP_COMPONENT_OVL_EXDMA2) {
+			if (priv->data->mmsys_id == MMSYS_MT6991 && rpo_check_flag) {
 				cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa +
 					DISP_REG_OVL_SRC_SIZE, src_size, ~0);
 			} else {
@@ -2157,7 +2188,7 @@ static void _ovl_exdma_common_config(struct mtk_ddp_comp *comp, unsigned int idx
 
 		if (comp->bind_comp) {
 			if (pending->pq_loop_type == 2) {
-				if (priv->data->mmsys_id == MMSYS_MT6991 && comp->id == DDP_COMPONENT_OVL_EXDMA2) {
+				if (priv->data->mmsys_id == MMSYS_MT6991 && rpo_check_flag) {
 					if (blender_need_align == 1)
 						cmdq_pkt_write(handle, comp->cmdq_base, comp->bind_comp->regs_pa +
 							DISP_REG_OVL_SRC_SIZE, pending->dst_roi + 1, ~0);
@@ -2306,6 +2337,8 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 	unsigned int disp_reg_ovl_pitch = 0;
 	unsigned int pixel_blend_mode = DRM_MODE_BLEND_PIXEL_NONE;
 	unsigned int modifier = 0;
+	unsigned int blender_id = 0;
+	bool rpo_check_flag = false;
 
 	if (!comp)
 		return;
@@ -2322,10 +2355,7 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 	frame_idx = mtk_crtc_state->prop_val[CRTC_PROP_OVL_DSI_SEQ];
 	priv = crtc->dev->dev_private;
 	crtc_idx = (unsigned long)drm_crtc_index(crtc);
-
-#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
-	mtk_drm_crtc_exdma_ovl_path(mtk_crtc, comp, idx, handle);
-#endif
+	blender_id = state->comp_state.blender_comp_id;
 
 	/* handle dim layer for compression flag & color dim*/
 	if (fmt == DRM_FORMAT_C8) {
@@ -2379,6 +2409,14 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 	if (!pending->enable)
 		mtk_ovl_exdma_layer_off(comp, lye_idx, ext_lye_idx, handle);
 
+	if (state->comp_state.layer_caps & (MTK_DISP_RSZ_LAYER))
+		rpo_check_flag = true;
+
+#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
+	if (blender_id)
+		mtk_drm_crtc_exdma_ovl_path(mtk_crtc, comp, blender_id, handle, false, rpo_check_flag);
+#endif
+
 	mtk_ovl_color_manage(comp, idx, state, handle);
 
 	alpha = 0xFF & (state->base.alpha >> 8);
@@ -2391,10 +2429,6 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 		DDPDBG("Blending: has_alpha %d pixel_blend_mode=0x%x fmt=0x%x\n",
 			state->base.fb->format->has_alpha, state->base.pixel_blend_mode, fmt);
 	}
-
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
-	pixel_blend_mode = state->base.pixel_blend_mode;
-#endif
 
 	if (pixel_blend_mode == DRM_MODE_BLEND_PREMULTI)
 		modifier |= MTK_FMT_PREMULTIPLIED;
@@ -2413,10 +2447,10 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 		con |= mtk_ovl_yuv_matrix_convert(MTK_DRM_DATASPACE_V0_JFIF);
 	}
 
-	if (!pending->addr && pending->pq_loop_type == 0)
+	if ((!pending->addr && pending->pq_loop_type == 0) || fmt == DRM_FORMAT_C8)
 		layer_src |= LSRC_COLOR;
 	else if ((pending->pq_loop_type == 2)
-		&& (priv->data->mmsys_id != MMSYS_MT6991 || comp->id != DDP_COMPONENT_OVL_EXDMA2))
+		&& (priv->data->mmsys_id != MMSYS_MT6991 || !rpo_check_flag))
 		layer_src |= LSRC_PQ;
 
 	if (rotate) {
@@ -2463,10 +2497,6 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 			LSRC_PQ);
 
 		cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_REG_OVL_RDMA_CTRL(ext_lye_idx),
-			(pending->addr)?0x1:0x0, ~0);
-
-		cmdq_pkt_write(handle, comp->cmdq_base,
 			comp->regs_pa + DISP_REG_OVL_EL_CON(id), con,
 			~0);
 		cmdq_pkt_write(handle, comp->cmdq_base,
@@ -2475,6 +2505,17 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 		cmdq_pkt_write(handle, comp->cmdq_base,
 			comp->regs_pa + DISP_REG_OVL_EL0_CLR(id),
 			dim_color, ~0);
+
+		if (comp->bind_comp) {
+			cmdq_pkt_write(handle, comp->cmdq_base,
+				comp->bind_comp->regs_pa + OVL_L0_CLRFMT(ext_lye_idx), Ln_CLRFMT,
+				~0);
+			cmdq_pkt_write(handle, comp->cmdq_base,
+				comp->bind_comp->regs_pa + DISP_REG_OVL_L_EN(ext_lye_idx),
+				(layer_src==LSRC_PQ)?0:layer_src, LSRC_PQ);
+			cmdq_pkt_write(handle, comp->cmdq_base,
+				comp->bind_comp->regs_pa + DISP_REG_OVL_EL_OFFSET(id), offset, ~0);
+		}
 
 		disp_reg_ovl_pitch = DISP_REG_OVL_EL_PITCH(id);
 
@@ -2489,8 +2530,8 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 		}
 		if (fmt == DRM_FORMAT_C8)
 			cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_REG_OVL_L_EN(ext_lye_idx), 0,
-			DISP_OVL_L_EN);
+				comp->regs_pa + DISP_REG_OVL_L_EN(ext_lye_idx), 0,
+				DISP_OVL_L_EN);
 	} else {
 		cmdq_pkt_write(handle, comp->cmdq_base,
 			comp->regs_pa + OVL_L0_CLRFMT(0), Ln_CLRFMT,
@@ -2505,10 +2546,6 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 		cmdq_pkt_write(handle, comp->cmdq_base,
 			comp->regs_pa + DISP_REG_OVL_L0_CLR(lye_idx),
 			dim_color, ~0);
-
-		cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_REG_OVL_RDMA_CTRL(0),
-			(pending->addr)?0x1:0x0, ~0);
 
 		if (comp->bind_comp) {
 			cmdq_pkt_write(handle, comp->cmdq_base,
@@ -2537,8 +2574,8 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 		}
 		if (fmt == DRM_FORMAT_C8)
 			cmdq_pkt_write(handle, comp->cmdq_base,
-			comp->regs_pa + DISP_REG_OVL_L_EN(0), 0,
-			DISP_OVL_L_EN);
+				comp->regs_pa + DISP_REG_OVL_L_EN(0), 0,
+				DISP_OVL_L_EN);
 	}
 
 	if (priv->data->mmsys_id == MMSYS_MT6991) {
@@ -2616,7 +2653,8 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 		DDPDBG("%s, vtotal=%d, vact=%d\n",
 			__func__, vtotal, vact);
 
-		mtk_ovl_exdma_layer_on(comp, lye_idx, ext_lye_idx, handle);
+		if (fmt != DRM_FORMAT_C8)
+			mtk_ovl_exdma_layer_on(comp, lye_idx, ext_lye_idx, handle);
 		mtk_ovl_exdma_stash_config(comp, handle);
 		mtk_ovl_exdma_vcsel_config(comp, 1, handle);
 
@@ -2797,6 +2835,7 @@ bool compr_ovl_exdma_l_config_AFBC_V1_2(struct mtk_ddp_comp *comp,
 	unsigned int aid_sel_offset = 0;
 	resource_size_t mmsys_reg = 0;
 	int sec_bit;
+	bool rpo_check_flag = false;
 	/* OVL comp might not attach to CRTC in layer_config(), need to check */
 	if (unlikely(!comp->mtk_crtc)) {
 		DDPPR_ERR("%s, %s has no CRTC\n", __func__, mtk_dump_comp_str(comp));
@@ -2807,10 +2846,10 @@ bool compr_ovl_exdma_l_config_AFBC_V1_2(struct mtk_ddp_comp *comp,
 	crtc = &mtk_crtc->base;
 	priv = crtc->dev->dev_private;
 
-	DDPDBG("%s:%d, addr:0x%lx, pitch:%d, vpitch:%d\n",
+	DDPINFO("%s:%d, addr:0x%lx, pitch:%d, vpitch:%d\n",
 		__func__, __LINE__, (unsigned long)addr,
 		pitch, vpitch);
-	DDPDBG("src:(%d,%d,%d,%d), fmt:%d, Bpp:%d, compress:%d\n",
+	DDPINFO("%s src:(%d,%d,%d,%d), fmt:%d, Bpp:%d, compress:%d\n",__func__,
 		src_x, src_y,
 		src_w, src_h,
 		fmt, Bpp,
@@ -2827,11 +2866,14 @@ bool compr_ovl_exdma_l_config_AFBC_V1_2(struct mtk_ddp_comp *comp,
 	} else
 		lye_idx = idx;
 
+	if (state->comp_state.layer_caps & (MTK_DISP_RSZ_LAYER))
+		rpo_check_flag = true;
+
 	/* 1. cal & set OVL_LX_FBDC_EN */
 	lx_fbdc_en = (compress != 0);
 	if (ext_lye_idx != LYE_NORMAL)
 		cmdq_pkt_write(handle, comp->cmdq_base,
-		       comp->regs_pa + DISP_REG_OVL_L_EN(ext_lye_idx), lx_fbdc_en,
+		       comp->regs_pa + DISP_REG_OVL_L_EN(ext_lye_idx), lx_fbdc_en << 4,
 		       DISP_OVL_L_FBCD_EN);
 	else
 		cmdq_pkt_write(handle, comp->cmdq_base,
@@ -3051,7 +3093,7 @@ bool compr_ovl_exdma_l_config_AFBC_V1_2(struct mtk_ddp_comp *comp,
 			lx_pitch, 0xffff);
 
 		if (pending->pq_loop_type == 2) {
-			if (priv->data->mmsys_id == MMSYS_MT6991 && comp->id == DDP_COMPONENT_OVL_EXDMA2) {
+			if (priv->data->mmsys_id == MMSYS_MT6991 && rpo_check_flag) {
 				cmdq_pkt_write(handle, comp->cmdq_base, comp->regs_pa +
 					       DISP_REG_OVL_SRC_SIZE, lx_src_size, ~0);
 			} else {
@@ -3079,7 +3121,7 @@ bool compr_ovl_exdma_l_config_AFBC_V1_2(struct mtk_ddp_comp *comp,
 
 		if (comp->bind_comp) {
 			if (pending->pq_loop_type == 2
-				&& (priv->data->mmsys_id == MMSYS_MT6991 && comp->id == DDP_COMPONENT_OVL_EXDMA2))
+				&& (priv->data->mmsys_id == MMSYS_MT6991 && rpo_check_flag))
 				cmdq_pkt_write(handle, comp->cmdq_base, comp->bind_comp->regs_pa +
 					DISP_REG_OVL_SRC_SIZE, pending->dst_roi, ~0);
 			else
@@ -3321,6 +3363,8 @@ static void mtk_ovl_exdma_config_begin(struct mtk_ddp_comp *comp, struct cmdq_pk
 
 	if (!comp->mtk_crtc)
 		return;
+
+	DDPINFO("%s,%s\n", __func__, mtk_dump_comp_str_id(comp->id));
 
 	/* no need connect to OVL PQ_LOOP or PQ_OUT path for external display so far */
 	if (comp->mtk_crtc->base.index != 0)
@@ -3576,6 +3620,7 @@ static int mtk_ovl_replace_bootup_mva(struct mtk_ddp_comp *comp,
 	unsigned int aid_sel_offset = 0;
 	resource_size_t mmsys_reg = 0;
 	struct mtk_disp_ovl_exdma *ovl = NULL;
+	dma_addr_t addr_offset = 0;
 
 	if (unlikely(!(comp && comp->mtk_crtc))) {
 		DDPPR_ERR("%s invalid comp or mtk_crtc\n", __func__);
@@ -4113,7 +4158,7 @@ static int mtk_ovl_exdma_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *hand
 		__mtk_disp_set_module_srt(comp->qos_req, comp->id, comp->qos_bw, 0,
 					    DISP_BW_NORMAL_MODE, priv->data->real_srt_ostdl);
 		comp->last_qos_bw = comp->qos_bw;
-		if (!force_update && update_pending) {
+		if (!force_update) {
 			mtk_crtc->total_srt += comp->qos_bw;
 			if (channel_id < 4)
 				priv->srt_channel_bw_sum[crtc_idx][channel_id] += comp->qos_bw;
@@ -4201,6 +4246,13 @@ void mtk_ovl_exdma_dump_golden_setting(struct mtk_ddp_comp *comp)
 	unsigned long rg0 = 0, rg1 = 0, rg2 = 0, rg3 = 0, rg4 = 0;
 	int i = 0;
 	unsigned int value;
+	unsigned int src_con, ext_en[3], ovl_en;
+
+	ovl_en = readl(DISP_REG_OVL_EN + baddr);
+	src_con = readl(DISP_REG_OVL_L_EN(0) + baddr);
+	ext_en[0] = readl(DISP_REG_OVL_L_EN(1) + baddr);
+	ext_en[1] = readl(DISP_REG_OVL_L_EN(2) + baddr);
+	ext_en[2] = readl(DISP_REG_OVL_L_EN(3) + baddr);
 
 	DDPDUMP("-- %s Golden Setting --\n", mtk_dump_comp_str(comp));
 	for (i = 0; i < mtk_ovl_exdma_layer_num(comp); i++) {
@@ -4236,6 +4288,12 @@ void mtk_ovl_exdma_dump_golden_setting(struct mtk_ddp_comp *comp)
 		rg0, readl(rg0 + baddr),
 		rg1, readl(rg1 + baddr),
 		rg2, readl(rg2 + baddr));
+
+	if (!(ovl_en & 0x1) || (!(src_con & 0x1) && !(ext_en[0] & 0x1) &&
+		!(ext_en[1] & 0x1) && !(ext_en[2] & 0x1))) {
+		DDPDUMP("OVL_EN or all Layer not enable\n");
+		return;
+	}
 
 	value = readl(DISP_REG_OVL_RDMA0_MEM_GMC_SETTING + baddr);
 	DDPDUMP("RDMA0_MEM_GMC_SETTING1\n");
@@ -4360,6 +4418,7 @@ int mtk_ovl_exdma_dump(struct mtk_ddp_comp *comp)
 	void __iomem *baddr = comp->regs;
 	int i;
 	int offset;
+	unsigned int src_con, ext_en[3], ovl_en;
 
 	if (!baddr) {
 		DDPDUMP("%s, %s is NULL!\n", __func__, mtk_dump_comp_str(comp));
@@ -4369,14 +4428,25 @@ int mtk_ovl_exdma_dump(struct mtk_ddp_comp *comp)
 	if (comp->blank_mode)
 		return 0;
 
+	ovl_en = readl(DISP_REG_OVL_EN + baddr);
+	src_con = readl(DISP_REG_OVL_L_EN(0) + baddr);
+	ext_en[0] = readl(DISP_REG_OVL_L_EN(1) + baddr);
+	ext_en[1] = readl(DISP_REG_OVL_L_EN(2) + baddr);
+	ext_en[2] = readl(DISP_REG_OVL_L_EN(3) + baddr);
+
 	DDPDUMP("== %s REGS:0x%pa ==\n", mtk_dump_comp_str(comp), &comp->regs_pa);
 
 	for (i = 0; i < 0x40; i++) {
 		offset = 0x10 * i;
 		if (offset == 0x060 || offset == 0x090 || offset == 0x0c0 || offset == 0x0f0)
 			continue;
+		if (offset > 0x100)
+			if (!(ovl_en & 0x1) || (!(src_con & 0x1) && !(ext_en[0] & 0x1) &&
+				!(ext_en[1] & 0x1) && !(ext_en[2] & 0x1)))
+				break;
 		mtk_serial_dump_reg(baddr, offset, 4);
 	}
+
 	mtk_cust_dump_reg(baddr, 0x940, 0x950, 0x954, 0x958);
 	mtk_cust_dump_reg(baddr, 0x960, 0x970, 0x974, 0x978);
 	mtk_cust_dump_reg(baddr, 0xF40, 0xF44, 0xF48, 0xF4C);

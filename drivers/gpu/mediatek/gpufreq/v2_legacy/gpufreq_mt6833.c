@@ -62,6 +62,10 @@
 #include <leakage_table_v2/mtk_static_power.h>
 #endif
 
+#if IS_ENABLED(CONFIG_THERMAL)
+#include <linux/thermal.h>
+#endif
+
 /**
  * ===============================================
  * Local Function Declaration
@@ -133,6 +137,8 @@ static int __gpufreq_init_pmic(struct platform_device *pdev);
 static int __gpufreq_init_platform_info(struct platform_device *pdev);
 static int __gpufreq_pdrv_probe(struct platform_device *pdev);
 static int __gpufreq_pdrv_remove(struct platform_device *pdev);
+static void __gpufreq_set_timestamp(void);
+static void __gpufreq_check_bus_idle(void);
 
 //thermal
 static void __mt_update_gpufreqs_power_table(void);
@@ -688,9 +694,13 @@ int __gpufreq_power_control(enum gpufreq_power_state power)
 		}
 		__gpufreq_footprint_power_step(0x04);
 
+		__gpufreq_set_timestamp();
+
 		/* free DVFS when power on */
 		g_dvfs_state &= ~DVFS_POWEROFF;
 	} else if (power == GPU_PWR_OFF && g_gpu.power_count == 0) {
+		/* check all transaction complete before power off */
+		__gpufreq_check_bus_idle();
 		__gpufreq_footprint_power_step(0x05);
 
 		/* freeze DVFS when power off */
@@ -3303,6 +3313,30 @@ unsigned int mt_gpufreq_get_power_table_num(void)
 	return g_gpu.signed_opp_num;
 }
 EXPORT_SYMBOL(mt_gpufreq_get_power_table_num);
+
+/* API : get current GPU temperature */
+int __gpufreq_get_gpu_temp(void)
+{
+#if IS_ENABLED(CONFIG_THERMAL)
+	struct thermal_zone_device *zone;
+	int ret, temp = 0;
+
+	zone = thermal_zone_get_zone_by_name("gpu2");
+	if (IS_ERR(zone))
+		return 0;
+
+	ret = thermal_zone_get_temp(zone, &temp);
+	if (ret != 0)
+		return 0;
+
+	temp /= 1000;
+
+	return temp;
+#else
+	return 0;
+#endif
+}
+EXPORT_SYMBOL(__gpufreq_get_gpu_temp);
 
 /*
  * 1. init working OPP range

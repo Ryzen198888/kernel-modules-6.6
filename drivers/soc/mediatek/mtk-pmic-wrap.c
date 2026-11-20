@@ -16,6 +16,7 @@
 #include <linux/sched/clock.h>
 #include <linux/soc/mediatek/pmic_wrap.h>
 #include <linux/printk.h>
+#include <linux/delay.h>
 #include <mt-plat/aee.h>
 
 #define PWRAP_MT8135_BRIDGE_IORD_ARB_EN		0x4
@@ -3464,7 +3465,7 @@ static int pwrap_wait_for_state(struct pmic_wrapper *wrp,
 	}
 
 	start_time_ns = sched_clock();
-	timeout_ns = 10000 * 1000;  /* 10000us */
+	timeout_ns = 50000 * 1000;  /* 50000us */
 
 	do {
 		if (pwrap_timeout_ns(start_time_ns, timeout_ns)) {
@@ -3477,6 +3478,9 @@ static int pwrap_wait_for_state(struct pmic_wrapper *wrp,
 					"[PWRAP] FSM Timeout MPU Violation\n");
 				return 1;
 			} else if (fp(wrp) == 0) {
+				mdelay(1);
+				if (fp(wrp))
+					return 0;
 				dev_notice(wrp->dev, "[PWRAP] FSM Timeout\n");
 
 				if (HAS_CAP(wrp->master->caps,

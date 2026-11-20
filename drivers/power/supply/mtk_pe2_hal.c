@@ -121,6 +121,44 @@ int pe2_hal_set_efficiency_table(struct chg_alg_device *alg)
 
 int pe2_hal_get_uisoc(struct chg_alg_device *alg)
 {
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+	union power_supply_propval prop = {0};
+	struct power_supply *bat_psy = NULL;
+	int ret;
+	struct mtk_charger *info = NULL;
+	struct power_supply *chg_psy = NULL;
+
+	chg_psy = power_supply_get_by_name("mtk-master-charger");
+	if (IS_ERR_OR_NULL(chg_psy)) {
+		pe2_err("%s Couldn't get chg_psy\n", __func__);
+		return -1;
+	} else {
+		info = (struct mtk_charger *)power_supply_get_drvdata(chg_psy);
+		if (info == NULL) {
+			pe2_err("%s info is NULL\n", __func__);
+			return -1;
+		}
+		bat_psy = info->bat_manager_psy;
+		if (bat_psy == NULL) {
+			pr_notice("%s retry to get bat_psy\n", __func__);
+			bat_psy = power_supply_get_by_name("battery");
+		}
+
+		if (bat_psy == NULL) {
+			pe2_err("%s Couldn't get bat_psy\n", __func__);
+			ret = 50;
+		} else {
+			ret = power_supply_get_property(bat_psy,
+			POWER_SUPPLY_PROP_CAPACITY, &prop);
+			if (ret < 0) {
+				pe2_err("%s Couldn't get battery capacity\n", __func__);
+				ret = 50;
+				return ret;
+			}
+			ret = prop.intval;
+		}
+	}
+#else
 	union power_supply_propval prop = {0};
 	struct power_supply *bat_psy = NULL;
 	int ret = 0;
@@ -146,7 +184,7 @@ int pe2_hal_get_uisoc(struct chg_alg_device *alg)
 			POWER_SUPPLY_PROP_CAPACITY, &prop);
 		ret = prop.intval;
 	}
-
+#endif
 	pe2_dbg("%s:%d\n", __func__,
 		ret);
 	return ret;

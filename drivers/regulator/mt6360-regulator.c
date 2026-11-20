@@ -241,8 +241,17 @@ static int mt6360_regulator_enable(struct regulator_dev *rdev)
 
 	/* when LDO5 enable, enable SDCARD_DET */
 	if (id == MT6360_REGULATOR_LDO5)
+	{
+		/*+dunweichao.wt,2024.8.26,sdcard bring,MT6360 platform modifies ldo configuration,0x0 means low level is SD unplugged*/
+		#if defined(CONFIG_SD_DET_ACTIVE_HIGH)
+		ret = regmap_update_bits(regmap, MT6360_REG_LDO5CTRL0,
+					 MT6360_MASK_SDCARD_DET_EN, 0x0);
+		#else
 		ret = regmap_update_bits(regmap, MT6360_REG_LDO5CTRL0,
 					 MT6360_MASK_SDCARD_DET_EN, 0xff);
+		#endif
+          	/*-dunweichao.wt,2024.8.26,sdcard bring,MT6360 platform modifies ldo configuration,0x0 means low level is SD unplugged*/
+	}
 	return ret;
 }
 

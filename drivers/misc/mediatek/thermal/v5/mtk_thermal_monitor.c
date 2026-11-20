@@ -235,6 +235,10 @@ static int mtk_thermal_get_tz_idx(char *type)
 		return MTK_THERMAL_SENSOR_DCTM;
 	else if (strncmp(type, "mtktscharger", 12) == 0)
 		return MTK_THERMAL_SENSOR_CHARGER;
+	else if (strncmp(type, "mtktsmainboard", 14) == 0)  //S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC;
+		return MTK_THERMAL_SENSOR_MAINBOARD;
+	else if (strncmp(type, "mtktsflash", 10) == 0)  //S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC;
+		return MTK_THERMAL_SENSOR_FLASH;
 
 	return -1;
 }
@@ -1385,7 +1389,8 @@ static int mtk_thermal_wrapper_get_crit_temp
 	return ret;
 }
 
-static int mtk_thermal_get_trip_temp(struct thermal_zone_device *tz, int trip_id, int temp)
+/* +reqS96902AA5-401 , xiaozheng2.wt, modify, 20241025, modify 5G to 4G reduction policy*/
+static int mtk_thermal_get_trip_temp(struct thermal_zone_device *tz, int trip_id, int *temp)
 {
 	struct mtk_thermal_tz_data *tzdata = NULL;
 
@@ -1397,13 +1402,13 @@ static int mtk_thermal_get_trip_temp(struct thermal_zone_device *tz, int trip_id
 	tzdata = tz->devdata;
 
 	if (trip_id < tzdata->num_trip  && tzdata->trips != NULL) {
-		temp = tzdata->trips[trip_id].temperature;
+		*temp = tzdata->trips[trip_id].temperature;
 		return 0;
 	} else {
 		return -1;
 	}
 }
-
+/* -reqS96902AA5-401 , xiaozheng2.wt, modify, 20241025, modify 5G to 4G reduction policy*/
 
 /* *************************************** */
 /* MTK thermal zone register/unregister */
@@ -1745,7 +1750,9 @@ static int mtk_cooling_wrapper_set_cur_state
 					/* WARN_ON_ONCE(1); */
 					trip_temp = 120000;
 				} else {
-					ret = mtk_thermal_get_trip_temp(mcdata->tz, mcdata->trip, trip_temp);
+					/* +reqS96902AA5-401 , xiaozheng2.wt, modify, 20241025, modify 5G to 4G reduction policy*/
+					ret = mtk_thermal_get_trip_temp(mcdata->tz, mcdata->trip, &trip_temp);
+					/* -reqS96902AA5-401 , xiaozheng2.wt, modify, 20241025, modify 5G to 4G reduction policy*/
 
 					if (!ret) {
 						THRML_LOG("[.set_cur_state] trip_temp:%ld\n",
@@ -2056,16 +2063,23 @@ static int __init thermal_monitor_init(void)
 		mt6359tsx_init();
 		mt6359dcxo_init();
 		mtkts_btsnrpa_init();
-		mtktsbattery_init();
 		mtkts_bts_init();
+		mtktsbattery_init();
 		mtkts_btsmdpa_init();
 		mtktspa_init();
 		mtk_mdm_txpwr_init();
-		mtktscharger_init();
+		//+ S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC
+		//mtktscharger_init();
+		//-  S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC
 		mtk_imgs_init();
 		mtkts_dctm_init();
 		//wmt_tm_init();
 		tsallts_init();
+		//+ S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC
+		mtkts_mainboard_init();
+		mtkts_flash_init();
+		mtkts_charger_init();
+		//- S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC
 		return 0;
 }
 
@@ -2097,15 +2111,22 @@ static void __exit thermal_monitor_exit(void)
 	mt6359tsx_exit();
 	mt6359dcxo_exit();
 	mtkts_btsnrpa_exit();
-	mtktsbattery_exit();
 	mtkts_bts_exit();
+	mtktsbattery_exit();
 	mtkts_btsmdpa_exit();
 	mtk_mdm_txpwr_exit();
-	mtktscharger_exit();
+	//+ S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC
+	//mtktscharger_exit();
+	//- S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC
 	mtk_imgs_exit();
 	mtkts_dctm_exit();
 	//wmt_tm_deinit();
 	tsallts_exit();
+	//+ S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC
+	mtkts_mainboard_exit();
+	mtkts_flash_exit();
+	mtkts_charger_exit();
+	//- S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC
 }
 
 

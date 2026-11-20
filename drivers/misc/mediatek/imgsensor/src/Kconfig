@@ -51,3 +51,20 @@ config IMGSENSOR_MAIN3
 	  with same sensor ID. For example, imx258_mipi_raw and
 	  imx258_mipi_mono are of same sensor ID. If not specifying sensor,
 	  imx258_mipi_mono may be recognized as imx258_mipi_raw.
+
+config CONFIG_WING_CAM_CAL
+	bool "Define for CONFIG_WING_CAM_CAL"
+	help
+	  Thin module is used for wingcam custom eeprom.
+	  depend on MTK_CAM_CAL
+
+config CONFIG_CAM_SC1300CS_LEAK
+	bool "Define for CONFIG_CAM_SC1300CS_LEAK"
+	help
+	  Thin module is used for slove front cam sc1300cs current leak.
+
+config CONFIG_MTK_S96818_CAMERA
+	bool "Define for CONFIG_MTK_S96818_CAMERA"
+	help
+	  Thin module is used for wingcam S96818 camera.
+

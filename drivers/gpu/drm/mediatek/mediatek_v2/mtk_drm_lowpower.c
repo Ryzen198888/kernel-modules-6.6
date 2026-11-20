@@ -870,7 +870,6 @@ static void mtk_drm_vidle_control(struct drm_crtc *crtc, bool enable)
 {
 	struct mtk_drm_private *priv = NULL;
 	static bool vidle_status;
-	bool is_ff_enabled = false;
 
 	if (crtc == NULL || crtc->dev == NULL)
 		return;
@@ -883,9 +882,8 @@ static void mtk_drm_vidle_control(struct drm_crtc *crtc, bool enable)
 		!mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_VIDLE_HOME_SCREEN_IDLE))
 		return;
 
-	is_ff_enabled = mtk_vidle_is_ff_enabled();
-	DDPINFO("%s, enable:%d, vidle:%d, ff:%d\n", __func__, enable, vidle_status, is_ff_enabled);
-	if (enable && !is_ff_enabled && !vidle_status) {
+	DDPINFO("%s, enable:%d, vidle:%d, ff:%d\n", __func__, enable, vidle_status, mtk_vidle_is_ff_enabled());
+	if (enable && !mtk_vidle_is_ff_enabled() && !vidle_status) {
 		CRTC_MMP_MARK((int)drm_crtc_index(crtc), enter_vidle, 0x1d1e, enable);
 		mtk_vidle_enable(true, priv);
 		mtk_vidle_force_enable_mml(true);
@@ -2266,10 +2264,10 @@ static void mtk_drm_idlemgr_enable_crtc(struct drm_crtc *crtc)
 	/* 7. connect path */
 	mtk_crtc_connect_default_path(mtk_crtc);
 
-#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
-	if (priv->data->ovl_exdma_rule)
+	if (priv->data->ovl_exdma_rule) {
 		mtk_drm_crtc_exdma_path_setting_reset_without_cmdq(mtk_crtc);
-#endif
+		mtk_crtc->reset_path = true;
+	}
 
 #ifdef SHARE_WROT_SRAM
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_SHARE_SRAM))
@@ -2309,7 +2307,7 @@ static void mtk_drm_idlemgr_enable_crtc(struct drm_crtc *crtc)
 			mtk_crtc->qos_ctx->last_hrt_req);
 
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_MAX_CHANNEL_HRT)) {
-		mtk_disp_set_all_channel_hrt_bw(mtk_crtc, mtk_crtc->qos_ctx->last_channel_req,
+		mtk_disp_set_max_channel_hrt_bw(mtk_crtc, mtk_crtc->qos_ctx->last_channel_req,
 			ARRAY_SIZE(mtk_crtc->qos_ctx->last_channel_req), __func__);
 	}
 
@@ -2465,7 +2463,7 @@ static unsigned int mtk_drm_idlemgr_wb_alloc_fb(struct mtk_drm_crtc *mtk_crtc,
 			DDPPR_ERR("%s, failed to create gem\n", __func__);
 			return MTK_MAX_WB_FB_COUNT;
 		}
-		DDPMSG("%s,[IWB] create buf:0x%lx,dual:%d,roi(%u/%u,%u/%u),nr:%u,size:%zu(%zu,%zu)\n",
+		DDPMSG("%s,[IWB] create buf:0x%lx,dual:%d,roi(%u/%u,%u/%u),nr:%u,size:%u(%u,%u)\n",
 			__func__, (unsigned long)mtk_gem->dma_addr, dual, width, w,
 			height, h, subblock_nr, size_total, size_header, size_body);
 
@@ -2476,9 +2474,9 @@ static unsigned int mtk_drm_idlemgr_wb_alloc_fb(struct mtk_drm_crtc *mtk_crtc,
 			DDPPR_ERR("%s, failed to create fb\n", __func__);
 			return MTK_MAX_WB_FB_COUNT;
 		}
-		DDPMSG("%s,[IWB] create fb:%u, dual:%d,roi(%u,%u),fmt:%u,pitches:%u\n",
+		DDPMSG("%s,[IWB] create fb:%u, dual:%d,roi(%u,%u),fmt:0x%x,pitches:%u\n",
 			__func__, ret, dual, wb_fb[ret]->width, wb_fb[ret]->height,
-			wb_fb[ret]->format ? wb_fb[ret]->format->format : 0, wb_fb[ret]->pitches[0]);
+			wb_fb[ret]->format, wb_fb[ret]->pitches[0]);
 	}
 
 	if (dual) {
@@ -2490,7 +2488,7 @@ static unsigned int mtk_drm_idlemgr_wb_alloc_fb(struct mtk_drm_crtc *mtk_crtc,
 	} else {
 		mtk_crtc->idlemgr->fb_index = ret;
 		mtk_crtc->idlemgr->wb_buffer_iova = mtk_fb_get_dma(wb_fb[ret]);
-		DDPMSG("%s,[IWB] switch to fb:%u(%u,%u),fmt:0x%x,buf:0x%lx\n",
+		DDPMSG("%s,[IWB] switch to fb:%u(%u,%u),fmt:0x%lx,buf:0x%lx\n",
 			__func__, mtk_crtc->idlemgr->fb_index, width, height, fmt,
 			(unsigned long)mtk_crtc->idlemgr->wb_buffer_iova);
 	}
@@ -2574,7 +2572,7 @@ static void mtk_drm_idlemgr_update_wb_bw(struct mtk_iwb_cb_data *cb_data, bool w
 		if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_MAX_CHANNEL_HRT)) {
 			mtk_disp_get_channel_hrt_bw_by_scope(mtk_crtc,
 				CHANNEL_BW_HSIDLE_DL, channel_hrt, ARRAY_SIZE(channel_hrt));
-			mtk_disp_set_all_channel_hrt_bw(mtk_crtc, channel_hrt,
+			mtk_disp_set_max_channel_hrt_bw(mtk_crtc, channel_hrt,
 					ARRAY_SIZE(channel_hrt), "hsidle-dl");
 			for (i = 0; i < BW_CHANNEL_NR; i++)
 				mtk_crtc->qos_ctx->last_channel_req[i] = channel_hrt[i];
@@ -2594,10 +2592,12 @@ static void mtk_drm_idlemgr_update_wb_bw(struct mtk_iwb_cb_data *cb_data, bool w
 	}
 
 	CRTC_MMP_MARK((int)drm_crtc_index(crtc), enter_idle,
-		0xcb000000, mtk_crtc->qos_ctx->last_hrt_req);
+		priv->last_max_channel_req | 0xcb000000,
+		mtk_crtc->qos_ctx->last_hrt_req | 0xcb000000);
 
-	DDPINFO("%s,[IWB] update total:%u, base:%u,wdma_only:%d\n",
-		__func__, mtk_crtc->qos_ctx->last_hrt_req, bw_base, wdma_only);
+	DDPINFO("%s,[IWB] update BW channel:%u,total:%u, base:%u,wdma_only:%d\n",
+		__func__, priv->last_max_channel_req,
+		mtk_crtc->qos_ctx->last_hrt_req, bw_base, wdma_only);
 }
 
 static void mtk_drm_idlemgr_wb_cmdq_cb(struct cmdq_cb_data data)
@@ -2762,7 +2762,7 @@ void mtk_drm_idlemgr_wb_capture(struct mtk_drm_crtc *mtk_crtc, struct cmdq_pkt *
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_MAX_CHANNEL_HRT)) {
 		mtk_disp_get_channel_hrt_bw_by_scope(mtk_crtc,
 			CHANNEL_BW_HSIDLE_DC, channel_hrt, ARRAY_SIZE(channel_hrt));
-		mtk_disp_set_all_channel_hrt_bw(mtk_crtc, channel_hrt,
+		mtk_disp_set_max_channel_hrt_bw(mtk_crtc, channel_hrt,
 			ARRAY_SIZE(channel_hrt), "hsidle-dc");
 		for (i = 0; i < ARRAY_SIZE(channel_hrt); i++)
 			mtk_crtc->qos_ctx->last_channel_req[i] = channel_hrt[i];

@@ -59,11 +59,15 @@
 
 #include "mtk_pd.h"
 #include "mtk_charger_algorithm_class.h"
+#include "adapter_class.h"
 
 static int pd_dbg_level = PD_DEBUG_LEVEL;
 #define PD_VBUS_IR_DROP_THRESHOLD 1200
 
 static bool algo_waiver_test;
+#if defined (CONFIG_W2_CHARGER_PRIVATE) || defined (CONFIG_N28_CHARGER_PRIVATE)
+extern bool is_mtk_pd_probe_ok;
+#endif
 module_param(algo_waiver_test, bool, 0644);
 
 int pd_get_debug_level(void)
@@ -146,6 +150,52 @@ static int _pd_init_algo(struct chg_alg_device *alg)
 	return 0;
 }
 
+#ifdef CONFIG_N28_CHARGER_PRIVATE
+static void pd30_set_current_config(struct chg_alg_device *alg)
+{
+	struct mtk_pd *pd = dev_get_drvdata(&alg->dev);
+	int type;
+
+	type = pd_hal_get_pd_adapter_type(alg);
+	pd_err("%s set:%d,%d,%d,%d,%d,%d\n", __func__, pd->input_current_limit1, pd->charging_current_limit1,
+		pd->input_current_limit2, pd->charging_current_limit2, pd->ref_vbat, type);
+
+	if (pd->state == PD_HW_READY && type == MTK_PD) {
+		if (pd->input_current_limit1 != -1)
+			pd->input_current_limit1 = -1;
+		if (pd->charging_current_limit1 != -1)
+			pd->charging_current_limit1 = -1;
+		if (pd->input_current_limit2 != -1)
+			pd->input_current_limit2 = -1;
+		if (pd->charging_current_limit2 != -1)
+			pd->charging_current_limit2 = -1;
+	}
+}
+#endif
+
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+static void pd_set_current_config(struct chg_alg_device *alg)
+{
+	struct mtk_pd *pd = dev_get_drvdata(&alg->dev);
+	int type;
+
+	type = pd_hal_get_pd_adapter_type(alg);
+	pd_err("%s set:%d,%d,%d,%d,%d,%d\n", __func__, pd->input_current_limit1, pd->charging_current_limit1,
+		pd->input_current_limit2, pd->charging_current_limit2, pd->ref_vbat, type);
+
+	if (pd->state == PD_HW_READY && (type == MTK_PD || type == MTK_PD_APDO)) {
+		if (pd->input_current_limit1 != -1)
+			pd->input_current_limit1 = -1;
+		if (pd->charging_current_limit1 != -1)
+			pd->charging_current_limit1 = -1;
+		if (pd->input_current_limit2 != -1)
+			pd->input_current_limit2 = -1;
+		if (pd->charging_current_limit2 != -1)
+			pd->charging_current_limit2 = -1;
+	}
+}
+#endif
+
 static int _pd_is_algo_ready(struct chg_alg_device *alg)
 {
 	struct mtk_pd *pd = dev_get_drvdata(&alg->dev);
@@ -156,8 +206,14 @@ static int _pd_is_algo_ready(struct chg_alg_device *alg)
 		ret_value = ALG_WAIVER;
 		goto skip;
 	}
+#ifdef CONFIG_N28_CHARGER_PRIVATE
+	pd30_set_current_config(alg);
+#endif
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+	pd_set_current_config(alg);
+#endif
 
-	pd_dbg("%s %d\n", __func__, pd->state);
+	pd_err("%s %d\n", __func__, pd->state);
 	switch (pd->state) {
 	case PD_HW_UNINIT:
 	case PD_HW_FAIL:
@@ -547,7 +603,9 @@ int __mtk_pdc_get_setting(struct chg_alg_device *alg, int *newvbus, int *newcur,
 	ret = pd_hal_get_ibus(alg, &ibus);
 	if (ret < 0) {
 		pd_err("[%s] get ibus fail, keep default voltage\n", __func__);
+#if !defined (CONFIG_N28_CHARGER_PRIVATE) && !defined (CONFIG_W2_CHARGER_PRIVATE)
 		return -1;
+#endif
 	}
 
 #ifdef FIXME
@@ -693,7 +751,7 @@ static int pd_sc_set_charger(struct chg_alg_device *alg)
 
 	mutex_lock(&pd->data_lock);
 	if (pd->charging_current_limit1 != -1) {
-		if (pd->charging_current_limit1 <
+		if (pd->charging_current_limit1 <=
 			pd->sc_charger_current)
 			pd->charging_current1 =
 				pd->charging_current_limit1;
@@ -744,8 +802,8 @@ static int pd_sc_set_charger(struct chg_alg_device *alg)
 		}
 	}
 
-	pd_dbg("%s old_cv=%d, new_cv=%d, pd_6pin_en=%d 6pin_re_en=%d\n", __func__,
-		pd->old_cv, pd->cv, pd->pd_6pin_en, pd->stop_6pin_re_en);
+	pd_dbg("%s old_cv=%d, new_cv=%d, pd_6pin_en=%d 6pin_re_en=%d, charging_current_limit1=%d\n", __func__,
+		pd->old_cv, pd->cv, pd->pd_6pin_en, pd->stop_6pin_re_en, pd->charging_current_limit1);
 
 	return 0;
 }
@@ -1424,6 +1482,9 @@ static int mtk_pd_probe(struct platform_device *pdev)
 
 	pd->alg = chg_alg_device_register("pd", &pdev->dev,
 					pd, &pd_alg_ops, NULL);
+#if defined (CONFIG_W2_CHARGER_PRIVATE) || defined (CONFIG_N28_CHARGER_PRIVATE)
+	is_mtk_pd_probe_ok = true;
+#endif
 	return 0;
 }
 

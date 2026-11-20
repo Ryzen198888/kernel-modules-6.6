@@ -485,6 +485,7 @@ static inline int typec_set_plug_orient(struct tcpc_device *tcpc,
 static inline void typec_source_attached_entry(struct tcpc_device *tcpc)
 {
 	TYPEC_NEW_STATE(typec_attached_src);
+	tcpc->typec_is_attached_src = true;
 	typec_wait_ps_change(tcpc, TYPEC_WAIT_PS_SRC_VSAFE5V);
 
 	typec_set_plug_orient(tcpc,
@@ -762,6 +763,7 @@ static inline void typec_cc_src_detect_entry(struct tcpc_device *tcpc)
 static inline void typec_cc_src_remove_entry(struct tcpc_device *tcpc)
 {
 	typec_wait_ps_change(tcpc, TYPEC_WAIT_PS_DISABLE);
+	tcpc->typec_is_attached_src = false;
 
 #if CONFIG_TYPEC_CAP_TRY_SOURCE
 	if (tcpc->typec_role == TYPEC_ROLE_TRY_SRC &&
@@ -1107,6 +1109,10 @@ static inline void typec_attach_wait_entry(struct tcpc_device *tcpc)
 
 static inline int typec_attached_snk_cc_detach(struct tcpc_device *tcpc)
 {
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	TYPEC_INFO("Detach_CC\n");
+	tcpc_enable_timer(tcpc, TYPEC_TIMER_PDDEBOUNCE);
+#else
 	tcpc_reset_typec_debounce_timer(tcpc);
 #if IS_ENABLED(CONFIG_USB_POWER_DELIVERY)
 	if (tcpc->pd_wait_hard_reset_complete) {
@@ -1117,6 +1123,7 @@ static inline int typec_attached_snk_cc_detach(struct tcpc_device *tcpc)
 		tcpc_enable_timer(tcpc, TYPEC_TIMER_PDDEBOUNCE);
 	}
 #endif	/* CONFIG_USB_POWER_DELIVERY */
+#endif
 	return 0;
 }
 
@@ -1681,12 +1688,14 @@ int tcpc_typec_handle_pe_pr_swap(struct tcpc_device *tcpc)
 	switch (tcpc->typec_state) {
 	case typec_attached_snk:
 		TYPEC_NEW_STATE(typec_attached_src);
+		tcpc->typec_is_attached_src = true;
 		tcpc->typec_attach_new = TYPEC_ATTACHED_SRC;
 		tcpci_set_cc(tcpc,
 			TYPEC_CC_PULL(tcpc->typec_local_rp_level, TYPEC_CC_RP));
 		break;
 	case typec_attached_src:
 		TYPEC_NEW_STATE(typec_attached_snk);
+		tcpc->typec_is_attached_src = false;
 		tcpc->typec_attach_new = TYPEC_ATTACHED_SNK;
 		tcpci_set_cc(tcpc, TYPEC_CC_RD);
 		break;

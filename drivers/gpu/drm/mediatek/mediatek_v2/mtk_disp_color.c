@@ -1268,15 +1268,57 @@ static int disp_color_user_cmd(struct mtk_ddp_comp *comp,
 	return 0;
 }
 
+static void disp_color_backup(struct mtk_ddp_comp *comp)
+{
+	struct mtk_disp_color_primary *primary_data =
+		comp_to_color(comp)->primary_data;
+
+	primary_data->color_backup.COLOR_CFG_MAIN =
+		readl(comp->regs + DISP_COLOR_CFG_MAIN);
+}
+
+static void disp_color_restore(struct mtk_ddp_comp *comp)
+{
+	struct mtk_disp_color_primary *primary_data =
+		comp_to_color(comp)->primary_data;
+
+	writel(primary_data->color_backup.COLOR_CFG_MAIN, comp->regs + DISP_COLOR_CFG_MAIN);
+}
+
 static void disp_color_prepare(struct mtk_ddp_comp *comp)
 {
+	struct mtk_disp_color *color = comp_to_color(comp);
+
 	mtk_ddp_comp_clk_prepare(comp);
+	atomic_set(&color->color_is_clock_on, 1);
+
+	/* Bypass shadow register and read shadow register */
+	if (color->data->need_bypass_shadow)
+		mtk_ddp_write_mask_cpu(comp, COLOR_BYPASS_SHADOW,
+			DISP_COLOR_SHADOW_CTRL, COLOR_BYPASS_SHADOW);
+	else
+		mtk_ddp_write_mask_cpu(comp, 0,
+			DISP_COLOR_SHADOW_CTRL, COLOR_BYPASS_SHADOW);
+	// restore DISP_COLOR_CFG_MAIN register
+	disp_color_restore(comp);
 }
 
 static void disp_color_unprepare(struct mtk_ddp_comp *comp)
 {
+	struct mtk_disp_color *color_data = comp_to_color(comp);
+	unsigned long flags;
+
 	DDPINFO("%s: compid: %d\n", __func__, comp->id);
 
+	//DDPINFO("%s @ %d......... spin_lock_irqsave ++ ", __func__, __LINE__);
+	//spin_lock_irqsave(&color_data->clock_lock, flags);
+	//DDPINFO("%s @ %d......... spin_lock_irqsave -- ", __func__, __LINE__);
+	atomic_set(&color_data->color_is_clock_on, 0);
+	//spin_unlock_irqrestore(&color_data->clock_lock, flags);
+	//DDPINFO("%s @ %d......... spin_unlock_irqrestore ", __func__, __LINE__);
+
+	// backup DISP_COLOR_CFG_MAIN register
+	disp_color_backup(comp);
 	mtk_ddp_comp_clk_unprepare(comp);
 }
 
@@ -1284,6 +1326,7 @@ void disp_color_first_cfg(struct mtk_ddp_comp *comp,
 	       struct mtk_ddp_config *cfg, struct cmdq_pkt *handle)
 {
 	disp_color_config(comp, cfg, handle);
+	disp_color_backup(comp);
 }
 
 static int disp_color_ioctl_transact(struct mtk_ddp_comp *comp,

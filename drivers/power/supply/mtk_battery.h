@@ -147,6 +147,34 @@ enum property_control_data {
 	CONTROL_MAX,
 };
 
+enum hv_charger_status {
+	NORMAL_TA,
+	AFC_9V_OR_15W,    /* over 12W */
+	AFC_12V_OR_20W,   /* currently unused */
+	SFC_25W,          /* over 24.5W */
+	SFC_45W,
+	HV_STATUS_MAX,
+};
+
+enum online_type {
+	NO_IMPLEMENT = 0,     /* no standard insert*/
+	NO_ADAPTER_TYPE = 1,
+	AC_ADAPTER_TYPE = 3,  /* ac */
+	USB_CDP_TYPE = 4,     /* usb cdp */
+	ONLINE_TYPE_MAX,
+};
+
+enum sec_bat_current_event {
+	SEC_BAT_CURRENT_EVENT_NONE = 0,
+	SEC_BAT_CURRENT_EVENT_FAST = BIT(0),
+	SEC_BAT_CURRENT_EVENT_CHARGE_DISABLE = BIT(1),
+	SEC_BAT_CURRENT_EVENT_LOW_TEMP_SWELLING = BIT(4),
+	SEC_BAT_CURRENT_EVENT_HIGH_TEMP_SWELLING = BIT(5),
+	SEC_BAT_CURRENT_EVENT_USB_100MA = BIT(6),
+	SEC_BAT_CURRENT_EVENT_SLATE = BIT(11),
+	SEC_BAT_CURRENT_EVENT_HV_DISABLE = BIT(16),
+};
+
 #define I2C_FAIL_TH 3
 struct property_control {
 	int val[CONTROL_MAX];
@@ -175,6 +203,7 @@ struct battery_data {
 	struct power_supply *chg_psy;
 	struct notifier_block battery_nb;
 	int bat_status;
+	int old_bat_status;
 	int bat_health;
 	int bat_present;
 	int bat_technology;
@@ -931,13 +960,21 @@ struct irq_controller {
 /* ============================================================ */
 /* power misc related */
 /* ============================================================ */
-#define BAT_VOLTAGE_LOW_BOUND 3000
+#define BAT_VOLTAGE_LOW_BOUND 3400
 #define BAT_VOLTAGE_HIGH_BOUND 3450
-#define LOW_TMP_BAT_VOLTAGE_LOW_BOUND 3100
+#define LOW_TMP_BAT_VOLTAGE_LOW_BOUND 3250 /* ALPS05455882 pre-low tracking properly */
 #define SHUTDOWN_TIME 40
-#define AVGVBAT_ARRAY_SIZE 30
+#define AVGVBAT_ARRAY_SIZE 5 /* ALPS07387291 reduce avg size for fast shutdown tracking */
 #define INIT_VOLTAGE 3450
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+#if defined(CONFIG_WT_PROJECT_S96902AA1)
+#define BATTERY_SHUTDOWN_TEMPERATURE 88
+#else
+#define BATTERY_SHUTDOWN_TEMPERATURE 68
+#endif
+#else
 #define BATTERY_SHUTDOWN_TEMPERATURE 60
+#endif
 #define DISABLE_POWER_PATH_VOLTAGE 2800
 
 struct shutdown_condition {
@@ -1133,6 +1170,7 @@ struct mtk_battery {
 
 	/*battery plug in out*/
 	bool disable_plug_int;
+	bool nouse_baton_undet;
 
 	/*battery full*/
 	bool is_force_full;
@@ -1147,7 +1185,9 @@ struct mtk_battery {
 	int ibat;
 	int tbat;
 	int soc;
+	int ss_precise_soc;
 	int ui_soc;
+	int ss_precise_ui_soc;
 	ktime_t uisoc_oldtime;
 	int d_saved_car;
 	struct zcv_filter zcvf;
@@ -1322,6 +1362,10 @@ struct mtk_battery {
 	unsigned int notify_code;
 
 	struct shutdown_data sd_data;
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+	int *batt_cycle_fv_cfg;
+	int fv_levels;
+#endif
 };
 
 struct mtk_battery_manager {
@@ -1486,10 +1530,21 @@ extern void mtk_irq_thread_init(struct mtk_battery *gm);
 #define UNIT_MULTIPLE			2
 #define CURR_MEASURE_20A	1
 
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+#define EMBEDDED_SEL			1
+#else
 #define EMBEDDED_SEL			0
+#endif
+
 #define PMIC_SHUTDOWN_CURRENT	20	/* 0.01 mA */
 #define FG_METER_RESISTANCE		100
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+#define CAR_TUNE_VALUE			97 /*1.00 */
+#elif defined(CONFIG_N28_CHARGER_PRIVATE)
+#define CAR_TUNE_VALUE			98 /*1.00 */
+#else
 #define CAR_TUNE_VALUE			100 /*1.00 */
+#endif
 #define NO_BAT_TEMP_COMPENSATE	0
 #define NO_PROP_TIMEOUT_CONTROL 0
 /* NO_BAT_TEMP_COMPENSATE 1 = don't need bat_temper compensate, */
@@ -1546,7 +1601,12 @@ extern void mtk_irq_thread_init(struct mtk_battery *gm);
 #define PMIC_MIN_VOL			33500
 
 /*ui_soc related */
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
 #define DIFFERENCE_FULL_CV		1000 /*0.01%*/
+#else
+#define DIFFERENCE_FULL_CV		0 /*0.01%*/
+#endif
+/* UISOC should decrease, when plug in charger but battery keeps drain in HZ mode */
 #define PSEUDO1_EN				1
 #define PSEUDO100_EN			1
 #define PSEUDO100_EN_DIS		0
@@ -1554,7 +1614,11 @@ extern void mtk_irq_thread_init(struct mtk_battery *gm);
 #define DIFF_SOC_SETTING				50	/* 0.01% */
 #define DIFF_BAT_TEMP_SETTING			1
 #define DIFF_BAT_TEMP_SETTING_C			10
-#define DISCHARGE_TRACKING_TIME			10
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+#define DISCHARGE_TRACKING_TIME			10 /* ALPS05455856 customize tracking time */
+#else
+#define DISCHARGE_TRACKING_TIME			30 /* ALPS05455856 customize tracking time */
+#endif
 #define CHARGE_TRACKING_TIME			60
 #define DIFFERENCE_FULLOCV_VTH			1000/* 0.1mV */
 #define CHARGE_PSEUDO_FULL_LEVEL		8000
@@ -1564,8 +1628,8 @@ extern void mtk_irq_thread_init(struct mtk_battery *gm);
 #define FG_PRE_TRACKING_EN	1
 #define VBAT2_DET_TIME		5
 #define VBAT2_DET_COUNTER	6
-#define VBAT2_DET_VOLTAGE1	34000
-#define VBAT2_DET_VOLTAGE2	30500
+#define VBAT2_DET_VOLTAGE1	34500
+#define VBAT2_DET_VOLTAGE2	32000
 #define VBAT2_DET_VOLTAGE3	35000
 #define VSYS_DET_VOLTAGE1	3100
 #define VSYS_DET_VOLTAGE2	3000
@@ -1584,7 +1648,7 @@ extern void mtk_irq_thread_init(struct mtk_battery *gm);
 #define AGING_FACTOR_MIN			90
 #define AGING_FACTOR_DIFF			10
 #define DIFFERENCE_VOLTAGE_UPDATE	50
-#define AGING_ONE_EN				1
+#define AGING_ONE_EN				0
 #define AGING1_UPDATE_SOC			30
 #define AGING1_LOAD_SOC				70
 #define AGING4_UPDATE_SOC			40
@@ -1599,10 +1663,10 @@ extern void mtk_irq_thread_init(struct mtk_battery *gm);
 #define AGING_100_EN				1
 
 /* Aging Compensation 2*/
-#define AGING_TWO_EN				1
+#define AGING_TWO_EN				0
 
 /* Aging Compensation 3*/
-#define AGING_THIRD_EN				1
+#define AGING_THIRD_EN				0
 
 #define AGING_4_EN				0
 #define AGING_5_EN				0
@@ -1772,5 +1836,4 @@ extern void mtk_irq_thread_init(struct mtk_battery *gm);
 #define BATTERY_ID_CHANNEL_NUM	1
 #define BATTERY_PROFILE_ID		0
 #define TOTAL_BATTERY_NUMBER	4
-
 #endif /* __MTK_BATTERY_INTF_H__ */

@@ -17,6 +17,43 @@ config MTK_V4L2_LENS
 #
 # LENS
 #
+#+S96818AA3-866,chenjiaoyan.wt,ADD,2024/08/27, main camera AF bringup
+config MTK_LENS_N28TRULYHI5021Q_AW8601WAF_SUPPORT
+	tristate "N28TRULYHI5021Q_AW8601WAF Lens Driver"
+		depends on MTK_LENS
+	help
+	  N28TRULYHI5021Q_AW8601WAF Lens Driver
+	  This config is used to enable the corresponding
+	  lens driver for the camera sensor module
+	  Set as y if the driver is used in this project
+
+config MTK_LENS_N28HI5021QDC_DW9800WAF_SUPPORT
+	tristate "N28HI5021QDC_DW9800WAF Lens Driver"
+		depends on MTK_LENS
+	help
+	  N28HI5021QDC_DW9800WAF Lens Driver
+	  This config is used to enable the corresponding
+	  lens driver for the camera sensor module
+	  Set as y if the driver is used in this project
+
+config MTK_LENS_N28S5KJN1TRULY_GT9778AF_SUPPORT
+	tristate "N28S5KJN1TRULY_GT9778AF Lens Driver"
+		depends on MTK_LENS
+	help
+	  N28S5KJN1TRULY_GT9778AF Lens Driver
+	  This config is used to enable the corresponding
+	  lens driver for the camera sensor module
+	  Set as y if the driver is used in this project
+
+config MTK_LENS_N28S5KJN1DC_GT9778AF_SUPPORT
+	tristate "N28S5KJN1DC_GT9778AF Lens Driver"
+		depends on MTK_LENS
+	help
+	  N28S5KJN1DC_GT9778AF Lens Driver
+	  This config is used to enable the corresponding
+	  lens driver for the camera sensor module
+	  Set as y if the driver is used in this project
+#-S96818AA3-866,chenjiaoyan.wt,ADD,2024/08/27, main camera AF bringup
 
 config MTK_LENS_DUMMYLENS_SUPPORT
 	tristate "Dummy Lens Driver"
@@ -321,3 +358,32 @@ config MTK_LENS_WV511AAF_SUPPORT
 	  This config is used to enable the corresponding
 	  lens driver for the camera sensor module
 	  Set as y if the driver is used in this project
+
+#+bugS96901AA5-742,daizheng.wt,ADD,2024/08/28,add af gt9778 bringup code.
+config MTK_LENS_TRULY_S5KJN1_GT9778AF_SUPPORT
+	tristate "TRULY_S5KJN1_GT9778AF Lens Driver"
+		depends on MTK_LENS
+	help
+	  TRULY_S5KJN1_GT9778AF Lens Driver
+	  This config is used to enable the corresponding
+	  lens driver for the camera sensor module
+	  Set as y if the driver is used in this project
+
+config MTK_LENS_ST_S5KJN1_GT9778AF_SUPPORT
+	tristate "ST_S5KJN1_GT9778AF Lens Driver"
+		depends on MTK_LENS
+	help
+	  ST_S5KJN1_GT9778AF Lens Driver
+	  This config is used to enable the corresponding
+	  lens driver for the camera sensor module
+	  Set as y if the driver is used in this project
+
+config MTK_LENS_TXD_HI5022Q_GT9778AF_SUPPORT
+	tristate "TXD_HI5022Q_GT9778AF Lens Driver"
+		depends on MTK_LENS
+	help
+	  TXD_HI5022Q_GT9778AF Lens Driver
+	  This config is used to enable the corresponding
+	  lens driver for the camera sensor module
+	  Set as y if the driver is used in this project
+#-bugS96901AA5-742,daizheng.wt,ADD,2024/08/28,add af gt9778 bringup code.

@@ -8,6 +8,10 @@ subdir-ccflags-y += -Wall -Werror \
 		-I$(srctree)/$(src)/include \
 		-I$(srctree)/$(src)/include/uapi \
 
+obj-y += drivers/mm/
+
+obj-y += drivers/block/zram/
+
 obj-y += drivers/memory/
 
 obj-y += drivers/iio/adc/
@@ -50,6 +54,8 @@ obj-y += drivers/rpmsg/
 
 obj-y += drivers/input/keyboard/
 
+obj-y += drivers/input/fingerprint/
+
 obj-y += drivers/phy/mediatek/
 
 obj-y += drivers/thermal/mediatek/
@@ -72,6 +78,10 @@ obj-y += drivers/pwm/
 
 obj-y += drivers/spi/
 
+obj-y += drivers/sensors/
+
+obj-y += drivers/input/SAR/
+
 obj-y += drivers/iommu/
 
 obj-y += drivers/mmc/host/
@@ -81,6 +91,10 @@ obj-y += drivers/tee/
 obj-y += drivers/gpu/drm/mediatek/
 
 obj-y += drivers/input/touchscreen/
+
+obj-y += drivers/sensors/
+
+obj-y += drivers/input/SAR/
 
 obj-y += drivers/gpu/drm/panel/
 
@@ -92,6 +106,8 @@ obj-y += drivers/media/platform/
 
 obj-y += drivers/usb/
 
+obj-y += drivers/nfc/
+
 obj-y += drivers/net/ethernet/stmicro/
 
 obj-y += drivers/net/phy/
@@ -99,6 +115,8 @@ obj-y += drivers/net/phy/
 obj-y += drivers/devfreq/
 
 obj-y += drivers/misc/mediatek/
+
+obj-y += drivers/misc/drb/
 
 obj-y += sound/soc/codecs/
 
@@ -108,6 +126,19 @@ obj-y += sound/virtio/
 
 obj-y += drivers/pci/controller/
 
+obj-y += drivers/media/virtio/
+
 obj-y += drivers/video/backlight/
+
+obj-y += drivers/wt_security/
+
+obj-y += drivers/samsung/
+
+obj-y += block/
+
+obj-y += mm/sec_mm/
+
+obj-y += drivers/input/input_booster/
+
 
 endif

@@ -57,7 +57,11 @@ EXPORT_SYMBOL(ccmni_ctl_blk);
 
 struct ccmni_ccci_cfg eccci_ccmni_cfg = {
 	.ccmni_ver = CCMNI_DRV_V0,
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+	.name = "rmnet",
+#else
 	.name = "ccmni",
+#endif
 	.md_ability = MODEM_CAP_DATA_ACK_DVD | MODEM_CAP_CCMNI_MQ,
 	.napi_poll_weigh = NAPI_POLL_WEIGHT,
 };
@@ -84,6 +88,17 @@ static struct ccmni_ch ccmni_ch_arr[] = {
 	{CCCI_CCMNI19_RX, 0xFF, CCCI_CCMNI19_TX, 0xFF, CCCI_CCMNI19_TX},
 	{CCCI_CCMNI20_RX, 0xFF, CCCI_CCMNI20_TX, 0xFF, CCCI_CCMNI20_TX},
 	{CCCI_CCMNI21_RX, 0xFF, CCCI_CCMNI21_TX, 0xFF, CCCI_CCMNI21_TX},
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+	{CCCI_CCMNI22_RX, 0xFF, CCCI_CCMNI22_TX, 0xFF, CCCI_CCMNI22_TX},
+	{CCCI_CCMNI23_RX, 0xFF, CCCI_CCMNI23_TX, 0xFF, CCCI_CCMNI23_TX},
+	{CCCI_CCMNI24_RX, 0xFF, CCCI_CCMNI24_TX, 0xFF, CCCI_CCMNI24_TX},
+	{CCCI_CCMNI25_RX, 0xFF, CCCI_CCMNI25_TX, 0xFF, CCCI_CCMNI25_TX},
+	{CCCI_CCMNI26_RX, 0xFF, CCCI_CCMNI26_TX, 0xFF, CCCI_CCMNI26_TX},
+	{CCCI_CCMNI27_RX, 0xFF, CCCI_CCMNI27_TX, 0xFF, CCCI_CCMNI27_TX},
+	{CCCI_CCMNI28_RX, 0xFF, CCCI_CCMNI28_TX, 0xFF, CCCI_CCMNI28_TX},
+	{CCCI_CCMNI29_RX, 0xFF, CCCI_CCMNI29_TX, 0xFF, CCCI_CCMNI29_TX},
+	{CCCI_CCMNI30_RX, 0xFF, CCCI_CCMNI30_TX, 0xFF, CCCI_CCMNI30_TX},
+#endif
 };
 
 /* Time in ns. This number must be less than 500ms. */
@@ -404,7 +419,10 @@ static u16 ccmni_select_queue(struct net_device *dev, struct sk_buff *skb,
 		if (skb->mark & APP_VIP_MARK) {
 			ret = MD_HW_HIGH_Q; /* highest priority */
 		} else if (skb->mark & APP_VIP_MARK2) {
-			ret = MD_HW_MEDIUM_Q;
+			if (is_ack_skb(skb))
+				ret = MD_HW_HIGH_Q;
+			else
+				ret = MD_HW_MEDIUM_Q;
 		} else if (ccmni->ack_prio_en) {
 			if (is_ack_skb(skb))
 				ret = MD_HW_HIGH_Q;
@@ -437,13 +455,20 @@ static void ccmni_data_handle_list(int status, unsigned int ccmni_idx)
 	unsigned long flags;
 	struct sk_buff *skb = NULL;
 	struct ccmni_instance *ccmni = NULL;
+	int ret = 0;
 
 	ccmni = ccmni_ctl_blk->ccmni_inst[ccmni_idx];
 
 	if (status) {
 		atomic_set(&ccmni->is_up, 1);
 		while (!skb_queue_empty(&ccmni->rx_list))
-			recv_from_rx_list(&ccmni->rx_list, ccmni_idx);
+			ret += recv_from_rx_list(&ccmni->rx_list, ccmni_idx);
+
+		if (ret) {
+			spin_lock_bh(ccmni->spinlock);
+			ret = napi_gro_list_flush(ccmni);
+			spin_unlock_bh(ccmni->spinlock);
+		}
 	} else {
 		atomic_set(&ccmni->is_up, 0);
 		spin_lock_irqsave(&ccmni->rx_list.lock, flags);
@@ -476,6 +501,11 @@ static int ccmni_queue_recv_skb(unsigned int ccmni_idx, struct sk_buff *skb)
 		while (!skb_queue_empty(&ccmni->rx_list))
 			ret += recv_from_rx_list(&ccmni->rx_list, ccmni_idx);
 
+		if (ret) {
+			spin_lock_bh(ccmni->spinlock);
+			ret = napi_gro_list_flush(ccmni);
+			spin_unlock_bh(ccmni->spinlock);
+		}
 		/*The packet may be out of order when ccmni is up at the*/
 		/* same time, it will be correctly handled by TCP stack.*/
 		ret += ccmni_rx_callback(ccmni_idx, skb, NULL);
@@ -673,11 +703,11 @@ static netdev_tx_t ccmni_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	unsigned int tag_id = 0;
 #endif
 
-	/* dev->mtu is changed  if dev->mtu is changed by upper layer */
-	if (unlikely(skb->len > dev->mtu)) {
+	/* If larger unexpected packets are sent to MD, MD will hang, ccmni driver intercepts  */
+	if (unlikely(skb->len > dev->max_mtu)) {
 		netdev_err(dev,
 			   "CCMNI%d write fail: len(0x%x)>MTU(0x%x, 0x%x)\n",
-			   ccmni->index, skb->len, CCMNI_MTU, dev->mtu);
+			   ccmni->index, skb->len, dev->max_mtu, dev->mtu);
 		dev_kfree_skb(skb);
 		dev->stats.tx_dropped++;
 		return NETDEV_TX_OK;

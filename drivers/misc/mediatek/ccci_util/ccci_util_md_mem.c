@@ -78,7 +78,13 @@ static struct rt_smem_region_lk_fmt gen6297_noncacheable_tbl[] = {
 {0ULL, 0ULL, {SMEM_USER_RAW_AUDIO,	0,	52*1024, 0,	SMEM_NO_CLR_FIRST, 0}},
 {0ULL, 0ULL, {SMEM_USER_CCISM_MCU,	0, (720+1)*1024, 0,	SMEM_NO_CLR_FIRST, 0}},
 {0ULL, 0ULL, {SMEM_USER_CCISM_MCU_EXP,   0, (120+1)*1024,	SMEM_NO_CLR_FIRST, 0}},
+#ifdef MTK_TC10_FEATURE_BIG_DATA
+{0ULL, 0ULL, {SMEM_USER_MD_BIGDATA,	0,	2048,	0,	0,	0}},
+{0ULL, 0ULL, {SMEM_USER_MD_IPCA_BIGDATA,0,	128,	0,	0,	0}},
+{0ULL, 0ULL, {SMEM_USER_RESERVED,	0,	16256,	0,	0,	0}},
+#else
 {0ULL, 0ULL, {SMEM_USER_RESERVED,        0, 18*1024,	 0,	0,	0}},
+#endif
 {0ULL, 0ULL, {SMEM_USER_MD_DRDI,         0, 0, 0, SMEM_NO_CLR_FIRST, 0}},
 };
 
@@ -94,6 +100,7 @@ static struct rt_smem_region_lk_fmt gen6297_cacheable_tbl[] = {
 {0ULL, 0ULL, {SMEM_USER_RAW_MD_CONSYS,	0,	0, 0, (SMEM_NO_CLR_FIRST | SMEM_ATTR_NO_MAP), 0}},
 {0ULL, 0ULL, {SMEM_USER_MD_NVRAM_CACHE,	0,	0, 0, 0, 0}},
 {0ULL, 0ULL, {SMEM_USER_CCB_START,		0,	0, 0, 0, 0}},
+{0ULL, 0ULL, {SMEM_USER_MD_POST_DUMP,           0,      0, 0, 0, 0}},
 {0ULL, 0ULL, {SMEM_USER_RAW_UDC_DESCTAB,	0,	0, 0, }},
 {0ULL, 0ULL, {SMEM_USER_RAW_USIP,	0,	0, 0, SMEM_NO_CLR_FIRST, 0}},
 };
@@ -453,6 +460,7 @@ static int cmpt_c_smem_layout_init(struct rt_smem_region_lk_fmt tbl[], unsigned 
 		case SMEM_USER_RAW_MD_CONSYS:
 		case SMEM_USER_MD_NVRAM_CACHE: /* go through */
 		case SMEM_USER_RAW_USIP:
+		case SMEM_USER_MD_POST_DUMP:
 		case SMEM_USER_RAW_UDC_DESCTAB:
 			offset = 0;
 			size = 0;
@@ -667,8 +675,10 @@ static int map_phy_to_kernel(struct rt_smem_region_lk_fmt *tbl, u32 num)
 			state = 1;
 		} else {
 			if (tbl[i].inf.flags & SMEM_ATTR_NO_MAP) {
-				ret = map_and_update_tbl(tbl, start_idx, i - 1, start_addr, size);
 				state = 0;
+				if (size == 0)
+					continue;
+				ret = map_and_update_tbl(tbl, start_idx, i - 1, start_addr, size);
 				if (ret < 0)
 					return -1;
 			} else

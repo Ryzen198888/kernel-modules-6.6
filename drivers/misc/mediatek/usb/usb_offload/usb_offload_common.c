@@ -183,6 +183,22 @@ static union xhci_trb *xhci_mtk_dma_to_trb(struct xhci_ring *ring,
 	struct xhci_segment **segment, dma_addr_t phy);
 static void fake_sram_pwr_ctrl(bool power);
 
+
+void usb_offload_lp_mode(bool start)
+{
+	if (!uodev->idle_lowpwr || uodev->enable_idle_lowpwr == start)
+		return;
+
+	if (start)
+		ssusb_offload_set_power_state(uodev->ssusb_offload_notify,
+			MTU3_STATE_OFFLOAD_IDLE);
+	else
+		ssusb_offload_set_power_state(uodev->ssusb_offload_notify,
+			 MTU3_STATE_POWER_ON);
+
+	uodev->enable_idle_lowpwr = start;
+}
+
 static void memory_cleanup(void)
 {
 	USB_OFFLOAD_MEM_DBG("++\n");
@@ -199,6 +215,8 @@ static void memory_cleanup(void)
 		fake_sram_pwr_ctrl(false);
 		rsv_region = 0;
 	}
+
+	usb_offload_lp_mode(false);
 
 	USB_OFFLOAD_MEM_DBG("is_vcore_hold:%d\n", is_vcore_hold);
 	if (is_vcore_hold) {
@@ -710,7 +728,6 @@ static void uaudio_disconnect_cb(struct snd_usb_audio *chip)
 	int ret;
 	struct usb_audio_dev *dev;
 	int card_num = chip->card->number;
-	struct usb_audio_stream_msg msg = {0};
 
 	USB_OFFLOAD_INFO("for card# %d\n", card_num);
 
@@ -725,14 +742,15 @@ static void uaudio_disconnect_cb(struct snd_usb_audio *chip)
 	/* clean up */
 	if (!dev->udev) {
 		USB_OFFLOAD_INFO("no clean up required\n");
+		mutex_unlock(&uodev->dev_lock);
+		ret = send_disconnect_ipi_msg_to_adsp();
+		USB_OFFLOAD_INFO("send_disconnect_ipi_msg_to_adsp msg, ret: %d\n", ret);
+		mutex_lock(&uodev->dev_lock);
 		goto done;
 	}
 
 	if (atomic_read(&dev->in_use)) {
 		mutex_unlock(&uodev->dev_lock);
-
-		msg.status = USB_AUDIO_STREAM_REQ_STOP;
-		msg.status_valid = 1;
 
 		/* write to audio ipi*/
 		ret = send_disconnect_ipi_msg_to_adsp();
@@ -2638,7 +2656,6 @@ static int check_is_multiple_ep(struct usb_host_config *config)
 int usb_offload_cleanup(void)
 {
 	int ret = 0;
-	struct usb_audio_stream_msg msg = {0};
 	unsigned int card_num = uodev->card_num;
 
 	USB_OFFLOAD_INFO("%d\n", __LINE__);
@@ -2648,9 +2665,6 @@ int usb_offload_cleanup(void)
 	uodev->adsp_inited = false;
 	uodev->opened = false;
 	uodev->speed = USB_SPEED_UNKNOWN;
-
-	msg.status = USB_AUDIO_STREAM_REQ_STOP;
-	msg.status_valid = 1;
 
 	/* write to audio ipi*/
 	ret = send_disconnect_ipi_msg_to_adsp();
@@ -2971,9 +2985,15 @@ static long usb_offload_ioctl(struct file *fp,
 		}
 
 		if (uodev->is_streaming) {
+			/* enter mp3 non-offload low power mode */
+			usb_offload_lp_mode(true);
+
 			mtk_clk_notify(NULL, NULL, NULL, 1, 1, 0, CLK_EVT_BYPASS_PLL);
 			USB_OFFLOAD_MEM_DBG("CLK_EVT_BYPASS_PLL 1 suspend\n");
 		} else {
+			/* leave mp3 non-offload low power mode */
+			usb_offload_lp_mode(false);
+
 			mtk_clk_notify(NULL, NULL, NULL, 0, 1, 0, CLK_EVT_BYPASS_PLL);
 			USB_OFFLOAD_MEM_DBG("CLK_EVT_BYPASS_PLL 0 suspend\n");
 		}
@@ -3097,6 +3117,7 @@ static int usb_offload_probe(struct platform_device *pdev)
 	uodev->smc_resume = uodev->smc_ctrl ? OFFLOAD_SMC_AUD_RESUME : -1;
 	uodev->adv_lowpwr_dl_only =
 		of_property_read_bool(pdev->dev.of_node, "adv-lowpower-dl-only");
+	uodev->idle_lowpwr = of_property_read_bool(pdev->dev.of_node, "idle-lowpwr");
 
 	uodev->is_streaming = false;
 	uodev->tx_streaming = false;

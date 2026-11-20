@@ -77,4 +77,12 @@ extern void mtk_cooler_sysrst_exit(void);
 extern int mtk_cooler_sysrst_init(void);
 extern int mtk_cooler_VR_FPS_init(void);
 extern void mtk_cooler_VR_FPS_exit(void);
+//+ [S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC;]
+extern void mtkts_mainboard_init(void);
+extern int mtkts_mainboard_exit(void);
+extern void mtkts_flash_init(void);
+extern int mtkts_flash_exit(void);
+extern void mtkts_charger_init(void);
+extern int mtkts_charger_exit(void);
+//- [S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC;]
 #endif

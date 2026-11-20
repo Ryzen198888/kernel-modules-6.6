@@ -114,6 +114,9 @@ struct port_t {
 	unsigned int tx_pkg_cnt;
 	port_skb_handler skb_handler;
 	spinlock_t flag_lock;
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+	int md_state_changed;
+#endif
 };
 /****************************************************************************/
 /* API Region called by ccci port object */

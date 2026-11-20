@@ -72,7 +72,6 @@ void cmdq_helper_set_fp(struct cmdq_util_helper_fp *cust_cmdq_util);
 #define CMDQ_CPR_MML0_PQ0_ADDRH		0x800D
 #define CMDQ_CPR_MML0_PQ1_ADDR		0x800E
 #define CMDQ_CPR_MML0_PQ1_ADDRH		0x800F
-#define CMDQ_CPR_MML_TRIG		0x8010
 #define CMDQ_CPR64			0x4e0
 
 #define CMDQ_CPR_TO_CPR64(cpr)		(((cpr - CMDQ_CPR_STRAT_ID) >> 1) + \
@@ -349,11 +348,6 @@ struct cmdq_poll_reuse {
 	struct cmdq_reuse jump_to_begin;
 	struct cmdq_reuse jump_to_end;
 	struct cmdq_reuse sleep_jump_to_end;
-};
-
-struct hwmbox_group {
-	u16 num;
-	u16 hwmbox_id[32];
 };
 
 #if IS_ENABLED(CONFIG_VIRTIO_CMDQ)
@@ -663,15 +657,7 @@ u32 *cmdq_pkt_get_perf_ret(struct cmdq_pkt *pkt);
  */
 int cmdq_pkt_wfe(struct cmdq_pkt *pkt, u16 event);
 
-int cmdq_pkt_wfe_timeout(struct cmdq_pkt *pkt, u16 event, u16 reg_gpr, u32 aux_timeout_cycles);
-
 int cmdq_pkt_wait_no_clear(struct cmdq_pkt *pkt, u16 event);
-
-int cmdq_pkt_aux_wtd_toggle(struct cmdq_pkt *pkt);
-
-int cmdq_pkt_aux_wtd_enable(struct cmdq_pkt *pkt);
-
-int cmdq_pkt_aux_wtd_reset(struct cmdq_pkt *pkt);
 
 int cmdq_pkt_acquire_event(struct cmdq_pkt *pkt, u16 event);
 
@@ -695,31 +681,6 @@ s32 cmdq_pkt_finalize(struct cmdq_pkt *pkt);
 s32 cmdq_pkt_refinalize(struct cmdq_pkt *pkt);
 
 s32 cmdq_pkt_finalize_loop(struct cmdq_pkt *pkt);
-
-#if IS_ENABLED(CONFIG_MTK_CMDQ_HOST_VM)
-s32 cmdq_pkt_set_thread_mpu_mask(struct cmdq_pkt *pkt,
-	u32 thread_id, u32 mpu_mask);
-s32 cmdq_pkt_set_domain_epu_mask(struct cmdq_pkt *pkt,
-	u32 domain, u32 epu_mask);
-#endif
-
-s32 cmdq_pkt_hwmbox_req(struct cmdq_pkt *pkt, u16 hwmbox_id, u32 payload);
-
-s32 cmdq_pkt_hwmbox_clear_req(struct cmdq_pkt *pkt, u16 hwmbox_id);
-
-s32 cmdq_pkt_hwmbox_wait_req(struct cmdq_pkt *pkt, struct hwmbox_group *mboxes);
-
-s32 cmdq_pkt_hwmbox_wait_clear_req(struct cmdq_pkt *pkt, struct hwmbox_group *mboxes);
-
-s32 cmdq_pkt_hwmbox_query(struct cmdq_pkt *pkt, u16 hwmbox_id, u16 reg_spr);
-
-s32 cmdq_pkt_hwmbox_ack(struct cmdq_pkt *pkt, u16 hwmbox_id);
-
-s32 cmdq_pkt_hwmbox_clear_ack(struct cmdq_pkt *pkt, u16 hwmbox_id);
-
-s32 cmdq_pkt_hwmbox_wait_ack(struct cmdq_pkt *pkt, u16 hwmbox_id);
-
-s32 cmdq_pkt_hwmbox_wait_and_clear_ack(struct cmdq_pkt *pkt, u16 hwmbox_id);
 
 /**
  * cmdq_pkt_flush_async() - trigger CMDQ to asynchronously execute the CMDQ

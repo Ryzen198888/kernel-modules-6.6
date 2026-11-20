@@ -81,7 +81,7 @@
 
 #include <soc/mediatek/mmqos.h>
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 #include "mtk_drm_auto/mtk_drm_ddp_comp_auto.h"
 #include "mtk_drm_auto/mtk_drm_crtc_auto.h"
 #endif
@@ -356,36 +356,6 @@ static unsigned int dual_comp_blender_map_mt6991(unsigned int comp_id)
 	unsigned int ret = 0;
 
 	switch (comp_id) {
-	case DDP_COMPONENT_OVL_EXDMA3:
-		ret = DDP_COMPONENT_OVL0_BLENDER3;
-		break;
-	case DDP_COMPONENT_OVL_EXDMA4:
-		ret = DDP_COMPONENT_OVL0_BLENDER4;
-		break;
-	case DDP_COMPONENT_OVL_EXDMA5:
-		ret = DDP_COMPONENT_OVL0_BLENDER5;
-		break;
-	case DDP_COMPONENT_OVL_EXDMA6:
-		ret = DDP_COMPONENT_OVL0_BLENDER6;
-		break;
-	case DDP_COMPONENT_OVL_EXDMA7:
-		ret = DDP_COMPONENT_OVL0_BLENDER7;
-		break;
-	case DDP_COMPONENT_OVL_EXDMA8:
-		ret = DDP_COMPONENT_OVL0_BLENDER8;
-		break;
-	case DDP_COMPONENT_OVL_EXDMA9:
-		ret = DDP_COMPONENT_OVL0_BLENDER9;
-		break;
-	case DDP_COMPONENT_OVL1_EXDMA3:
-		ret = DDP_COMPONENT_OVL1_BLENDER0;
-		break;
-	case DDP_COMPONENT_OVL1_EXDMA4:
-		ret = DDP_COMPONENT_OVL1_BLENDER1;
-		break;
-	case DDP_COMPONENT_OVL1_EXDMA5:
-		ret = DDP_COMPONENT_OVL1_BLENDER2;
-		break;
 	case DDP_COMPONENT_OVL1_EXDMA6:
 		ret = DDP_COMPONENT_OVL1_BLENDER5;
 		break;
@@ -405,11 +375,25 @@ static unsigned int dual_comp_blender_map_mt6991(unsigned int comp_id)
 	return ret;
 }
 
+bool mtk_drm_crtc_check_dual_exdma(struct mtk_drm_crtc *mtk_crtc,
+	struct mtk_plane_state *plane_state)
+{
+	if (mtk_crtc->path_data->is_exdma_dual_layer)
+		if (plane_state->comp_state.dual_comp_id &&
+			plane_state->comp_state.dual_blender_comp_id)
+			return true;
+		else
+			return false;
+	else
+		return false;
+}
+
 static void mtk_drm_crtc_init_bind_comp(struct mtk_drm_crtc *mtk_crtc)
 {
 	unsigned int i, j;
 	struct mtk_ddp_comp *comp;
 	struct mtk_ddp_comp *next_comp;
+	struct mtk_ddp_comp *pre_comp;
 	struct drm_crtc *crtc = &mtk_crtc->base;
 
 	DDPINFO("%s crtc %d +\n", __func__, drm_crtc_index(&mtk_crtc->base));
@@ -425,19 +409,35 @@ static void mtk_drm_crtc_init_bind_comp(struct mtk_drm_crtc *mtk_crtc)
 				mtk_dump_comp_str(comp));
 		}
 
-		if (next_comp &&
-		    (mtk_ddp_comp_get_type(comp->id) == MTK_OVL_EXDMA) &&
-		    (mtk_ddp_comp_get_type(next_comp->id) == MTK_OVL_BLENDER)) {
-			comp->bind_comp = next_comp;
-			DDPINFO("%s, %s blender comp %s\n",
-				__func__,
-				mtk_dump_comp_str(comp),
-				mtk_dump_comp_str(next_comp));
-			if (!mtk_crtc->first_blender) {
-				mtk_crtc->first_blender = next_comp;
-				DDPINFO("%s, find first blender %s\n",
+
+		if (pre_comp && (mtk_ddp_comp_get_type(pre_comp->id) == MTK_OVL_EXDMA)) {
+			if (mtk_ddp_comp_get_type(next_comp->id) == MTK_OVL_BLENDER) {
+				pre_comp->bind_comp = next_comp;
+				DDPINFO("%s, pre_comp %s blender comp %s\n",
 					__func__,
+					mtk_dump_comp_str(pre_comp),
 					mtk_dump_comp_str(next_comp));
+			}
+				pre_comp = NULL;
+		}
+
+		if (next_comp && (mtk_ddp_comp_get_type(comp->id) == MTK_OVL_EXDMA)) {
+			if (mtk_ddp_comp_get_type(next_comp->id) == MTK_OVL_BLENDER) {
+				comp->bind_comp = next_comp;
+				DDPINFO("%s, %s blender comp %s\n",
+					__func__,
+					mtk_dump_comp_str(comp),
+					mtk_dump_comp_str(next_comp));
+				if (!mtk_crtc->first_blender) {
+					mtk_crtc->first_blender = next_comp;
+					DDPINFO("%s, find first blender %s\n",
+						__func__,
+						mtk_dump_comp_str(next_comp));
+				}
+			} else {
+				pre_comp = comp;
+				comp->bind_comp = NULL;
+				DDPINFO("Remove no use bind blender\n");
 			}
 		}
 	}
@@ -455,15 +455,71 @@ static void mtk_drm_crtc_init_bind_comp(struct mtk_drm_crtc *mtk_crtc)
 	DDPINFO("%s crtc %d -\n", __func__, drm_crtc_index(&mtk_crtc->base));
 }
 
+void mtk_drm_crtc_rsz_exdma_ovl_path(struct mtk_drm_crtc *mtk_crtc,
+	struct mtk_ddp_comp *comp, unsigned int blender_id,
+	struct cmdq_pkt *cmdq_handle, bool reset_flag, bool rpo_flag)
+{
+	unsigned int addr = 0;
+	unsigned int addr_rsz = 0;
+	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
+	int value = 0;
+	int value_rsz = 0;
+	resource_size_t config_regs_pa = 0;
+	enum mtk_ddp_comp_id next_blender = blender_id;
+	int crtc_id = drm_crtc_index(&mtk_crtc->base);
+
+	if (priv->data->mmsys_id == MMSYS_MT6991) {
+		if (rpo_flag)
+			value = mtk_ddp_exdma_mout_MT6991(comp->id, DDP_COMPONENT_OVL0_MDP_RSZ0, &addr);
+		else
+			value = mtk_ddp_exdma_mout_MT6991(comp->id, DDP_COMPONENT_OVL0_EXDMA_OUT_CB3, &addr);
+	}
+
+	if (comp->id < DDP_COMPONENT_OVL1_EXDMA0)
+		config_regs_pa = mtk_crtc->ovlsys0_regs_pa;
+	else
+		config_regs_pa = mtk_crtc->ovlsys1_regs_pa;
+
+	if (value >= 0 && config_regs_pa > 0)
+		if (reset_flag)
+			cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+				config_regs_pa + addr, 0, ~0);
+		else
+			cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+				config_regs_pa + addr, value, ~0);
+
+	if (priv->data->mmsys_id == MMSYS_MT6991) {
+		value = mtk_ddp_exdma_mout_MT6991(DDP_COMPONENT_OVL0_MDP_RSZ0, next_blender, &addr);
+		value_rsz = mtk_ddp_exdma_mout_MT6991(DDP_COMPONENT_OVL0_RSZ_IN_CB1, next_blender, &addr_rsz);
+	}
+
+	if (value >= 0 && config_regs_pa > 0) {
+		if (reset_flag) {
+			cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+				config_regs_pa + addr, 0, ~0);
+			cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+				config_regs_pa + addr_rsz, 0, ~0);
+		} else {
+			if (rpo_flag)
+				cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+					config_regs_pa + addr, value, ~0);
+			else
+				cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+					config_regs_pa + addr_rsz, value_rsz, ~0);
+		}
+	}
+}
+
+
 void mtk_drm_crtc_exdma_ovl_path(struct mtk_drm_crtc *mtk_crtc,
-	struct mtk_ddp_comp *comp, unsigned int plane_index, struct cmdq_pkt *cmdq_handle)
+	struct mtk_ddp_comp *comp, unsigned int blender_id,
+	struct cmdq_pkt *cmdq_handle, bool reset_flag, bool rpo_flag)
 {
 	unsigned int addr = 0;
 	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
 	int value = 0;
 	resource_size_t config_regs_pa = 0;
-	enum mtk_ddp_comp_id next_blender = DDP_COMPONENT_OVL0_BLENDER0;
-	struct mtk_ddp_comp *blender_comp;
+	enum mtk_ddp_comp_id next_blender = blender_id;
 	int crtc_id = drm_crtc_index(&mtk_crtc->base);
 
 	/* exdma to blender */
@@ -473,49 +529,172 @@ void mtk_drm_crtc_exdma_ovl_path(struct mtk_drm_crtc *mtk_crtc,
 	}
 
 	if (priv->data->mmsys_id == MMSYS_MT6991) {
+		if (comp->id == DDP_COMPONENT_OVL_EXDMA2 || comp->id == DDP_COMPONENT_OVL1_EXDMA2) {
+			mtk_drm_crtc_rsz_exdma_ovl_path(mtk_crtc, comp, blender_id, cmdq_handle, reset_flag, rpo_flag);
+		} else {
+			value = mtk_ddp_exdma_mout_MT6991(comp->id, next_blender, &addr);
+			if (comp->id < DDP_COMPONENT_OVL1_EXDMA0)
+				config_regs_pa = mtk_crtc->ovlsys0_regs_pa;
+			else
+				config_regs_pa = mtk_crtc->ovlsys1_regs_pa;
 
-		if (crtc_id == 0)
-#if IS_ENABLED(CONFIG_MTK_LCM_DUAL_PORT_SUPPORT)
-			next_blender = dual_comp_blender_map_mt6991(comp->id);
+#ifndef DRM_CMDQ_DISABLE
+			if (value >= 0 && config_regs_pa > 0)
+				if (reset_flag)
+					cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+						config_regs_pa + addr, 0, ~0);
+				else
+					cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+						config_regs_pa + addr, value, ~0);
 #else
-			next_blender = DDP_COMPONENT_OVL0_BLENDER1 + plane_index;
+			if (value >= 0 && config_regs_pa > 0) {
+				if(!reset_flag)
+					reg = readl_relaxed(config_regs_pa + addr) | (unsigned int)value;
+				else
+					reg = 0;
+				writel_relaxed(reg, config_regs_pa + addr);
+			}
 #endif
-		else if (crtc_id == 1)
-			next_blender = dual_comp_blender_map_mt6991(comp->id);
-		else if (crtc_id == 2)
-			next_blender = dual_comp_blender_map_mt6991(comp->id);
-		else if (crtc_id == 3)
-			next_blender = DDP_COMPONENT_OVL1_BLENDER3 + plane_index;
+		}
+	}
 
-		value = mtk_ddp_exdma_mout_MT6991(comp->id, next_blender, &addr);
-		if (comp->id < DDP_COMPONENT_OVL1_EXDMA0)
+	if(!reset_flag) {
+		mtk_disp_mutex_add_comp_with_cmdq(mtk_crtc, comp->id,
+				mtk_crtc_is_frame_trigger_mode(&mtk_crtc->base), cmdq_handle, 0);
+	} else {
+		mtk_disp_mutex_remove_comp_with_cmdq(mtk_crtc, comp->id,
+				cmdq_handle, 0);
+	}
+}
+
+void mtk_drm_crtc_blender_ovl_path(struct mtk_drm_crtc *mtk_crtc,
+	struct mtk_ddp_comp *comp, struct cmdq_pkt *cmdq_handle, bool reset_flag)
+{
+	unsigned int addr = 0;
+	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
+	int value = 0;
+	resource_size_t config_regs_pa = 0;
+	int crtc_id = drm_crtc_index(&mtk_crtc->base);
+	enum mtk_ddp_comp_id out_proc = 0;
+	bool is_next_bld = false;
+
+	DDPDBG("%s, comp:%s, reset_flag:%d\n",
+		__func__, mtk_dump_comp_str_id(comp->id), reset_flag);
+
+	/* exdma to blender */
+	if (mtk_ddp_comp_get_type(comp->id) != MTK_OVL_BLENDER) {
+		DDPMSG("%s, not config exdma %d\n", __func__, comp->id);
+		return;
+	}
+
+	/* to out_proc */
+	if (priv->data->mmsys_id == MMSYS_MT6991) {
+		if (crtc_id == 0)
+			out_proc = DDP_COMPONENT_OVL0_OUTPROC0;
+		else if  (crtc_id == 1)
+			out_proc = DDP_COMPONENT_OVL1_OUTPROC3;
+		else if  (crtc_id == 2)
+			out_proc = DDP_COMPONENT_OVL1_OUTPROC3;
+		else if  (crtc_id == 3)
+			out_proc = DDP_COMPONENT_OVL1_OUTPROC4;
+		else
+			out_proc = DDP_COMPONENT_OVL0_OUTPROC0;
+
+		if (comp->id < DDP_COMPONENT_OVL1_BLENDER0)
 			config_regs_pa = mtk_crtc->ovlsys0_regs_pa;
 		else
 			config_regs_pa = mtk_crtc->ovlsys1_regs_pa;
 
-		DDPINFO("%s comp_id %d, plane %d, next_b %d\n", __func__,comp->id,
-			plane_index, next_blender);
+		value = mtk_ddp_exdma_mout_MT6991(comp->id, out_proc, &addr);
+	}
+
+
+
+	if(!mtk_crtc->last_blender) {
+		DDPINFO("%s mtk_crtc->last_blender is null\n", __func__);
+		mtk_crtc->last_blender = comp;
+		/*For dual pipe boot to HS*/
+		if (mtk_crtc->path_data->is_exdma_dual_layer)
+			is_next_bld = true;
 	}
 
 #ifndef DRM_CMDQ_DISABLE
-	if (value >= 0 && config_regs_pa > 0)
-		cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base, config_regs_pa + addr,
-						value, value);
+		if (value >= 0 && config_regs_pa > 0) {
+			if (mtk_crtc->last_blender && mtk_crtc->last_blender->id == comp->id
+				&& !reset_flag && !is_next_bld)
+				cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+							config_regs_pa + addr, value, ~0);
+			else
+				cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+							config_regs_pa + addr, 0, ~0);
+		}
 #else
-	if (value >= 0 && config_regs_pa > 0) {
-		reg = readl_relaxed(config_regs_pa + addr) | (unsigned int)value;
-		writel_relaxed(reg, config_regs_pa + addr);
-	}
+		if (value >= 0 && config_regs_pa > 0) {
+			if (mtk_crtc->last_blender->id == comp->id && !reset_flag)
+				reg = readl_relaxed(config_regs_pa + addr) | (unsigned int)value;
+			else
+				reg = 0;
+			writel_relaxed(reg, config_regs_pa + addr);
+		}
 #endif
 
-	/* blender connect config */
-	blender_comp = priv->ddp_comp[next_blender];
-	comp->bind_comp = blender_comp;
+	if(!reset_flag)
+		mtk_disp_mutex_add_comp_with_cmdq(mtk_crtc, comp->id,
+				mtk_crtc_is_frame_trigger_mode(&mtk_crtc->base), cmdq_handle, 0);
+	else {
+		int keep_layer = false;
+		mtk_disp_mutex_remove_comp_with_cmdq(mtk_crtc, comp->id,
+				cmdq_handle, 0);
+		mtk_ddp_comp_io_cmd(comp, cmdq_handle,
+				OVL_ALL_LAYER_OFF, &keep_layer);
+	}
+}
 
-	mtk_disp_mutex_add_comp_with_cmdq(mtk_crtc, comp->id,
-				false, cmdq_handle, 0);
+void mtk_drm_crtc_check_blender_connect(struct mtk_drm_crtc *mtk_crtc,
+	struct cmdq_pkt *cmdq_handle, struct mtk_plane_state *plane_state, int plane_id)
+{
+	struct mtk_ddp_comp *comp;
+	struct mtk_ddp_comp *r_comp;
+	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
+	/* connect blender path */
 
-	mtk_crtc->last_blender = blender_comp;
+	if (plane_state && plane_state->comp_state.blender_comp_id != 0)
+		comp = priv->ddp_comp[plane_state->comp_state.blender_comp_id];
+	else {
+		if (plane_id == 0 && mtk_crtc->last_blender == mtk_crtc->first_blender) {
+			comp = mtk_crtc->first_blender;
+			DDPINFO("none plane to connect default blender\n");
+		} else
+			return;
+	}
+
+	if(!mtk_crtc->last_blender) {
+		DDPMSG("mtk_crtc->last_blender is null\n");
+		mtk_crtc->last_blender = comp;
+	}
+
+	if (comp && comp->funcs && comp->funcs->connect) {
+		if (mtk_crtc->last_blender->id == comp->id)
+			comp->funcs->connect(comp, cmdq_handle, comp->id, 0);
+		else
+			comp->funcs->connect(comp, cmdq_handle, comp->id, comp->id);
+	}
+
+	mtk_drm_crtc_blender_ovl_path(mtk_crtc, comp, cmdq_handle, false);
+
+	//right pipe
+	if (mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state)) {
+		r_comp = priv->ddp_comp[plane_state->comp_state.dual_blender_comp_id];
+
+		if (r_comp && r_comp->funcs && r_comp->funcs->connect) {
+			if (mtk_crtc->last_blender->id == r_comp->id)
+				r_comp->funcs->connect(r_comp, cmdq_handle, r_comp->id, 0);
+			else
+				r_comp->funcs->connect(r_comp, cmdq_handle, r_comp->id, r_comp->id);
+		}
+
+		mtk_drm_crtc_blender_ovl_path(mtk_crtc, r_comp, cmdq_handle, false);
+	}
 }
 
 void mtk_drm_crtc_exdma_ovl_path_out(struct mtk_drm_crtc *mtk_crtc,
@@ -607,56 +786,133 @@ void mtk_drm_crtc_exdma_ovl_path_out(struct mtk_drm_crtc *mtk_crtc,
 	}
 #endif
 
-	/* to out_comp */
-	if (priv->data->mmsys_id == MMSYS_MT6991) {
-		value = mtk_ddp_exdma_mout_MT6991(out_proc, out_comp, &addr);
-		if (last_blender->id < DDP_COMPONENT_OVL1_BLENDER0)
-			config_regs_pa = mtk_crtc->ovlsys0_regs_pa;
-		else
-			config_regs_pa = mtk_crtc->ovlsys1_regs_pa;
-	}
-
-#ifndef DRM_CMDQ_DISABLE
-	if (value >= 0 && config_regs_pa > 0)
-		cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
-					config_regs_pa + addr, value, value);
-#else
-	if (value >= 0 && config_regs_pa > 0) {
-		reg = readl_relaxed(config_regs_pa + addr) | (unsigned int)value;
-		writel_relaxed(reg, config_regs_pa + addr);
-	}
-#endif
-
-	mtk_crtc->last_blender = NULL;
 }
 
 void mtk_drm_crtc_exdma_path_setting_reset_without_cmdq(struct mtk_drm_crtc *mtk_crtc)
 {
 	unsigned int addr_begin = 0, addr_end = 0, offset = 0, i = 0;
 	int crtc_id = drm_crtc_index(&mtk_crtc->base);
+	struct mtk_disp_mutex *mutex = NULL;
+	struct mtk_ddp *ddp = NULL;
+	unsigned int mask = 0, reg = 0;
+	void __iomem *ovl_mutex_regs = 0;
+
+	struct mtk_ddp_comp *first_blender;
+	enum mtk_ddp_comp_id out_proc;
+	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
+	unsigned int addr = 0;
+	int value = 0;
+
+	if (mtk_crtc->first_blender)
+		DDPINFO("reset path first: %d\n",mtk_crtc->first_blender->id);
+
+	mutex = mtk_crtc->mutex[0];
+	ddp = container_of(mutex, struct mtk_ddp, mutex[mutex->id]);
+	offset =  DISP_REG_MUTEX_MOD(0, ddp->data, mutex->id);
+
+	if (crtc_id == 0) {
+		if (ddp->ovlsys0_regs)
+			ovl_mutex_regs = ddp->ovlsys0_regs + offset;
+		//clear exdma and blender mutex bit
+		/**
+		 * cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+		 *				ovl0_mutex_regs_pa + DISP_REG_MUTEX_MOD(0, ddp->data, mutex->id),
+		 *				0, 0xfffff);
+		 */
+		mask = 0xfffff;
+
+		reg = readl_relaxed(ovl_mutex_regs) & (unsigned int)(~mask);
+		writel_relaxed(reg, ovl_mutex_regs);
+	} else if (crtc_id == 1) {
+		if (ddp->ovlsys1_regs)
+			ovl_mutex_regs = ddp->ovlsys1_regs + offset;
+		mask = 0x783C0;
+
+		reg = readl_relaxed(ovl_mutex_regs) & (unsigned int)(~mask);
+		writel_relaxed(reg, ovl_mutex_regs);
+	} else if (crtc_id == 2) {
+		if (ddp->ovlsys1_regs)
+			ovl_mutex_regs = ddp->ovlsys1_regs + offset;
+		mask = 0x783C0;
+
+		reg = readl_relaxed(ovl_mutex_regs) & (unsigned int)(~mask);
+		writel_relaxed(reg, ovl_mutex_regs);
+	} else if (crtc_id == 3) {
+	}
 
 	mtk_ddp_exdma_mout_reset_MT6991(MTK_OVL_EXDMA, &offset, &addr_begin,
 		&addr_end, crtc_id);
 
-		for (i = addr_begin; i <= addr_end; i = i + offset) {
-			if (crtc_id == 0) {
-				if (mtk_crtc->crtc_blank)
-					if (i == mtk_crtc->tui_ovl_stat.cb_reg)
-						continue;
-				if (mtk_drm_dal_enable() && i == 0xE98)
+	for (i = addr_begin; i <= addr_end; i = i + offset) {
+		if (crtc_id == 0) {
+			if (mtk_crtc->crtc_blank)
+				if (i == mtk_crtc->tui_ovl_stat.cb_reg)
 					continue;
-				writel_relaxed(0, mtk_crtc->ovlsys0_regs + i);
-#if IS_ENABLED(CONFIG_MTK_LCM_DUAL_PORT_SUPPORT)
-				writel_relaxed(0, mtk_crtc->ovlsys1_regs + i);
-#endif
-			} else if (crtc_id == 1) {
-				writel_relaxed(0, mtk_crtc->ovlsys1_regs + i);
-			} else if (crtc_id == 2) {
-				writel_relaxed(0, mtk_crtc->ovlsys1_regs + i);
-			} else if (crtc_id == 3) {
-				writel_relaxed(0, mtk_crtc->ovlsys1_regs + i);
-			}
+			if (mtk_drm_dal_enable() && i == 0xE98 &&
+				!mtk_crtc->path_data->is_exdma_dual_layer)
+				continue;
+			writel_relaxed(0, mtk_crtc->ovlsys0_regs + i);
+		} else if (crtc_id == 1) {
+			writel_relaxed(0, mtk_crtc->ovlsys1_regs + i);
+		} else if (crtc_id == 2) {
+			writel_relaxed(0, mtk_crtc->ovlsys1_regs + i);
+		} else if (crtc_id == 3) {
+			writel_relaxed(0, mtk_crtc->ovlsys1_regs + i);
 		}
+	}
+
+	mtk_ddp_exdma_mout_reset_MT6991(MTK_OVL_BLENDER, &offset, &addr_begin,
+		&addr_end, crtc_id);
+
+	for (i = addr_begin; i <= addr_end; i = i + offset) {
+		if (crtc_id == 0) {
+			if (mtk_crtc->crtc_blank)
+				if (i == mtk_crtc->tui_ovl_stat.cb_reg)
+					continue;
+			writel_relaxed(0, mtk_crtc->ovlsys0_regs + i);
+		} else if (crtc_id == 1) {
+			writel_relaxed(0, mtk_crtc->ovlsys1_regs + i);
+		} else if (crtc_id == 2) {
+			writel_relaxed(0, mtk_crtc->ovlsys1_regs + i);
+		} else if (crtc_id == 3) {
+			writel_relaxed(0, mtk_crtc->ovlsys1_regs + i);
+		}
+	}
+
+	if (crtc_id == 0) {
+		mtk_ddp_exdma_mout_reset_MT6991(MTK_DISP_MDP_RSZ, &offset, &addr_begin,
+			&addr_end, crtc_id);
+
+		for (i = addr_begin; i <= addr_end; i = i + offset)
+			writel_relaxed(0, mtk_crtc->ovlsys0_regs + i);
+	}
+
+	out_proc = DDP_COMPONENT_OVL0_OUTPROC_OUT_CB6;
+	first_blender = mtk_crtc->first_blender;
+
+	if (priv->data->mmsys_id == MMSYS_MT6991) {
+		if (crtc_id == 0)
+			out_proc = DDP_COMPONENT_OVL0_OUTPROC0;
+		else if  (crtc_id == 1)
+			out_proc = DDP_COMPONENT_OVL1_OUTPROC3;
+		else if  (crtc_id == 2)
+			out_proc = DDP_COMPONENT_OVL1_OUTPROC3;
+		else if  (crtc_id == 3)
+			out_proc = DDP_COMPONENT_OVL1_OUTPROC4;
+		else
+			out_proc = DDP_COMPONENT_OVL0_OUTPROC0;
+	}
+
+	mtk_disp_mutex_add_comp(mutex, first_blender->id);
+	value = mtk_ddp_exdma_mout_MT6991(first_blender->id, out_proc, &addr);
+	reg = readl_relaxed(mtk_crtc->ovlsys0_regs + addr) | (unsigned int)value;
+	writel_relaxed(reg, mtk_crtc->ovlsys0_regs + addr);
+	if (first_blender && first_blender->funcs && first_blender->funcs->connect) {
+		first_blender->funcs->connect(first_blender, NULL, first_blender->id, out_proc);
+		first_blender->blender_hold = true;
+	}
+
+	mtk_crtc->last_blender = NULL;
 }
 
 void mtk_drm_crtc_exdma_path_setting_reset(struct mtk_drm_crtc *mtk_crtc,
@@ -691,14 +947,6 @@ void mtk_drm_crtc_exdma_path_setting_reset(struct mtk_drm_crtc *mtk_crtc,
 		cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
 					ovl0_mutex_regs_pa + DISP_REG_MUTEX_MOD(0, ddp->data, mutex->id),
 					0, mask);
-#if IS_ENABLED(CONFIG_MTK_LCM_DUAL_PORT_SUPPORT)
-		if (ddp->ovlsys1_regs)
-			ovl1_mutex_regs_pa = ddp->ovlsys1_regs_pa;
-
-		cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
-						ovl1_mutex_regs_pa + DISP_REG_MUTEX_MOD(0, ddp->data, mutex->id),
-						0, mask);
-#endif
 	} else if (crtc_id == 1) {
 		if (ddp->ovlsys1_regs)
 			ovl1_mutex_regs_pa = ddp->ovlsys1_regs_pa;
@@ -728,26 +976,26 @@ void mtk_drm_crtc_exdma_path_setting_reset(struct mtk_drm_crtc *mtk_crtc,
 	mtk_ddp_exdma_mout_reset_MT6991(MTK_OVL_EXDMA, &offset, &addr_begin,
 		&addr_end, crtc_id);
 
-		for (i = addr_begin; i <= addr_end; i = i + offset) {
-			if (crtc_id == 0) {
-				if (mtk_crtc->crtc_blank)
-					if (i == mtk_crtc->tui_ovl_stat.cb_reg)
-						continue;
-				if (mtk_drm_dal_enable() && i == 0xE98)
+	for (i = addr_begin; i <= addr_end; i = i + offset) {
+		if (crtc_id == 0) {
+			if (mtk_crtc->crtc_blank)
+				if (i == mtk_crtc->tui_ovl_stat.cb_reg)
 					continue;
-				cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
-							mtk_crtc->ovlsys0_regs_pa + i, 0, ~0);
-			} else if (crtc_id == 1) {
-				cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
-							mtk_crtc->ovlsys1_regs_pa + i, 0, ~0);
-			} else if (crtc_id == 2) {
-				cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
-							mtk_crtc->ovlsys1_regs_pa + i, 0, ~0);
-			} else if (crtc_id == 3) {
-				cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
-							mtk_crtc->ovlsys1_regs_pa + i, 0, ~0);
-			}
+			if (mtk_drm_dal_enable() && i == 0xE98)
+				continue;
+			cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+						mtk_crtc->ovlsys0_regs_pa + i, 0, ~0);
+		} else if (crtc_id == 1) {
+			cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+						mtk_crtc->ovlsys1_regs_pa + i, 0, ~0);
+		} else if (crtc_id == 2) {
+			cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+						mtk_crtc->ovlsys1_regs_pa + i, 0, ~0);
+		} else if (crtc_id == 3) {
+			cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
+						mtk_crtc->ovlsys1_regs_pa + i, 0, ~0);
 		}
+	}
 }
 
 static int mtk_drm_wait_blank(struct mtk_drm_crtc *mtk_crtc,
@@ -2173,6 +2421,23 @@ static void bl_cmdq_cb(struct cmdq_cb_data data)
 	kfree(cb_data);
 }
 
+/*static int wt_bright_to_bl (int v,int bl_min,int bl_max,int min_bright,int max_bright)
+{
+    int out_val;
+    if(v<=0){
+        out_val = 0;
+    }
+    else if(v<10){
+        out_val = 3;
+    }
+    else if(v<=((min_bright*bl_max-bl_min*max_bright)/(bl_max-bl_min))){
+        out_val = 3;
+    }else{
+        out_val = ((bl_max-bl_min)*v + (max_bright*bl_min-min_bright*bl_max))/(max_bright-min_bright);
+    }
+    return out_val;
+}*/
+
 bool msync_is_on(struct mtk_drm_private *priv,
 						struct mtk_panel_params *params,
 						unsigned int crtc_id,
@@ -2451,6 +2716,9 @@ int mtk_drm_setbacklight(struct drm_crtc *crtc, unsigned int level,
 
 	/* set backlight */
 	oddmr_comp = priv->ddp_comp[DDP_COMPONENT_ODDMR0];
+	/*pr_info("%s:level-in = %d\n",__func__,level);
+	level = wt_bright_to_bl(level,3,255,10,255);
+	pr_info("%s:level-out = %d\n",__func__,level);*/
 	mtk_ddp_comp_io_cmd(oddmr_comp, cmdq_handle, ODDMR_BL_CHG, &level);
 
 	if ((cfg_flag & (0x1<<SET_BACKLIGHT_LEVEL)) && !(cfg_flag & (0x1<<SET_ELVSS_PN))
@@ -2982,6 +3250,28 @@ int mtk_drm_crtc_set_panel_hbm(struct drm_crtc *crtc, bool en)
 
 	cmdq_pkt_flush(cmdq_handle);
 	cmdq_pkt_destroy(cmdq_handle);
+
+	return 0;
+}
+
+int mtk_drm_crtc_set_disp_on(struct drm_crtc *crtc)
+{
+	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
+	struct mtk_ddp_comp *comp = mtk_ddp_comp_request_output(mtk_crtc);
+
+	if (!(comp && comp->funcs && comp->funcs->io_cmd))
+		return -EINVAL;
+
+	if (!(mtk_crtc->enabled)) {
+		DDPINFO("%s: skip, slept\n", __func__);
+		return -EINVAL;
+	}
+
+	mtk_drm_idlemgr_kick(__func__, crtc, 0);
+
+	DDPINFO("%s: disp_on\n", __func__);
+
+	comp->funcs->io_cmd(comp, NULL, DSI_SET_DISP_ON_CMD, NULL);
 
 	return 0;
 }
@@ -3625,11 +3915,7 @@ unsigned int mtk_crtc_get_plane_comp_id(struct drm_crtc *crtc, struct mtk_crtc_s
 				(state->lye_state.mml_ir_lye & (1 << plane_index)))
 				fun_lye++;
 		}
-#if IS_ENABLED(CONFIG_MTK_LCM_DUAL_PORT_SUPPORT)
-		comp_id = (DDP_COMPONENT_OVL_EXDMA3 + (plane_index - fun_lye) * 2);
-#else
 		comp_id = (DDP_COMPONENT_OVL_EXDMA3 + plane_index - fun_lye);
-#endif
 	}
 
 	DDPINFO("%s comp[%d %s] plane_index[%u] lye info[%08x %08x %08x]\n", __func__,
@@ -4406,8 +4692,10 @@ static void mtk_crtc_update_ovl_hrt_usage(struct drm_crtc *crtc)
 
 		mtk_ddp_comp_io_cmd(comp, NULL, OVL_PHY_USAGE, plane_state);
 
-		if (mtk_crtc && mtk_crtc->path_data && mtk_crtc->path_data->is_exdma_dual_layer && priv) {
-			comp_idx = dual_pipe_comp_mapping(priv->data->mmsys_id, comp->id);
+		if (mtk_crtc && mtk_crtc->path_data &&
+			mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state) && priv) {
+			//comp_idx = dual_pipe_comp_mapping(priv->data->mmsys_id, comp->id);
+			comp_idx = plane_state->comp_state.dual_comp_id;
 
 			if (comp_idx < DDP_COMPONENT_ID_MAX) {
 				comp = priv->ddp_comp[comp_idx];
@@ -4448,13 +4736,6 @@ static void mtk_crtc_update_ovl_hrt_usage(struct drm_crtc *crtc)
 			written += scnprintf(dbg_msg + written, 512 - written, "[%d]",
 				     mtk_crtc->usage_ovl_compr[i]);
 		DDPINFO("%s\n", dbg_msg);
-
-		memset(dbg_msg, 0, sizeof(dbg_msg));
-		written = scnprintf(dbg_msg, 512, "%s usage_ovl_ext_compr = ", __func__);
-		for (int i = 0; i < MAX_LAYER_NR ; i++)
-			written += scnprintf(dbg_msg + written, 512 - written, "[%d]",
-				     mtk_crtc->usage_ovl_ext_compr[i]);
-		DDPINFO("%s\n", dbg_msg);
 	}
 }
 
@@ -4475,6 +4756,7 @@ _mtk_crtc_wb_addon_module_connect(
 	struct total_tile_overhead to_info;
 	enum addon_scenario scn;
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
+	int event;
 
 	if (index != 0 || mtk_crtc_is_dc_mode(crtc) ||
 		!state->prop_val[CRTC_PROP_OUTPUT_ENABLE])
@@ -4567,6 +4849,9 @@ _mtk_crtc_wb_addon_module_connect(
 			DDPMSG("S+/PL12/e1/id%d/mva0x%08llx/size0x%08lx/sec%d\n",
 				(unsigned int)state->prop_val[CRTC_PROP_OUTPUT_FENCE_IDX],
 				mtk_fb_get_dma(fb), mtk_fb_get_size(fb), mtk_drm_fb_is_secure(fb));
+			//clear wdma frame done
+			event = mtk_crtc_wb_addon_get_event(crtc);
+			cmdq_pkt_clear_event(cmdq_handle, event);
 
 			if (mtk_crtc->is_dual_pipe) {
 				int src_w = 0, dst_w = 0;
@@ -5291,12 +5576,6 @@ static void mtk_crtc_atomic_ddp_config(struct drm_crtc *crtc,
 	_mtk_crtc_atmoic_addon_module_disconnect(crtc, mtk_crtc->ddp_mode,
 						 old_lye_state, cmdq_handle);
 
-#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
-	if (priv->data->ovl_exdma_rule && (lye_state->rpo_lye || lye_state->mml_dl_lye) &&
-	(old_crtc_state->prop_val[CRTC_PROP_LYE_IDX] < state->prop_val[CRTC_PROP_LYE_IDX]))
-		mtk_drm_crtc_exdma_path_setting_reset(mtk_crtc, cmdq_handle);
-#endif
-
 	_mtk_crtc_atmoic_addon_module_connect(crtc, mtk_crtc->ddp_mode,
 					      lye_state, cmdq_handle, false);
 }
@@ -5377,27 +5656,19 @@ static unsigned int dual_comp_map_mt6991(unsigned int comp_id)
 	unsigned int ret = 0;
 
 	switch (comp_id) {
-	case DDP_COMPONENT_OVL_EXDMA3:
-		ret = DDP_COMPONENT_OVL_EXDMA4;
-		break;
-	case DDP_COMPONENT_OVL_EXDMA5:
-		ret = DDP_COMPONENT_OVL_EXDMA6;
-		break;
-	case DDP_COMPONENT_OVL_EXDMA7:
-		ret = DDP_COMPONENT_OVL_EXDMA8;
-		break;
-	case DDP_COMPONENT_OVL_EXDMA9:
-		ret = DDP_COMPONENT_OVL1_EXDMA3;
-		break;
-	case DDP_COMPONENT_OVL1_EXDMA4:
-		ret = DDP_COMPONENT_OVL1_EXDMA5;
-		break;
 	case DDP_COMPONENT_OVL1_EXDMA6:
 		ret = DDP_COMPONENT_OVL1_EXDMA7;
 		break;
 	case DDP_COMPONENT_OVL1_EXDMA8:
 		ret = DDP_COMPONENT_OVL1_EXDMA9;
 		break;
+	case DDP_COMPONENT_OVL1_BLENDER5:
+		ret = DDP_COMPONENT_OVL1_BLENDER6;
+		break;
+	case DDP_COMPONENT_OVL1_BLENDER7:
+		ret = DDP_COMPONENT_OVL1_BLENDER8;
+		break;
+
 	default:
 		DDPMSG("unknown comp %u for %s\n", comp_id, __func__);
 	}
@@ -5638,6 +5909,7 @@ static void mtk_crtc_get_plane_comp_state(struct drm_crtc *crtc,
 	unsigned int prop_fence_idx;
 	unsigned int old_prop_fence_idx;
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
+	int blender_set = 0;
 
 	prop_fence_idx = crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX];
 	old_prop_fence_idx = old_mtk_state->prop_val[CRTC_PROP_PRES_FENCE_IDX];
@@ -5647,24 +5919,21 @@ static void mtk_crtc_get_plane_comp_state(struct drm_crtc *crtc,
 		struct drm_plane *plane = &mtk_crtc->planes[i].base;
 		struct mtk_plane_state *plane_state;
 		struct mtk_ddp_comp *comp = NULL;
+		struct mtk_ddp_comp *d_comp = NULL;
+		struct mtk_ddp_comp *blender_comp = NULL;
 
 		plane_state = to_mtk_plane_state(plane->state);
 		comp_state = &(plane_state->comp_state);
+
 		/* TODO: check plane_state by pending.enable */
 		if (plane_state->base.visible &&
 			((prop_fence_idx != old_prop_fence_idx) || (lye_state->rpo_lye == 1)
 			|| crtc_idx == 2)) {
 
-			/*EXDMA2 is not on the list of main path. Need extra layer off*/
-			if(priv->data->mmsys_id == MMSYS_MT6991
-				&& comp_state->comp_id == DDP_COMPONENT_OVL_EXDMA2) {
-				mtk_ddp_comp_layer_off(priv->ddp_comp[DDP_COMPONENT_OVL_EXDMA2],
-					comp_state->lye_id,comp_state->ext_lye_id,cmdq_handle);
-			}
-
 			for_each_comp_in_cur_crtc_path(
 				comp, mtk_crtc, j,
 				k) {
+
 				if (comp->id != comp_state->comp_id)
 					continue;
 
@@ -5674,16 +5943,21 @@ static void mtk_crtc_get_plane_comp_state(struct drm_crtc *crtc,
 					comp_state->ext_lye_id,
 					cmdq_handle);
 
-				if (mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer) {
+				if (mtk_crtc->is_dual_pipe || mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state)) {
 					struct mtk_drm_private *priv =
 						mtk_crtc->base.dev->dev_private;
-					unsigned int index = dual_pipe_comp_mapping
-						(priv->data->mmsys_id, comp_state->comp_id);
+					unsigned int index = 0;
+
+					if (mtk_crtc->path_data->is_exdma_dual_layer) {
+						index = plane_state->comp_state.dual_comp_id;
+					} else
+						index = dual_pipe_comp_mapping
+							(priv->data->mmsys_id, comp_state->comp_id);
 
 					if (index < DDP_COMPONENT_ID_MAX) {
-						comp = priv->ddp_comp[index];
+						d_comp = priv->ddp_comp[index];
 						mtk_ddp_comp_layer_off(
-							comp,
+							d_comp,
 							comp_state->lye_id,
 							comp_state->ext_lye_id,
 							cmdq_handle);
@@ -5699,7 +5973,47 @@ static void mtk_crtc_get_plane_comp_state(struct drm_crtc *crtc,
 		plane_state->crtc = crtc;
 
 		mtk_plane_get_comp_state(plane, &plane_state->comp_state, crtc, 0);
+
+		if (plane_state->comp_state.blender_comp_id != 0) {
+			blender_comp = priv->ddp_comp[plane_state->comp_state.blender_comp_id];
+			comp = priv->ddp_comp[plane_state->comp_state.comp_id];
+
+			if (plane_state->comp_state.ext_lye_id == 0) {
+				comp->bind_comp = blender_comp;
+				if (mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state)) {
+					struct mtk_ddp_comp *d_comp = NULL;
+					struct mtk_ddp_comp *d_blender_comp = NULL;
+
+					d_comp = priv->ddp_comp[plane_state->comp_state.dual_comp_id];
+					d_blender_comp = priv->ddp_comp[plane_state->comp_state.dual_blender_comp_id];
+					d_comp->bind_comp = d_blender_comp;
+				}
+			}
+
+			if (!blender_set) {
+				if (plane_state->comp_state.ext_lye_id == 0 ||
+					blender_comp == mtk_crtc->first_blender) {
+					mtk_crtc->last_blender = blender_comp;
+
+					if (mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state)) {
+						mtk_crtc->last_blender =
+							priv->ddp_comp[plane_state->comp_state.dual_blender_comp_id];
+					}
+
+					blender_set = 1;
+				}
+			}
+		}
 	}
+
+	if (!blender_set && prop_fence_idx != old_prop_fence_idx) {
+		DDPINFO("no plane to update, set default path\n");
+		mtk_crtc->last_blender = mtk_crtc->first_blender;
+	}
+
+	if (mtk_crtc->last_blender)
+		DDPINFO("%s, mtk_crtc->last_blender %s\n", __func__,
+			mtk_dump_comp_str_id(mtk_crtc->last_blender->id));
 }
 unsigned int mtk_drm_primary_frame_bw(struct drm_crtc *crtc)
 {
@@ -6056,6 +6370,7 @@ static void mtk_crtc_update_hrt_state(struct drm_crtc *crtc,
 static void copy_drm_disp_mode(struct drm_display_mode *src,
 	struct drm_display_mode *dst)
 {
+	memcpy(dst->name, src->name, DRM_DISPLAY_MODE_LEN);
 	dst->clock       = src->clock;
 	dst->hdisplay    = src->hdisplay;
 	dst->hsync_start = src->hsync_start;
@@ -6065,6 +6380,7 @@ static void copy_drm_disp_mode(struct drm_display_mode *src,
 	dst->vsync_start = src->vsync_start;
 	dst->vsync_end   = src->vsync_end;
 	dst->vtotal      = src->vtotal;
+	dst->vscan       = src->vscan;
 }
 
 struct golden_setting_context *
@@ -6973,6 +7289,7 @@ int free_fb_buf(void)
 	return 0;
 }
 
+#if !defined(CONFIG_RESERVED_FRAMEBUFFER)
 static void mtk_crtc_frame_buffer_release(struct drm_crtc *crtc,
 		int index, bool hrt_valid)
 {
@@ -6983,13 +7300,10 @@ static void mtk_crtc_frame_buffer_release(struct drm_crtc *crtc,
 
 	mtk_crtc = to_mtk_crtc(crtc);
 	if (priv->data->mmsys_id == MMSYS_MT6768 ||
-		priv->data->mmsys_id == MMSYS_MT6877 ||
-		priv->data->mmsys_id == MMSYS_MT6781 ||
 		priv->data->mmsys_id == MMSYS_MT6885 ||
 		priv->data->mmsys_id == MMSYS_MT6833 ||
 		priv->data->mmsys_id == MMSYS_MT6765 ||
-		priv->data->mmsys_id == MMSYS_MT6761 ||
-		priv->data->mmsys_id == MMSYS_MT6853) {
+		priv->data->mmsys_id == MMSYS_MT6761) {
 		DDPINFO("To do workaround:%s():%d\n", __func__, __LINE__);
 		return;
 	}
@@ -7009,6 +7323,7 @@ static void mtk_crtc_frame_buffer_release(struct drm_crtc *crtc,
 	}
 #endif
 }
+#endif
 
 void mtk_crtc_ovl_connect_change(struct drm_crtc *crtc, unsigned int ovl_res,
 		struct cmdq_pkt *cmdq_handle)
@@ -7367,8 +7682,6 @@ static void mtk_crtc_update_ddp_state(struct drm_crtc *crtc,
 						sizeof(mtk_crtc->usage_ovl_fmt));
 					memset(mtk_crtc->usage_ovl_compr, 0,
 						sizeof(mtk_crtc->usage_ovl_compr));
-					memset(mtk_crtc->usage_ovl_ext_compr, 0,
-						sizeof(mtk_crtc->usage_ovl_ext_compr));
 					mtk_crtc_update_ovl_hrt_usage(crtc);
 				}
 
@@ -7399,8 +7712,10 @@ static void mtk_crtc_update_ddp_state(struct drm_crtc *crtc,
 				}
 			}
 			if (!lyeblob_ids->ref_cnt) {
+#if !defined(CONFIG_RESERVED_FRAMEBUFFER)
 				mtk_crtc_frame_buffer_release(crtc, index,
 					lyeblob_ids->hrt_valid);
+#endif
 				DDPINFO("free lyeblob:(%d,%d)\n",
 					lyeblob_ids->lye_idx,
 					prop_lye_idx);
@@ -7417,17 +7732,7 @@ static void mtk_crtc_update_ddp_state(struct drm_crtc *crtc,
 #else
 	if ((index == 0 || mtk_crtc->path_data->is_discrete_path) && hrt_valid == false) {
 #endif
-		int layers_i;
-		//no_hwc_layers & no_hwc_overlap for customer modify in dts
-		if(mtk_drm->no_hwc_layers) {
-			for (layers_i = 0; layers_i < mtk_drm->no_hwc_layers; layers_i++)
-				mtk_crtc->usage_ovl_fmt[layers_i] = 4;
-		} else
-			mtk_crtc->usage_ovl_fmt[0] = 4;
-
-		if (mtk_drm->no_hwc_overlap)
-			pan_disp_frame_weight = pan_disp_frame_weight * mtk_drm->no_hwc_overlap;
-
+		mtk_crtc->usage_ovl_fmt[0] = 4;
 		if (mtk_drm_helper_get_opt(mtk_drm->helper_opt, MTK_DRM_OPT_HRT))
 			DDPMSG("%s frame:%u correct invalid hrt to:%u, mode:%llu->%llu\n",
 				__func__, prop_lye_idx, pan_disp_frame_weight,
@@ -8931,8 +9236,6 @@ static void mtk_drm_ovl_bw_monitor_ratio_save(struct mtk_drm_crtc *mtk_crtc,
 				display_compress_ratio_table[i].key_value,
 				*(display_compress_ratio_table[i].average_ratio),
 				*(display_compress_ratio_table[i].peak_ratio));
-				mtk_drm_crtc_dump(&mtk_crtc->base);
-				mtk_drm_crtc_analysis(&mtk_crtc->base);
 			}
 			normal_layer_compress_ratio_tb[index].frame_idx =
 				display_compress_ratio_table[i].frame_idx;
@@ -9098,7 +9401,7 @@ void mtk_crtc_start_bwm_ratio_loop(struct drm_crtc *crtc)
 		return;
 	}
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	if (!mtk_crtc->gce_obj.client[CLIENT_BWM_LOOP]) {
 		DDPMSG("%s CRTC%d has no bwm ratio loop client\n", __func__, crtc_id);
 		return;
@@ -9216,7 +9519,7 @@ void mtk_crtc_stop_bwm_ratio_loop(struct drm_crtc *crtc)
 		return;
 	}
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	if (!mtk_crtc->gce_obj.client[CLIENT_BWM_LOOP]) {
 		DDPMSG("%s CRTC%d has no bwm ratio loop client\n", __func__, drm_crtc_index(crtc));
 		return;
@@ -9230,14 +9533,14 @@ void mtk_crtc_stop_bwm_ratio_loop(struct drm_crtc *crtc)
 
 void update_layer_cap_for_bwm(struct drm_crtc *crtc,
 				struct drm_crtc_state *old_crtc_state,
-				unsigned int ovl_partial_dirty)
+				unsigned int partial_enable)
 {
 	struct drm_plane *plane = NULL;
 	unsigned int plane_mask = 0;
 
 	plane_mask = old_crtc_state->plane_mask;
 
-	if (ovl_partial_dirty == 1) {
+	if (partial_enable == 1) {
 		drm_for_each_plane_mask(plane, crtc->dev, plane_mask) {
 			struct mtk_plane_state *plane_state =
 				to_mtk_plane_state(plane->state);
@@ -9581,8 +9884,6 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 		atomic_set(&(mtk_crtc->wait_mml_last_job_is_flushed), 1);
 		wake_up_interruptible(&(mtk_crtc->signal_mml_last_job_is_flushed_wq));
 	}
-	CRTC_MMP_MARK(id, mml_job_status, mtk_crtc->is_mml,
-		atomic_read(&mtk_crtc->wait_mml_last_job_is_flushed));
 
 	DDP_COMMIT_LOCK(&priv->commit.lock, __func__, cb_data->pres_fence_idx);
 	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
@@ -9984,7 +10285,6 @@ static void trig_done_cb(struct cmdq_cb_data data)
 
 static void event_done_cb(struct cmdq_cb_data data)
 {
-	CRTC_MMP_MARK((unsigned long)data.data, event_loop_done, 0, 0);
 	drm_trace_tag_mark("event_loop_done");
 }
 #endif
@@ -10734,18 +11034,11 @@ void mtk_crtc_start_trig_loop(struct drm_crtc *crtc)
 		return;
 	}
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	if (!mtk_crtc->gce_obj.client[CLIENT_TRIG_LOOP]) {
 		DDPMSG("%s CRTC%d has no triger loop client\n", __func__, crtc_id);
 		return;
 	}
-
-	DDPMSG("%s crtc%lu cmd mode %d CMD_EOF %d VDO_EOF %d +\n",
-	       __func__,
-	       crtc_id,
-	       mtk_crtc_is_frame_trigger_mode(crtc),
-	       mtk_crtc->gce_obj.event[EVENT_CMD_EOF],
-	       mtk_crtc->gce_obj.event[EVENT_VDO_EOF]);
 #endif
 
 	mtk_crtc->trig_loop_cmdq_handle = cmdq_pkt_create(
@@ -11012,21 +11305,6 @@ skip_prete:
 		}
 	} else {
 		mtk_disp_mutex_submit_sof(mtk_crtc->mutex[0]);
-
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
-		if (output_comp && mtk_ddp_comp_get_type(output_comp->id) == MTK_DSI)
-			GCE_DO(wfe, EVENT_CMD_EOF);
-		else
-			GCE_DO(wfe, EVENT_VDO_EOF);
-
-		DDPMSG("%s crtc%lu output comp %s cmd mode %d CMD_EOF %d VDO_EOF %d +\n",
-		       __func__,
-		       crtc_id,
-		       mtk_dump_comp_str(output_comp),
-		       mtk_crtc_is_frame_trigger_mode(crtc),
-		       mtk_crtc->gce_obj.event[EVENT_CMD_EOF],
-		       mtk_crtc->gce_obj.event[EVENT_VDO_EOF]);
-#else
 		if (crtc_id == 0) {
 			if (mtk_crtc->panel_ext)
 				params = mtk_crtc->panel_ext->params;
@@ -11058,7 +11336,6 @@ skip_prete:
 			else
 				GCE_DO(wfe, EVENT_CMD_EOF);
 		}
-#endif
 
 		/* sw workaround to fix gce hw bug */
 		if (mtk_crtc_with_sodi_loop(crtc)) {
@@ -11190,7 +11467,7 @@ void mtk_crtc_stop_trig_loop(struct drm_crtc *crtc)
 		return;
 	}
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	if (!mtk_crtc->gce_obj.client[CLIENT_TRIG_LOOP]) {
 		DDPMSG("%s CRTC%d has no triger loop client\n", __func__, drm_crtc_index(crtc));
 		return;
@@ -11785,11 +12062,14 @@ void mtk_crtc_dual_layer_config(struct mtk_drm_crtc *mtk_crtc,
 	if (plane_state->comp_state.comp_id == 0)
 		plane_state_r.comp_state.comp_id = 0;
 
-	comp_index = dual_pipe_comp_mapping(priv->data->mmsys_id, comp->id);
+	if (mtk_crtc->path_data->is_exdma_dual_layer)
+		comp_index = plane_state->comp_state.dual_comp_id;
+	else
+		comp_index = dual_pipe_comp_mapping(priv->data->mmsys_id, comp->id);
 
-	if (comp_index < DDP_COMPONENT_ID_MAX)
+	if (comp_index < DDP_COMPONENT_ID_MAX) {
 		p_comp = priv->ddp_comp[comp_index];
-	else {
+	} else {
 		DDPPR_ERR("%s:%d comp_index:%d is invalid!\n", __func__, __LINE__, comp_index);
 		return;
 	}
@@ -11805,7 +12085,7 @@ void __mtk_crtc_restore_plane_setting(struct mtk_drm_crtc *mtk_crtc, struct cmdq
 	struct drm_crtc *crtc = &mtk_crtc->base;
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
 	struct mtk_crtc_state *mtk_crtc_state = to_mtk_crtc_state(crtc->state);
-	struct mtk_ddp_comp *comp;
+	struct mtk_ddp_comp *comp, *blender_comp;
 	unsigned int i;
 	unsigned int plane_index = 0;
 
@@ -11841,9 +12121,29 @@ void __mtk_crtc_restore_plane_setting(struct mtk_drm_crtc *mtk_crtc, struct cmdq
 		}
 
 		if (plane_state->comp_state.comp_id &&
-			(plane_state->comp_state.comp_id < DDP_COMPONENT_ID_MAX))
+			(plane_state->comp_state.comp_id < DDP_COMPONENT_ID_MAX)) {
 			comp = priv->ddp_comp[plane_state->comp_state.comp_id];
-		else {
+			if (plane_state->comp_state.blender_comp_id != 0) {
+				blender_comp = priv->ddp_comp[plane_state->comp_state.blender_comp_id];
+				comp->bind_comp = blender_comp;
+				mtk_crtc->last_blender = comp->bind_comp;
+
+				if (mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state)) {
+					struct mtk_ddp_comp *d_comp = NULL;
+					struct mtk_ddp_comp *d_blender_comp = NULL;
+
+					d_comp = priv->ddp_comp[plane_state->comp_state.dual_comp_id];
+					d_blender_comp = priv->ddp_comp[plane_state->comp_state.dual_blender_comp_id];
+					d_comp->bind_comp = d_blender_comp;
+					mtk_crtc->last_blender =
+						priv->ddp_comp[plane_state->comp_state.dual_blender_comp_id];
+				}
+
+				DDPINFO("%s, comp id %s, blender id %s\n", __func__,
+					mtk_dump_comp_str_id(comp->id),
+					mtk_dump_comp_str_id(comp->bind_comp->id));
+			}
+		} else {
 			/* TODO: all plane should contain proper mtk_plane_state
 			 */
 			comp = mtk_crtc_get_comp(crtc, mtk_crtc->ddp_mode, DDP_FIRST_PATH, 0);
@@ -11854,7 +12154,7 @@ void __mtk_crtc_restore_plane_setting(struct mtk_drm_crtc *mtk_crtc, struct cmdq
 		if (comp == NULL)
 			continue;
 
-		if (mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer)
+		if (mtk_crtc->is_dual_pipe || mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state))
 			mtk_crtc_dual_layer_config(mtk_crtc, comp, i, plane_state, cmdq_handle);
 		else
 			mtk_ddp_comp_layer_config(comp, i, plane_state, cmdq_handle);
@@ -11885,6 +12185,25 @@ void __mtk_crtc_restore_plane_setting(struct mtk_drm_crtc *mtk_crtc, struct cmdq
 
 	if (mtk_drm_dal_enable() && drm_crtc_index(crtc) == 0)
 		drm_set_dal(&mtk_crtc->base, cmdq_handle);
+
+	DDPDBG("restore plane mtk_crtc->last_blender %d\n",mtk_crtc->last_blender->id);
+
+	for (i = 0; i < mtk_crtc->layer_nr; i++) {
+		struct drm_plane *con_plane = &mtk_crtc->planes[i].base;
+		struct mtk_plane_state *con_plane_state;
+
+		con_plane_state = to_mtk_plane_state(con_plane->state);
+		if (con_plane_state->base.crtc == NULL && con_plane_state->pending.enable) {
+			DDPINFO("%s CRTC NULL but plane%d pending, skip restore\n", __func__, i);
+			break;
+		}
+
+		if (!con_plane_state->pending.enable)
+			continue;
+
+		if (priv->data->ovl_exdma_rule)
+			mtk_drm_crtc_check_blender_connect(mtk_crtc, cmdq_handle, con_plane_state, i);
+	}
 }
 
 /* restore ovl layer config and set dal layer if any */
@@ -12666,6 +12985,8 @@ void mtk_crtc_config_default_path(struct mtk_drm_crtc *mtk_crtc)
 		}
 	}
 
+	mtk_crtc_all_layer_off(mtk_crtc, cmdq_handle);
+
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_USE_PQ) &&
 			mtk_crtc->pq_data->opt_bypass_pq)
 		mtk_crtc->pq_data->opt_bypass_pq = false;
@@ -12693,18 +13014,22 @@ void mtk_crtc_all_layer_off(struct mtk_drm_crtc *mtk_crtc, struct cmdq_pkt *cmdq
 	int i, j, keep_first_layer;
 	struct mtk_ddp_comp *comp;
 	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
+	unsigned int bld_count = 0;
 
 	keep_first_layer = true;
 	for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j) {
 		mtk_ddp_comp_io_cmd(comp, cmdq_handle,
 			OVL_ALL_LAYER_OFF, &keep_first_layer);
+		if (mtk_ddp_comp_get_type(comp->id) == MTK_OVL_BLENDER)
+			bld_count++;
 		if (priv->data->mmsys_id == MMSYS_MT6761 ||
 			priv->data->mmsys_id == MMSYS_MT6765 ||
 			priv->data->mmsys_id == MMSYS_MT6768)
 			DDPMSG("keep first layer for OVLs\n");
-		else
+		else if(mtk_crtc->last_blender &&
+			((mtk_crtc->path_data->is_exdma_dual_layer && bld_count%2 == 0) ||
+			(!mtk_crtc->path_data->is_exdma_dual_layer && bld_count%2 == 1)))
 			keep_first_layer = false;
-		DDPINFO("%s %d comp->id:%d", __func__, __LINE__, comp->id);
 	}
 
 	if (mtk_crtc->is_dual_pipe) {
@@ -12921,7 +13246,7 @@ skip:
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_MAX_CHANNEL_HRT)) {
 		unsigned int channel_hrt[BW_CHANNEL_NR] = { 0 };
 
-		mtk_disp_set_all_channel_hrt_bw(mtk_crtc, channel_hrt,
+		mtk_disp_set_max_channel_hrt_bw(mtk_crtc, channel_hrt,
 				ARRAY_SIZE(channel_hrt), __func__);
 	}
 
@@ -12946,18 +13271,6 @@ skip:
 		}
 	}
 
-	if (crtc_id == 0 && priv->data->mmsys_id == MMSYS_MT6899) {
-		unsigned int wdma_bw = 0;
-
-		comp = mtk_disp_get_wdma_comp_by_scn(crtc, WDMA_WRITE_BACK);
-		if (comp) {
-			mtk_ddp_comp_io_cmd(comp, NULL, PMQOS_SET_HRT_BW, &wdma_bw);
-			comp->qos_bw = 0;
-			mtk_ddp_comp_io_cmd(comp, NULL, PMQOS_UPDATE_BW, &flag);
-			DDPMSG("%s, clear cwb wdma:%u bw:%u\n", __func__, comp->id, wdma_bw);
-		}
-	}
-
 	if (mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_OVL_BW_MONITOR) &&
 			(priv->data->mmsys_id == MMSYS_MT6991 ||
 			priv->data->mmsys_id == MMSYS_MT6899) && crtc_id == 0)
@@ -12974,6 +13287,9 @@ skip:
 	if (mtk_crtc_with_event_loop(crtc) &&
 			(mtk_crtc_is_frame_trigger_mode(crtc)))
 		mtk_crtc_stop_event_loop(crtc);
+
+	if (priv->data->ovl_exdma_rule)
+		mtk_drm_crtc_init_bind_comp(mtk_crtc);
 
 	atomic_set(&mtk_crtc->force_high_step, 0);
 	DDPINFO("%s:%d -\n", __func__, __LINE__);
@@ -13092,10 +13408,6 @@ int mtk_drm_crtc_usage_enable(struct mtk_drm_private *priv,
 {
 	unsigned int i, main_disp_idx = 0xFFFFFFFF;
 	unsigned int occupied_ovl = 0;
-
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
-	return DISP_ENABLE;
-#endif
 
 	if (unlikely(crtc_id >= MAX_CRTC)) {
 		DDPPR_ERR("%s invalid crtc_id %u\n", __func__, crtc_id);
@@ -13454,18 +13766,20 @@ void mtk_drm_crtc_enable(struct drm_crtc *crtc)
 	mtk_crtc_connect_default_path(mtk_crtc);
 
 	mtk_crtc->qos_ctx->last_hrt_req = 0;
+	priv->last_max_channel_req = 0;
 	mtk_crtc->usage_ovl_fmt[0] = 4;
 	for (i = 0; i < BW_CHANNEL_NR ; i++)
 		mtk_crtc->qos_ctx->last_channel_req[i] = 0;
 
-	/* 7. config ddp engine */
-	mtk_crtc_config_default_path(mtk_crtc);
-	CRTC_MMP_MARK((int) crtc_id, enable, 1, 3);
-
-#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	if (priv->data->ovl_exdma_rule)
 		mtk_drm_crtc_exdma_path_setting_reset_without_cmdq(mtk_crtc);
 #endif
+
+
+	/* 7. config ddp engine */
+	mtk_crtc_config_default_path(mtk_crtc);
+	CRTC_MMP_MARK((int) crtc_id, enable, 1, 3);
 
 	/* 8. disconnect addon module and config */
 	mtk_crtc_connect_addon_module(crtc, false);
@@ -13473,7 +13787,6 @@ void mtk_drm_crtc_enable(struct drm_crtc *crtc)
 	/* 9. restore OVL setting */
 	memset(mtk_crtc->usage_ovl_fmt, 0, sizeof(mtk_crtc->usage_ovl_fmt));
 	memset(mtk_crtc->usage_ovl_compr, 0, sizeof(mtk_crtc->usage_ovl_compr));
-	memset(mtk_crtc->usage_ovl_ext_compr, 0, sizeof(mtk_crtc->usage_ovl_ext_compr));
 	if (!only_output)
 		mtk_crtc_restore_plane_setting(mtk_crtc);
 
@@ -13492,7 +13805,7 @@ void mtk_drm_crtc_enable(struct drm_crtc *crtc)
 		if (priv->data->mmsys_id == MMSYS_MT6899 && mtk_drm_dal_enable())
 			mtk_crtc->usage_ovl_fmt[5] = 2;
 		mtk_disp_get_channel_hrt_bw(mtk_crtc, channel_hrt, ARRAY_SIZE(channel_hrt));
-		mtk_disp_set_all_channel_hrt_bw(mtk_crtc, channel_hrt,
+		mtk_disp_set_max_channel_hrt_bw(mtk_crtc, channel_hrt,
 					ARRAY_SIZE(channel_hrt), __func__);
 		for (i = 0 ; i < ARRAY_SIZE(channel_hrt); i++)
 			mtk_crtc->qos_ctx->last_channel_req[i] = channel_hrt[i];
@@ -13573,7 +13886,7 @@ static void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
 		__pm_stay_awake(mtk_crtc->wk_lock);
 		atomic_inc(&priv->kernel_pm.wakelock_cnt);
 	} else {
-#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 		if ((atomic_read(&priv->kernel_pm.status) != KERNEL_SHUTDOWN) &&
 		    (atomic_read(&priv->kernel_pm.wakelock_cnt) == 1) &&
 		    vdisp_func.poll_power_cnt && (vdisp_func.poll_power_cnt(0) < 0)) {
@@ -13589,7 +13902,7 @@ static void mtk_drm_crtc_wk_lock(struct drm_crtc *crtc, bool get,
 		drm_crtc_index(crtc), (get ? "hold" : "release"),
 		func, line, atomic_read(&priv->kernel_pm.wakelock_cnt));
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	if (vdisp_func.wk_lock)
 		vdisp_func.wk_lock(drm_crtc_index(crtc), get, __func__, __LINE__);
 #endif
@@ -13809,7 +14122,7 @@ void mtk_drm_crtc_atomic_resume(struct drm_crtc *crtc,
 		if (atomic_read(&priv->kernel_pm.wakelock_cnt) == 1) {
 			atomic_set(&priv->kernel_pm.wakelock_cnt, 0);
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 			if (vdisp_func.wk_lock)
 				vdisp_func.wk_lock(index, 0, __func__, __LINE__);
 #endif
@@ -13853,6 +14166,7 @@ void mtk_drm_crtc_atomic_resume(struct drm_crtc *crtc,
 		mtk_drm_crtc_update_interface(crtc, atomic_state);
 
 	mtk_drm_crtc_enable(crtc);
+	mtk_crtc->frame_update_cnt = 0;
 	CRTC_MMP_EVENT_END((int) index, resume,
 			mtk_crtc->enabled, 0);
 }
@@ -14375,7 +14689,7 @@ void mtk_crtc_first_enable_ddp_config(struct mtk_drm_crtc *mtk_crtc)
 			cmdq_handle, PMQOS_UPDATE_BW, NULL);
 	}
 	for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j) {
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 		mtk_ddp_comp_start(comp, cmdq_handle);
 #endif
 		mtk_ddp_comp_first_cfg(comp, &cfg, cmdq_handle);
@@ -14465,9 +14779,12 @@ void mtk_drm_crtc_first_enable(struct drm_crtc *crtc)
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
 	struct mtk_ddp_comp *output_comp;
 
+	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+
 	mtk_drm_crtc_init_para(crtc);
 
 	if (mtk_crtc->enabled) {
+		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 		DDPINFO("crtc%d skip %s\n", crtc_id, __func__);
 		return;
 	}
@@ -14559,6 +14876,7 @@ void mtk_drm_crtc_first_enable(struct drm_crtc *crtc)
 		mtk_crtc_start_bwm_ratio_loop(crtc);
 
 	/* move power off mtcmos to kms init flow for multiple display in LK */
+	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 }
 
 void mtk_drm_crtc_disable(struct drm_crtc *crtc, bool need_wait)
@@ -14566,7 +14884,6 @@ void mtk_drm_crtc_disable(struct drm_crtc *crtc, bool need_wait)
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_drm_private *priv = (crtc && crtc->dev) ?
 			crtc->dev->dev_private : NULL;
-	struct mtk_crtc_state *mtk_state;
 	unsigned int crtc_id = drm_crtc_index(&mtk_crtc->base);
 	struct mtk_ddp_comp *comp = NULL;
 	struct mtk_ddp_comp *output_comp = NULL;
@@ -14596,15 +14913,12 @@ void mtk_drm_crtc_disable(struct drm_crtc *crtc, bool need_wait)
 		mtk_crtc->qos_ctx->last_mmclk_req_idx += 1;
 
 	output_comp = mtk_ddp_comp_request_output(mtk_crtc);
-	mtk_state = (aod_scp_flag && crtc) ? to_mtk_crtc_state(crtc->state) : NULL;
 	if (!output_comp) {
 		DDPPR_ERR("%s, output_comp is NULL\n", __func__);
 		return;
 	}
 
-	if ((output_comp) &&
-		!((aod_scp_flag) && crtc && crtc->state && (!crtc->state->active) && (mtk_state) &&
-			(mtk_state->prop_val[CRTC_PROP_DOZE_ACTIVE])))
+	if (output_comp)
 		mtk_ddp_comp_io_cmd(output_comp, NULL, SET_MMCLK_BY_DATARATE,
 				&en);
 
@@ -14747,6 +15061,14 @@ static void mtk_drm_crtc_release_fence(struct drm_crtc *crtc)
 		/* TODO: sf present fence is obsolete, should remove corresponding code */
 		/* mtk_drm_suspend_release_sf_present_fence(crtc->dev->dev, id); */
 	}
+}
+#endif
+
+#ifdef MTK_DRM_FENCE_SUPPORT
+void release_fence_frame_skip(struct drm_crtc *crtc)
+{
+	mtk_drm_crtc_release_fence(crtc);
+	mtk_crtc_release_lye_idx(crtc);
 }
 #endif
 
@@ -15931,7 +16253,7 @@ static void update_frame_weight(struct drm_crtc *crtc,
 	mutex_unlock(&mtk_drm->lyeblob_list_mutex);
 }
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_MTK_SE_SUPPORT)
 static void mtk_drm_check_plane_for_se(struct drm_crtc *crtc)
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
@@ -16055,7 +16377,8 @@ static void mtk_drm_crtc_atomic_begin(struct drm_crtc *crtc,
 			mtk_crtc_hw_block_ready(crtc);
 		}
 	}
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+
+#if IS_ENABLED(CONFIG_MTK_SE_SUPPORT)
 	mtk_drm_check_plane_for_se(crtc);
 #endif
 	if (mtk_crtc->ddp_mode == DDP_NO_USE) {
@@ -16195,13 +16518,13 @@ static void mtk_drm_crtc_atomic_begin(struct drm_crtc *crtc,
 		mtk_crtc_msync2_switch_begin(crtc);
 	}
 
-#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
 	if (priv->data->ovl_exdma_rule &&
-		(old_mtk_state->prop_val[CRTC_PROP_LYE_IDX] < mtk_crtc_state->prop_val[CRTC_PROP_LYE_IDX])) {
+		(mtk_crtc_state->prop_val[CRTC_PROP_LYE_IDX] == 1 ||
+		(old_mtk_state->prop_val[CRTC_PROP_LYE_IDX] < mtk_crtc_state->prop_val[CRTC_PROP_LYE_IDX]))) {
+		DDPINFO("first reset path\n");
 		mtk_drm_crtc_exdma_path_setting_reset(mtk_crtc, mtk_crtc_state->cmdq_handle);
 		CRTC_MMP_MARK(index, atomic_begin, (unsigned long)mtk_crtc_state->cmdq_handle, __LINE__);
 	}
-#endif
 
 	for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j) {
 		mtk_ddp_comp_config_begin(comp, mtk_crtc_state->cmdq_handle, j);
@@ -16296,6 +16619,10 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 	int right_bg = w/2;
 	int roi_w = w;
 	struct mtk_crtc_state *crtc_state = NULL;
+	struct mtk_ddp_comp *comp = NULL;
+	struct mtk_ddp_comp *blender_comp = NULL;
+	struct drm_crtc *crtc = &mtk_crtc->base;
+	struct mtk_drm_private *priv = crtc->dev->dev_private;
 
 	if (mtk_crtc->tile_overhead.is_support) {
 		left_bg += mtk_crtc->tile_overhead.left_overhead;
@@ -16363,8 +16690,7 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 		}
 	}
 
-	if (drm_crtc_index(&mtk_crtc->base) == 2 &&
-		(mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer) &&
+	if ((mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer) &&
 		crtc_state && crtc_state->prop_val[CRTC_PROP_OUTPUT_ENABLE]
 		&& (left_bg % 2)) {
 		left_bg -= 1;
@@ -16399,14 +16725,20 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 						plane_state_l->pending.dst_x;
 	}
 
-	DDPDBG("plane_l (%u,%u) (%u,%u), (%u,%u)\n",
+	DDPINFO("plane_l (%u,%u) (%u,%u), (%u,%u) exdma_comp=%s, blender_comp=%s\n",
 		plane_state_l->pending.src_x, plane_state_l->pending.src_y,
 		plane_state_l->pending.dst_x, plane_state_l->pending.dst_y,
-		plane_state_l->pending.width, plane_state_l->pending.height);
+		plane_state_l->pending.width, plane_state_l->pending.height,
+		mtk_dump_comp_str_id(plane_state_l->comp_state.comp_id),
+		mtk_dump_comp_str_id(plane_state_l->comp_state.blender_comp_id));
 
 	/*right path*/
-	plane_state_r->comp_state.comp_id =
-		dual_pipe_comp_mapping(mmsys_id, plane_state->comp_state.comp_id);
+	if (mtk_crtc->path_data->is_exdma_dual_layer) {
+		plane_state_r->comp_state.comp_id = plane_state->comp_state.dual_comp_id;
+		plane_state_r->comp_state.blender_comp_id = plane_state->comp_state.dual_blender_comp_id;
+	} else
+		plane_state_r->comp_state.comp_id =
+			dual_pipe_comp_mapping(mmsys_id, plane_state->comp_state.comp_id);
 
 	plane_state_r->pending.width +=	plane_state_r->pending.dst_x - (roi_w - right_bg);
 
@@ -16450,10 +16782,12 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 			plane_state_r->pending.offset = plane_state_r->pending.dst_y << 16 |
 						(plane_state_l->pending.dst_x + plane_state_l->pending.width);
 
-	DDPDBG("plane_r (%u,%u) (%u,%u), (%u,%u)\n",
+	DDPINFO("plane_r (%u,%u) (%u,%u), (%u,%u) exdma_comp=%s, blender_comp=%s\n",
 		plane_state_r->pending.src_x, plane_state_r->pending.src_y,
 		plane_state_r->pending.dst_x, plane_state_r->pending.dst_y,
-		plane_state_r->pending.width, plane_state_r->pending.height);
+		plane_state_r->pending.width, plane_state_r->pending.height,
+		mtk_dump_comp_str_id(plane_state_r->comp_state.comp_id),
+		mtk_dump_comp_str_id(plane_state_r->comp_state.blender_comp_id));
 }
 
 void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
@@ -16479,7 +16813,7 @@ void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 			plane->index, comp->id, plane_state->comp_state.comp_id);
 
 	if (plane_state->pending.enable) {
-		if (mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer) {
+		if (mtk_crtc->is_dual_pipe || mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state)) {
 			comp = mtk_crtc_get_plane_comp(crtc, plane_state);
 			if (comp)
 				mtk_crtc_dual_layer_config(mtk_crtc, comp, plane_index,
@@ -16499,18 +16833,25 @@ void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 		comp_state = &(plane_state->comp_state);
 
 		if (comp_state->comp_id) {
-			if (mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer) {
+			if (mtk_crtc->is_dual_pipe || mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state)) {
 				unsigned int comp_id;
 
-				comp_id = dual_pipe_comp_mapping(priv->data->mmsys_id,
+				if (mtk_crtc->path_data->is_exdma_dual_layer)
+					comp_id = plane_state->comp_state.dual_comp_id;
+				else
+					comp_id = dual_pipe_comp_mapping(priv->data->mmsys_id,
 						comp_state->comp_id);
 				comp = priv->ddp_comp[comp_id];
+
 				/* disable right pipe's layer */
 				mtk_ddp_comp_layer_off(comp, comp_state->lye_id,
 						comp_state->ext_lye_id, cmdq_handle);
 				DDPINFO("disable layer dual comp_id:%d\n", comp->id);
 			}
 			comp = mtk_crtc_get_plane_comp(crtc, plane_state);
+			if (comp->bind_comp)
+				comp->bind_comp->blender_hold = true;
+			mtk_crtc->reset_path = true;
 			mtk_ddp_comp_layer_off(comp, comp_state->lye_id,
 					comp_state->ext_lye_id, cmdq_handle);
 		} else {
@@ -16521,11 +16862,15 @@ void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 			 * first component of display path
 			 */
 			if (!state->crtc && comp) {
-				if (mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer) {
+				if (mtk_crtc->is_dual_pipe || mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state)) {
 					struct mtk_ddp_comp *comp_r;
 					unsigned int comp_r_id;
+					unsigned int bind_comp_r_id;
 
-					comp_r_id = dual_pipe_comp_mapping(priv->data->mmsys_id,
+					if (mtk_crtc->path_data->is_exdma_dual_layer)
+						comp_r_id = plane_state->comp_state.dual_comp_id;
+					else
+						comp_r_id = dual_pipe_comp_mapping(priv->data->mmsys_id,
 								comp->id);
 					if (comp_r_id < DDP_COMPONENT_ID_MAX)
 						comp_r = priv->ddp_comp[comp_r_id];
@@ -16539,7 +16884,7 @@ void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 							0, cmdq_handle);
 					mtk_ddp_comp_layer_off(comp, plane->index, 0, cmdq_handle);
 				} else {
-#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 					mtk_ddp_comp_layer_off(comp, plane->index, 0, cmdq_handle);
 #else
 					comp = mtk_crtc_get_plane_comp(crtc, plane_state);
@@ -16547,24 +16892,6 @@ void mtk_drm_crtc_plane_disable(struct drm_crtc *crtc, struct drm_plane *plane,
 #endif
 				}
 			}
-		}
-
-		if (priv->data->ovl_exdma_rule) {
-			unsigned int exdma_addr = 0, value = 0;
-			resource_size_t config_regs_pa;
-
-			value = mtk_ddp_exdma_mout_MT6991(comp_state->comp_id,
-						DDP_COMPONENT_ID_MAX, &exdma_addr);
-			if (comp_state->comp_id < DDP_COMPONENT_OVL1_EXDMA0)
-				config_regs_pa = mtk_crtc->ovlsys0_regs_pa;
-			else
-				config_regs_pa = mtk_crtc->ovlsys1_regs_pa;
-
-			DDPINFO("%s comp_id %d, mout 0x%x\n", __func__, comp_state->comp_id,
-						exdma_addr);
-			if (config_regs_pa > 0)
-				cmdq_pkt_write(cmdq_handle, mtk_crtc->gce_obj.base,
-					config_regs_pa + exdma_addr, 0, ~0);
 		}
 	}
 #ifndef DRM_CMDQ_DISABLE
@@ -16636,7 +16963,7 @@ void mtk_drm_crtc_discrete_update(struct drm_crtc *crtc,
 	}
 }
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_MTK_SE_SUPPORT)
 static void mtk_drm_plane_for_se(struct drm_crtc *crtc, struct drm_plane *plane,
 	struct mtk_plane_state *plane_state)
 {
@@ -16713,7 +17040,7 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 			mtk_crtc->is_dual_pipe,
 			comp->blank_mode);
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_MTK_SE_SUPPORT)
 	mtk_drm_plane_for_se(crtc, plane, plane_state);
 #endif
 
@@ -16748,7 +17075,7 @@ void mtk_drm_crtc_plane_update(struct drm_crtc *crtc, struct drm_plane *plane,
 		if (plane_state->comp_state.ext_lye_id)
 			plane_state->pending.pq_loop_type = 0;
 
-		if (mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer)
+		if (mtk_crtc->is_dual_pipe || mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state))
 			mtk_crtc_dual_layer_config(mtk_crtc, comp, plane_index,
 					plane_state, cmdq_handle);
 		else
@@ -17145,7 +17472,7 @@ static void mtk_drm_wb_cb(struct cmdq_cb_data data)
 	int session_id;
 	unsigned int fence_idx = cb_data->wb_fence_idx;
 	struct pixel_type_map *pixel_types;
-	unsigned int spr_mode_type;
+	unsigned int spr_mode_type, bw_zero;
 
 	if (mtk_crtc->pq_data) {
 		spr_mode_type = mtk_get_cur_spr_type(crtc);
@@ -17162,6 +17489,9 @@ static void mtk_drm_wb_cb(struct cmdq_cb_data data)
 	//	drm_framebuffer_put(cb_data->wb_fb);
 	session_id = mtk_get_session_id(crtc);
 	mtk_crtc_release_output_buffer_fence_by_idx(crtc, session_id, fence_idx);
+
+	bw_zero = 0;
+	mtk_addon_path_io_cmd(crtc, cb_data->wb_scn, PMQOS_SET_HRT_BW, &bw_zero);
 
 	CRTC_MMP_MARK(0, wbBmpDump, 1, fence_idx);
 	mtk_dprec_mmp_dump_wdma_layer(crtc, cb_data->wb_fb);
@@ -17569,12 +17899,14 @@ int mtk_crtc_gce_flush(struct drm_crtc *crtc, void *gce_cb,
 
 	mtk_crtc->skip_frame = false;
 
+#ifndef CUSTOMER_USE_SIMPLE_API
 	if (atomic_read(&mtk_crtc->singal_for_mode_switch)) {
 		DDPINFO("Wait event from mode_switch\n");
 		CRTC_MMP_MARK((int) drm_crtc_index(crtc), mode_switch, 3, 0);
 		wait_event_interruptible(mtk_crtc->mode_switch_end_wq,
 			(atomic_read(&mtk_crtc->singal_for_mode_switch) == 0));
 	}
+#endif
 
 #ifdef MTK_DRM_CMDQ_ASYNC
 #ifdef MTK_DRM_ASYNC_HANDLE
@@ -17804,7 +18136,7 @@ struct drm_display_mode *mtk_crtc_get_display_mode_by_comp(
 	else
 		mode = &crtc->state->adjusted_mode;
 
-	DDPINFO("%s scaling_en: %d, comp: %s, in_scaling_path: %d, mode: %ux%u@%d\n", source,
+	DDPDBG("%s scaling_en: %d, comp: %s, in_scaling_path: %d, mode: %ux%u@%d\n", source,
 		mtk_crtc->scaling_ctx.scaling_en,
 		(comp != NULL) ? mtk_dump_comp_str(comp) : "unknown",
 		(((comp != NULL) && comp->in_scaling_path) || in_scaling_path),
@@ -18132,7 +18464,7 @@ int mtk_drm_crtc_set_partial_update(struct drm_crtc *crtc,
 	}
 
 	if (!(mtk_crtc->enabled))
-		DDPDBG("Sleep State set partial update enable --crtc not ebable\n");
+		DDPINFO("Sleep State set partial update enable --crtc not ebable\n");
 
 	/* disable partial update if rpo lye is exist */
 	if (state->lye_state.rpo_lye && partial_enable) {
@@ -18162,7 +18494,7 @@ int mtk_drm_crtc_set_partial_update(struct drm_crtc *crtc,
 
 	/* disable partial update if doze mode is enable*/
 	if (state->prop_val[CRTC_PROP_DOZE_ACTIVE] && partial_enable) {
-		DDPDBG("skip because doze mode is enable\n");
+		DDPINFO("skip because doze mode is enable\n");
 		partial_enable = 0;
 	}
 
@@ -18241,7 +18573,7 @@ int mtk_drm_crtc_set_partial_update(struct drm_crtc *crtc,
 		state->ovl_partial_dirty = 1;
 
 	/* bwm skip ratio get if enable SISO PU */
-	update_layer_cap_for_bwm(crtc, old_crtc_state, state->ovl_partial_dirty);
+	update_layer_cap_for_bwm(crtc, old_crtc_state, partial_enable);
 
 	/* skip if ovl partial dirty is disable and equal to old */
 	if (!state->ovl_partial_dirty &&
@@ -18263,12 +18595,12 @@ int mtk_drm_crtc_set_partial_update(struct drm_crtc *crtc,
 
 	/* wait mode switch thread finish */
 	while (atomic_read(&mtk_crtc->singal_for_mode_switch)) {
-		DDPDBG("Wait event from mode_switch\n");
+		DDPINFO("Wait event from mode_switch\n");
 		CRTC_MMP_MARK((int) drm_crtc_index(crtc), mode_switch, 3, 1);
 		ret = wait_event_interruptible(mtk_crtc->mode_switch_end_wq,
 			(atomic_read(&mtk_crtc->singal_for_mode_switch) == 0));
 		if (ret)
-			DDPDBG("Wait event result ret %d\n", ret);
+			DDPMSG("Wait event result ret %d\n", ret);
 	}
 
 	if (debug_trigger_loop & BIT(4))
@@ -18364,7 +18696,7 @@ static void mtk_drm_crtc_enable_fake_layer(struct drm_crtc *crtc,
 			pending->enable = false;
 			comp = priv->ddp_comp[plane_state->comp_state.comp_id];
 
-			if (mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer)
+			if (mtk_crtc->is_dual_pipe || mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state))
 				mtk_crtc_dual_layer_config(mtk_crtc, comp,
 							plane_state->comp_state.lye_id,
 							plane_state, state->cmdq_handle);
@@ -18443,7 +18775,37 @@ static void mtk_drm_crtc_enable_fake_layer(struct drm_crtc *crtc,
 		plane_state->comp_state.lye_id = idx;
 		plane_state->comp_state.ext_lye_id = 0;
 
-		if (mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer)
+		if (mtk_crtc->is_dual_pipe || mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state))
+			mtk_crtc_dual_layer_config(mtk_crtc, comp, plane_state->comp_state.lye_id,
+						plane_state, state->cmdq_handle);
+		else
+			mtk_ddp_comp_layer_config(comp, plane_state->comp_state.lye_id,
+						plane_state, state->cmdq_handle);
+	}
+
+	if (!mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_OVL_EXT_LAYER))
+		return;
+
+	for (i = 0 ; i < PRIMARY_OVL_EXT_LAYER_NR ; i++) {
+		plane = &mtk_crtc->planes[i + PRIMARY_OVL_PHY_LAYER_NR].base;
+		plane_state = to_mtk_plane_state(plane->state);
+		pending = &plane_state->pending;
+
+		pending->dirty = 1;
+		pending->enable = false;
+
+		if (i < DO_COMMON_DIV(PRIMARY_OVL_EXT_LAYER_NR, 2)) {
+			comp = priv->ddp_comp[ovl_2l_comp_id];
+			idx = i + 1;
+		} else {
+			comp = priv->ddp_comp[ovl_comp_id];
+			idx = i + 1 - DO_COMMON_DIV(PRIMARY_OVL_EXT_LAYER_NR, 2);
+		}
+		plane_state->comp_state.comp_id = comp->id;
+		plane_state->comp_state.lye_id = 0;
+		plane_state->comp_state.ext_lye_id = idx;
+
+		if (mtk_crtc->is_dual_pipe || mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state))
 			mtk_crtc_dual_layer_config(mtk_crtc, comp, plane_state->comp_state.lye_id,
 						plane_state, state->cmdq_handle);
 		else
@@ -18536,7 +18898,7 @@ static void mtk_drm_crtc_disable_fake_layer(struct drm_crtc *crtc,
 		plane_state->comp_state.lye_id = idx;
 		plane_state->comp_state.ext_lye_id = 0;
 
-		if (mtk_crtc->is_dual_pipe || mtk_crtc->path_data->is_exdma_dual_layer)
+		if (mtk_crtc->is_dual_pipe || mtk_drm_crtc_check_dual_exdma(mtk_crtc, plane_state))
 			mtk_crtc_dual_layer_config(mtk_crtc, comp, plane_state->comp_state.lye_id,
 					plane_state, state->cmdq_handle);
 		else
@@ -18644,8 +19006,37 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 		goto end;
 	}
 
+#ifdef CUSTOMER_USE_SIMPLE_API
+	if (atomic_read(&mtk_crtc->singal_for_mode_switch)) {
+		int ret;
+		int re_ret = 0;
+
+		DDPINFO("Wait event from mode_switch\n");
+		CRTC_MMP_MARK((int) drm_crtc_index(crtc), mode_switch, 3, 0);
+
+		ret = wait_event_interruptible(mtk_crtc->mode_switch_end_wq,
+			(atomic_read(&mtk_crtc->singal_for_mode_switch) == 0));
+
+		if (ret < 0) {
+			DDPMSG("%s:mode_switch: wait_event_interruptible failed = %d", __func__, re_ret);
+			re_ret = wait_event_timeout(
+					mtk_crtc->mode_switch_end_timeout_wq,
+					(atomic_read(&mtk_crtc->singal_for_mode_switch) == 0),
+					msecs_to_jiffies (10 * 1000));
+		}
+
+		if (re_ret < 0) {
+			DDPPR_ERR("%s:mode_switch failed = %d", __func__, re_ret);
+			goto end;
+		}
+	}
+#endif
+
 	if (mtk_crtc->event)
 		mtk_crtc->pending_needs_vblank = true;
+	DDPINFO("mtk_crtc->reset_path %d, %d, %d\n",mtk_crtc->reset_path,
+			old_mtk_state->prop_val[CRTC_PROP_PRES_FENCE_IDX],
+			mtk_crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX]);
 
 	for (i = 0; i < mtk_crtc->layer_nr; i++) {
 		struct drm_plane *plane = &mtk_crtc->planes[i].base;
@@ -18657,7 +19048,14 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 			plane_state->pending.dirty = false;
 			pending_planes |= BIT(i);
 		}
+		if (priv->data->ovl_exdma_rule &&
+			((old_mtk_state->prop_val[CRTC_PROP_PRES_FENCE_IDX] !=
+			mtk_crtc_state->prop_val[CRTC_PROP_PRES_FENCE_IDX]) ||
+			mtk_crtc->reset_path))
+			mtk_drm_crtc_check_blender_connect(mtk_crtc, cmdq_handle, plane_state, i);
 	}
+	if (mtk_crtc->reset_path)
+		mtk_crtc->reset_path = false;
 
 	if (pending_planes)
 		mtk_crtc->pending_planes = true;
@@ -18681,6 +19079,11 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 		mtk_drm_crtc_disable_fake_layer(crtc, old_crtc_state);
 		mtk_crtc->fake_layer.first_dis = false;
 	}
+
+	if (mtk_crtc->frame_update_cnt == 1)
+		mtk_drm_crtc_set_disp_on(crtc);
+	mtk_crtc->frame_update_cnt = (mtk_crtc->frame_update_cnt >= 2) ?
+		mtk_crtc->frame_update_cnt : (mtk_crtc->frame_update_cnt + 1);
 
 	if (!only_output) {
 		mtk_crtc->total_srt = 0;	/* reset before PMQOS_UPDATE_BW sum all srt bw */
@@ -18875,14 +19278,15 @@ static void mtk_drm_crtc_atomic_flush(struct drm_crtc *crtc,
 
 #ifndef DRM_CMDQ_DISABLE
 #ifdef MTK_DRM_CMDQ_ASYNC
+	CRTC_MMP_MARK((int) index, atomic_flush, (unsigned long)cmdq_handle,
+			(unsigned long)cmdq_handle->cmd_buf_size);
+	drm_trace_tag_mark("atomic_flush");
+
 	ret = mtk_crtc_gce_flush(crtc, ddp_cmdq_cb, cb_data, cmdq_handle);
 	if (ret) {
 		DDPPR_ERR("mtk_crtc_gce_flush failed!\n");
 		goto end;
 	}
-	CRTC_MMP_MARK((int) index, atomic_flush, (unsigned long)cmdq_handle,
-			(unsigned long)cmdq_handle->cmd_buf_size);
-	drm_trace_tag_mark("atomic_flush");
 #else
 	ret = mtk_crtc_gce_flush(crtc, NULL, NULL, cmdq_handle);
 	if (ret) {
@@ -19790,16 +20194,13 @@ static int mtk_drm_mode_switch_thread(void *data)
 
 		CRTC_MMP_MARK((int) drm_crtc_index(crtc), mode_switch, 1, 1);
 
-		if (mtk_crtc_with_event_loop(crtc) && mtk_crtc_with_trigger_loop(crtc) &&
+		if (mtk_crtc_with_event_loop(crtc) &&
 				mtk_crtc_is_frame_trigger_mode(crtc)) {
-			mtk_crtc_stop_trig_loop(crtc);
 			mtk_crtc_stop_event_loop(crtc);
 
 			mtk_crtc_skip_merge_trigger(mtk_crtc);
 
 			mtk_crtc_start_event_loop(crtc);
-			mtk_crtc_start_trig_loop(crtc);
-			CRTC_MMP_MARK((int) drm_crtc_index(crtc), mode_switch, 1, 4);
 		}
 
 		/* TODO: set proper DT with corresponding CRTC */
@@ -19810,6 +20211,7 @@ static int mtk_drm_mode_switch_thread(void *data)
 
 		atomic_set(&mtk_crtc->singal_for_mode_switch, 0);
 		wake_up_interruptible(&mtk_crtc->mode_switch_end_wq);
+		wake_up(&mtk_crtc->mode_switch_end_timeout_wq);
 
 		CRTC_MMP_MARK((int) drm_crtc_index(crtc), mode_switch, 1, 3);
 
@@ -20071,6 +20473,15 @@ static void mtk_pq_data_init(struct mtk_drm_crtc *mtk_crtc)
 	atomic_set(&pq_data->cfg_done, 1);
 }
 
+void init_frame_wq(struct mtk_drm_crtc *mtk_crtc)
+{
+	init_waitqueue_head(&mtk_crtc->frame_start.wq);
+	init_waitqueue_head(&mtk_crtc->frame_done.wq);
+
+	atomic_set(&mtk_crtc->frame_start.condition, 0);
+	atomic_set(&mtk_crtc->frame_done.condition, 0);
+}
+
 int mtk_drm_crtc_create(struct drm_device *drm_dev,
 			const struct mtk_crtc_path_data *path_data)
 {
@@ -20165,7 +20576,7 @@ int mtk_drm_crtc_create(struct drm_device *drm_dev,
 	}
 	mtk_pq_data_init(mtk_crtc);
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_MTK_SE_SUPPORT)
 	/*surfaceengine*/
 	mtk_crtc->se_panel = 0;
 	mtk_crtc->sideband_layer = -1;
@@ -20478,17 +20889,22 @@ int mtk_drm_crtc_create(struct drm_device *drm_dev,
 	}
 	output_comp = mtk_ddp_comp_request_output(mtk_crtc);
 	if (output_comp) {
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 		unsigned int possible_crtcs = 0;
 #endif
 
 		mtk_ddp_comp_io_cmd(output_comp, NULL, REQ_PANEL_EXT,
 				    &mtk_crtc->panel_ext);
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
+#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 		possible_crtcs = 1 << pipe;
 		mtk_ddp_comp_io_cmd(output_comp, NULL, SET_CRTC_ID,
 				    &possible_crtcs);
+
+		if (output_comp->id == DDP_COMPONENT_DSI2_VIRTUAL) {
+			mtk_crtc->virtual_path = true;
+			mtk_crtc->offset_x = mtk_crtc->panel_ext->params->crop_width[0];
+		}
 #endif
 	}
 
@@ -20650,6 +21066,7 @@ int mtk_drm_crtc_create(struct drm_device *drm_dev,
 	atomic_set(&mtk_crtc->singal_for_mode_switch, 0);
 	init_waitqueue_head(&mtk_crtc->mode_switch_wq);
 	init_waitqueue_head(&mtk_crtc->mode_switch_end_wq);
+	init_waitqueue_head(&mtk_crtc->mode_switch_end_timeout_wq);
 	wake_up_process(mtk_crtc->mode_switch_task);
 
 	/*thread of dump SMI log (SMI larb, sub common, common: OSTDL, bw throttle)*/
@@ -20671,6 +21088,7 @@ int mtk_drm_crtc_create(struct drm_device *drm_dev,
 			MTK_DRM_OPT_VBLANK_CONFIG_REC))) {
 		mtk_vblank_config_rec_init(&mtk_crtc->base);
 	}
+	init_frame_wq(mtk_crtc);
 
 	if (priv->data->ovl_exdma_rule)
 		mtk_drm_crtc_init_bind_comp(mtk_crtc);
@@ -22451,7 +22869,12 @@ int mtk_crtc_enter_tui(struct drm_crtc *crtc)
 
 	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
 
-	mtk_crtc->crtc_blank = true;
+	if (!mtk_crtc->enabled) {
+		DDPINFO("%s failed due to crtc disabled\n", __func__);
+		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		return -1;
+	}
+
 	mtk_disp_esd_check_switch(crtc, 0);
 
 	mtk_drm_set_idlemgr(crtc, 0, 0);
@@ -22481,6 +22904,14 @@ int mtk_crtc_enter_tui(struct drm_crtc *crtc)
 	if (i >= 60)
 		DDPPR_ERR("wait repaint %d\n", i);
 
+	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+
+	if (!mtk_crtc->enabled) {
+		DDPINFO("%s failed due to crtc disabled\n", __func__);
+		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		return -1;
+	}
+
 	DDP_MUTEX_LOCK(&mtk_crtc->blank_lock, __func__, __LINE__);
 
 	/* TODO: HardCode select OVL0, maybe store in platform data */
@@ -22506,6 +22937,10 @@ int mtk_crtc_enter_tui(struct drm_crtc *crtc)
 			priv->ddp_comp[DDP_COMPONENT_OVL1]->blank_mode = true;
 		break;
 	}
+
+	mtk_crtc->crtc_blank = true;
+
+	DDP_MUTEX_UNLOCK(&mtk_crtc->blank_lock, __func__, __LINE__);
 
 	if (mtk_crtc_is_frame_trigger_mode(crtc)) {
 		mtk_drm_idlemgr_kick(__func__, crtc, 0);
@@ -22551,9 +22986,9 @@ int mtk_crtc_enter_tui(struct drm_crtc *crtc)
 		cmdq_pkt_destroy(cmdq_handle2);
 	}
 
-	DDP_MUTEX_UNLOCK(&mtk_crtc->blank_lock, __func__, __LINE__);
-
 	wake_up(&mtk_crtc->state_wait_queue);
+
+	DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 
 	return 0;
 }
@@ -22592,6 +23027,20 @@ int mtk_crtc_exit_tui(struct drm_crtc *crtc)
 		break;
 	}
 
+	mtk_crtc->crtc_blank = false;
+
+	DDP_MUTEX_UNLOCK(&mtk_crtc->blank_lock, __func__, __LINE__);
+
+	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
+
+	atomic_set(&priv->rollback_all, 0);
+
+	if (!mtk_crtc->enabled) {
+		DDPINFO("%s failed due to crtc disabled\n", __func__);
+		DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		return -1;
+	}
+
 	if (mtk_crtc_is_frame_trigger_mode(crtc)) {
 
 		mtk_drm_idlemgr_kick(__func__, crtc, 0);
@@ -22634,15 +23083,7 @@ int mtk_crtc_exit_tui(struct drm_crtc *crtc)
 		cmdq_pkt_destroy(cmdq_handle2);
 	}
 
-	mtk_crtc->crtc_blank = false;
-
-	atomic_set(&priv->rollback_all, 0);
-
-	DDP_MUTEX_UNLOCK(&mtk_crtc->blank_lock, __func__, __LINE__);
-
 	wake_up(&mtk_crtc->state_wait_queue);
-
-	DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
 
 	mtk_drm_set_idlemgr(crtc, 1, 0);
 
@@ -22663,6 +23104,7 @@ unsigned int DISP_GetScreenWidth(void)
 
 	return pgc->mode.hdisplay;
 }
+EXPORT_SYMBOL(DISP_GetScreenWidth);
 
 unsigned int DISP_GetScreenHeight(void)
 {
@@ -22673,6 +23115,7 @@ unsigned int DISP_GetScreenHeight(void)
 
 	return pgc->mode.vdisplay;
 }
+EXPORT_SYMBOL(DISP_GetScreenHeight);
 
 int mtk_crtc_lcm_ATA(struct drm_crtc *crtc)
 {

@@ -320,6 +320,18 @@ int charger_dev_get_eoc_current(struct charger_device *chg_dev, u32 *uA)
 }
 EXPORT_SYMBOL(charger_dev_get_eoc_current);
 
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+int charger_dev_set_enable_term(struct charger_device *chg_dev, bool enable)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_enable_term)
+		chg_dev->ops->set_enable_term(chg_dev, enable);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_enable_term);
+#endif
+
 int charger_dev_kick_wdt(struct charger_device *chg_dev)
 {
 	if (chg_dev != NULL && chg_dev->ops != NULL && chg_dev->ops->kick_wdt)
@@ -348,6 +360,17 @@ int charger_dev_get_constant_voltage(struct charger_device *chg_dev, u32 *uV)
 	return -EOPNOTSUPP;
 }
 EXPORT_SYMBOL(charger_dev_get_constant_voltage);
+
+int charger_dev_set_recharge(struct charger_device *chg_dev, u32 uV)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_recharge)
+		return chg_dev->ops->set_recharge(chg_dev, uV);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_recharge);
+
 
 /* for mt6375 solution */
 int cs_dev_check_cs_temp(struct charger_device *chg_dev)
@@ -437,6 +460,28 @@ int charger_dev_get_mivr(struct charger_device *chg_dev, u32 *uV)
 	return -EOPNOTSUPP;
 }
 EXPORT_SYMBOL(charger_dev_get_mivr);
+
+//gujiayin.wt,add shipmode ctrl satrt
+int charger_dev_set_shipmode(struct charger_device *chg_dev, bool en)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_shipmode)
+		return chg_dev->ops->set_shipmode(chg_dev, en);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_shipmode);
+
+int charger_dev_set_shipmode_delay(struct charger_device *chg_dev, bool en)
+{
+	if (chg_dev != NULL && chg_dev->ops != NULL &&
+	    chg_dev->ops->set_shipmode)
+		return chg_dev->ops->set_shipmode_delay(chg_dev, en);
+
+	return -ENOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_shipmode_delay);
+//gujiayin.wt,add shipmode ctrl end
 
 int charger_dev_enable_powerpath(struct charger_device *chg_dev, bool en)
 {
@@ -900,6 +945,90 @@ int charger_dev_enable_hidden_mode(struct charger_device *charger_dev, bool en)
 }
 EXPORT_SYMBOL(charger_dev_enable_hidden_mode);
 
+/* ALPS09479827 Charger: add charger class APIs of MT6360 for factory */
+int charger_dev_get_vsys(struct charger_device *charger_dev, u32 *vsys)
+{
+	if (charger_dev != NULL && charger_dev->ops != NULL &&
+	    charger_dev->ops->get_vsys_adc)
+		return charger_dev->ops->get_vsys_adc(charger_dev, vsys);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_vsys);
+
+int charger_dev_set_eoc_timer(struct charger_device *charger_dev,
+				unsigned int mins)
+{
+	if (charger_dev != NULL && charger_dev->ops != NULL &&
+		charger_dev->ops->set_eoc_timer)
+		return charger_dev->ops->set_eoc_timer(charger_dev, mins);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_eoc_timer);
+
+int charger_dev_enable_eoc(struct charger_device *charger_dev,
+				bool en)
+{
+	if (charger_dev != NULL && charger_dev->ops != NULL &&
+		charger_dev->ops->enable_eoc)
+		return charger_dev->ops->enable_eoc(charger_dev, en);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_enable_eoc);
+
+int charger_dev_enable_ship_mode(struct charger_device *charger_dev,
+				bool batdet_dis_dly)
+{
+	if (charger_dev != NULL && charger_dev->ops != NULL &&
+	    charger_dev->ops->enable_ship_mode)
+		return charger_dev->ops->enable_ship_mode(charger_dev, batdet_dis_dly);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_enable_ship_mode);
+
+int charger_dev_enable_aicc(struct charger_device *charger_dev, bool en)
+{
+	if (charger_dev != NULL && charger_dev->ops != NULL &&
+	    charger_dev->ops->enable_aicc)
+		return charger_dev->ops->enable_aicc(charger_dev, en);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_enable_aicc);
+
+int charger_dev_en_wdt(struct charger_device *charger_dev, bool en)
+{
+	if (charger_dev != NULL && charger_dev->ops != NULL &&
+		charger_dev->ops->en_wdt)
+		return charger_dev->ops->en_wdt(charger_dev, en);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_en_wdt);
+
+int charger_dev_en_ilim(struct charger_device *charger_dev, bool en)
+{
+	if (charger_dev != NULL && charger_dev->ops != NULL &&
+	    charger_dev->ops->en_ilim)
+		return charger_dev->ops->en_ilim(charger_dev, en);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_en_ilim);
+
+int charger_dev_set_iinlmtsel(struct charger_device *charger_dev, bool en)
+{
+	if (charger_dev != NULL && charger_dev->ops != NULL &&
+	    charger_dev->ops->set_iinlmtsel)
+		return charger_dev->ops->set_iinlmtsel(charger_dev, en);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_set_iinlmtsel);
+
 int charger_dev_set_property(struct charger_device *charger_dev,
 			     enum charger_property prop,
 			     union charger_propval *val)
@@ -923,6 +1052,26 @@ int charger_dev_get_property(struct charger_device *charger_dev,
 	return -EOPNOTSUPP;
 }
 EXPORT_SYMBOL(charger_dev_get_property);
+
+int charger_dev_get_health(struct charger_device *charger_dev, int *health)
+{
+	if (charger_dev != NULL && charger_dev->ops != NULL &&
+		charger_dev->ops->get_health)
+		return charger_dev->ops->get_health(charger_dev, health);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_health);
+
+int charger_dev_get_charge_type(struct charger_device *charger_dev, int *type)
+{
+	if (charger_dev != NULL && charger_dev->ops != NULL &&
+	    charger_dev->ops->get_charge_type)
+		return charger_dev->ops->get_charge_type(charger_dev, type);
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(charger_dev_get_charge_type);
 
 static DEVICE_ATTR_RO(name);
 

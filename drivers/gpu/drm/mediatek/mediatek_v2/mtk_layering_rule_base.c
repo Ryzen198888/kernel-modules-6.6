@@ -80,7 +80,8 @@ static DEFINE_MUTEX(layering_info_lock);
 #define DISP_LAYER_RULE_MAX_NUM 1024
 
 #define DISP_EXDMA_LAYER_LIMIT 7
-#define DISP_DUAL_EXDMA_LAYER_LIMIT 4
+#define DISP_BLENDER_LAYER_LIMIT 9
+
 static struct {
 	enum LYE_HELPER_OPT opt;
 	unsigned int val;
@@ -2337,6 +2338,7 @@ static int _calc_hrt_num(struct drm_device *dev,
 
 	for (i = 0; i < disp_info->layer_num[disp]; i++) {
 		int ovl_idx;
+		int skipped = 0;
 
 		layer_info = &disp_info->input_config[disp][i];
 		if (disp_info->gles_head[disp] == -1 ||
@@ -2375,14 +2377,18 @@ static int _calc_hrt_num(struct drm_device *dev,
 				}
 			}
 
-			sum_overlap_w += overlap_w;
-			add_layer_entry(layer_info, true, overlap_w);
-			if ((disp_idx == HRT_PRIMARY) && bw_monitor_is_on) {
-				sum_overlap_w_of_bwm += overlap_w_of_bwm;
-				DDPDBG_BWM("BWM line:%d sum_o_w:%d sum_o_w_of_bwm:%d\n",
-					__LINE__, sum_overlap_w, sum_overlap_w_of_bwm);
-				add_layer_entry_for_compare(layer_info, true,
-					overlap_w_of_bwm);
+			if (layer_info->src_width > 40 || skipped == 1) {
+				sum_overlap_w += overlap_w;
+				add_layer_entry(layer_info, true, overlap_w);
+				if ((disp_idx == HRT_PRIMARY) && bw_monitor_is_on) {
+					sum_overlap_w_of_bwm += overlap_w_of_bwm;
+					DDPDBG_BWM("BWM line:%d sum_o_w:%d sum_o_w_of_bwm:%d\n",
+						__LINE__, sum_overlap_w, sum_overlap_w_of_bwm);
+					add_layer_entry_for_compare(layer_info, true,
+						overlap_w_of_bwm);
+				}
+			} else {
+				skipped = 1;
 			}
 		} else if (i == disp_info->gles_head[disp]) {
 			/* Add GLES layer */
@@ -2996,64 +3002,33 @@ static int mtk_lye_get_comp_id(int disp_idx, int disp_list, struct drm_device *d
 	return DDP_COMPONENT_OVL2_2L;
 }
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
 static int mtk_lye_get_exdma_comp_id(int disp_idx, int layer_idx,
-	struct drm_device *drm_dev, int fun_lye)
+	struct mtk_drm_private *priv, struct mtk_drm_crtc *mtk_crtc, int fun_lye, int rsz_lye)
 {
-	struct mtk_drm_private *priv = drm_dev->dev_private;
-	struct drm_crtc *crtc = priv->crtc[disp_idx];
-	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
-	int first_exdma_comp = mtk_crtc->first_exdma->id;
-	int exdma_comp = 0;
-
-	if (layer_idx < (DISP_EXDMA_LAYER_LIMIT + fun_lye))
-		exdma_comp = first_exdma_comp + layer_idx - fun_lye;
-	else
-		exdma_comp = first_exdma_comp + layer_idx
-					- DISP_EXDMA_LAYER_LIMIT - fun_lye;
-
-	DDPINFO("%s, %d, disp_id:%d, fun_lye:%d, exdma_comp:%s\n",
-		__func__, __LINE__, disp_idx, fun_lye,
-		mtk_dump_comp_str_id(exdma_comp));
-
-	return exdma_comp;
-}
-#else
-static int mtk_lye_get_exdma_comp_id(int disp_idx, int layer_idx,
-	struct drm_device *drm_dev, int fun_lye)
-{
-	struct mtk_drm_private *priv = drm_dev->dev_private;
-
 	/* TODO: The component ID should be changed by ddp path and platforms */
+	/* need align with mtk_crtc_get_plane_comp_id */
+
 	if (disp_idx == 0) {
+		int exdma_comp = 0;
+		int first_comp = 0;
+
 		if (priv->data->mmsys_id == MMSYS_MT6991) {
-			int exdma_comp = 0;
-#if IS_ENABLED(CONFIG_MTK_LCM_DUAL_PORT_SUPPORT)
-			if (layer_idx < (DISP_DUAL_EXDMA_LAYER_LIMIT + fun_lye))
-				exdma_comp = DDP_COMPONENT_OVL_EXDMA3 + ((layer_idx - fun_lye) * 2);
+			if (rsz_lye)
+				first_comp = DDP_COMPONENT_OVL_EXDMA3;
 			else
-				exdma_comp = DDP_COMPONENT_OVL1_EXDMA4 + (layer_idx
-									- DISP_DUAL_EXDMA_LAYER_LIMIT - fun_lye) * 2;
-#else
-			if (layer_idx < (DISP_EXDMA_LAYER_LIMIT + fun_lye))
-				exdma_comp = DDP_COMPONENT_OVL_EXDMA3 + layer_idx - fun_lye;
-			else
-				exdma_comp = DDP_COMPONENT_OVL1_EXDMA3 + layer_idx
-									- DISP_EXDMA_LAYER_LIMIT - fun_lye;
-#endif
-			return exdma_comp;
+				first_comp = DDP_COMPONENT_OVL_EXDMA2;
 		}
+		if (mtk_crtc->path_data->is_exdma_dual_layer)
+			exdma_comp = first_comp + ((layer_idx - fun_lye) * 2);
+		else
+			exdma_comp = first_comp + layer_idx - fun_lye;
+
+		return exdma_comp;
 	} else if (disp_idx == 1) {
 		if (get_layering_opt(LYE_OPT_SPDA_OVL_SWITCH)) {
-			struct drm_crtc *crtc = priv->crtc[disp_idx];
-			struct mtk_drm_crtc *mtk_crtc;
 			struct mtk_ddp_comp *comp;
 			unsigned int i, j;
 
-			if (!crtc)
-				return DDP_COMPONENT_OVL2_2L;
-
-			mtk_crtc = to_mtk_crtc(crtc);
 			//disp_idx 1 does not exist multiple mode yet
 			for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j)
 				if (comp)
@@ -3090,6 +3065,82 @@ static int mtk_lye_get_exdma_comp_id(int disp_idx, int layer_idx,
 			return DDP_COMPONENT_OVL2_2L;
 	} else if (disp_idx == 3) {
 		if (get_layering_opt(LYE_OPT_SPDA_OVL_SWITCH)) {
+			struct mtk_ddp_comp *comp;
+			unsigned int i, j;
+
+			//disp_idx 3 does not exist multiple mode yet
+			for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j)
+				if (comp)
+					break;
+			if (comp)
+				return comp->id;
+		} else if (priv->data->mmsys_id == MMSYS_MT6983)
+			return DDP_COMPONENT_OVL0_2L_NWCG;
+		else if (priv->data->mmsys_id == MMSYS_MT6985 ||
+				priv->data->mmsys_id == MMSYS_MT6897)
+			return DDP_COMPONENT_OVL7_2L;
+		else if (priv->data->mmsys_id == MMSYS_MT6989)
+			return DDP_COMPONENT_OVL5_2L;
+		else if (priv->data->mmsys_id == MMSYS_MT6991)
+			return (DDP_COMPONENT_OVL1_EXDMA8 + layer_idx - fun_lye);
+		else
+			return DDP_COMPONENT_OVL2_2L;
+	}
+
+	DDPMSG("[E] Invalid disp_idx:%d\n", disp_idx);
+	return DDP_COMPONENT_OVL_EXDMA3;
+}
+
+static int mtk_lye_get_blender_comp_id(int disp_idx, int layer_idx,
+	struct mtk_drm_private *priv, struct mtk_drm_crtc *mtk_crtc,
+	int blender_lye, int dual_blender)
+{
+	/* TODO: The component ID should be changed by ddp path and platforms */
+	if (disp_idx == 0) {
+		int bld_comp = 0;
+		int first_bld = 0;
+		if (priv->data->mmsys_id == MMSYS_MT6991) {
+			first_bld = DDP_COMPONENT_OVL0_BLENDER1;
+
+			bld_comp = first_bld + layer_idx - blender_lye + dual_blender;
+
+			return bld_comp;
+		}
+	} else if (disp_idx == 1) {
+		if (get_layering_opt(LYE_OPT_SPDA_OVL_SWITCH)) {
+			struct drm_crtc *crtc = priv->crtc[disp_idx];
+			struct mtk_drm_crtc *mtk_crtc;
+			struct mtk_ddp_comp *comp;
+			unsigned int i, j;
+
+			if (!crtc)
+				return DDP_COMPONENT_OVL2_2L;
+
+			mtk_crtc = to_mtk_crtc(crtc);
+			//disp_idx 1 does not exist multiple mode yet
+			for_each_comp_in_cur_crtc_path(comp, mtk_crtc, i, j)
+				if (comp)
+					break;
+			if (comp)
+				return comp->id;
+		} else if (priv->data->mmsys_id == MMSYS_MT6991) {
+			int bld_comp = 0;
+
+			bld_comp = DDP_COMPONENT_OVL1_BLENDER5  + ((layer_idx - blender_lye) * 2);
+
+			return bld_comp;
+		}
+	} else if (disp_idx == 2) {
+		if (priv->data->mmsys_id == MMSYS_MT6991) {
+			int bld_comp = 0;
+
+			bld_comp = DDP_COMPONENT_OVL1_BLENDER5 + ((layer_idx - blender_lye) * 2);
+
+			return bld_comp;
+		} else
+			return DDP_COMPONENT_OVL2_2L;
+	} else if (disp_idx == 3) {
+		if (get_layering_opt(LYE_OPT_SPDA_OVL_SWITCH)) {
 			struct drm_crtc *crtc = priv->crtc[disp_idx];
 			struct mtk_drm_crtc *mtk_crtc;
 			struct mtk_ddp_comp *comp;
@@ -3105,38 +3156,40 @@ static int mtk_lye_get_exdma_comp_id(int disp_idx, int layer_idx,
 					break;
 			if (comp)
 				return comp->id;
-		} else if (priv->data->mmsys_id == MMSYS_MT6983)
-			return DDP_COMPONENT_OVL0_2L_NWCG;
-		else if (priv->data->mmsys_id == MMSYS_MT6985 ||
-				priv->data->mmsys_id == MMSYS_MT6897)
-			return DDP_COMPONENT_OVL7_2L;
-		else if (priv->data->mmsys_id == MMSYS_MT6989)
-			return DDP_COMPONENT_OVL5_2L;
-		else if (priv->data->mmsys_id == MMSYS_MT6991)
-			return (DDP_COMPONENT_OVL1_EXDMA4 + layer_idx - fun_lye);
+		} else if (priv->data->mmsys_id == MMSYS_MT6991)
+			return (DDP_COMPONENT_OVL1_BLENDER7 + layer_idx - blender_lye);
 		else
 			return DDP_COMPONENT_OVL2_2L;
 	}
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
-	else {
-		struct drm_crtc *crtc = priv->crtc[disp_idx];
-		struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
-		int first_exdma_comp = mtk_crtc->first_exdma->id;
-		int exdma_comp = 0;
 
-		if (layer_idx < (DISP_EXDMA_LAYER_LIMIT + fun_lye))
-			exdma_comp = first_exdma_comp + layer_idx - fun_lye;
-		else
-			exdma_comp = first_exdma_comp + layer_idx
-						- DISP_EXDMA_LAYER_LIMIT - fun_lye;
-		return exdma_comp;
-	}
-#endif
-
-	DDPPR_ERR("Invalid disp_idx:%d\n", disp_idx);
-	return DDP_COMPONENT_OVL_EXDMA3;
+	DDPMSG("[E] Invalid disp_idx:%d\n", disp_idx);
+	return DDP_COMPONENT_OVL0_BLENDER1;
 }
-#endif
+
+static int mtk_lye_get_dual_exdma_id(int comp_id, struct mtk_drm_crtc *mtk_crtc,
+				struct mtk_drm_private *priv)
+{
+	if (priv->data->mmsys_id == MMSYS_MT6991) {
+		if (mtk_crtc->path_data->is_exdma_dual_layer)
+			return comp_id + 1;
+		else
+			return 0;
+	}
+	return 0;
+}
+
+static int mtk_lye_get_dual_blender_id(int comp_id, struct mtk_drm_crtc *mtk_crtc,
+				struct mtk_drm_private *priv)
+{
+	if (priv->data->mmsys_id == MMSYS_MT6991) {
+		if (mtk_crtc->path_data->is_exdma_dual_layer)
+			return comp_id + 1;
+		else
+			return 0;
+	}
+	return 0;
+}
+
 
 static int mtk_lye_get_lye_id(int disp_idx, int disp_list, struct drm_device *drm_dev,
 			      int layer_map_idx)
@@ -3284,8 +3337,10 @@ static int _dispatch_lye_blob_idx(struct drm_mtk_layering_info *disp_info,
 	struct drm_crtc *crtc = NULL;
 	struct mtk_drm_crtc *mtk_crtc = NULL;
 	struct mtk_drm_private *priv = drm_dev->dev_private;
-	int fun_lye = 0;
+	int fun_lye = 0, rsz_lye = 0, rpo_mml_lye = 0;
+	int blender_lye = 0, dual_blender = 0;
 	int mml_decouple2 = 0;
+	int last_blender = 0;
 
 	mml_decouple2 = (mtk_drm_get_mml_mode_caps() & MTK_MML_DISP_DECOUPLE2_LAYER?1:0);
 
@@ -3307,6 +3362,8 @@ static int _dispatch_lye_blob_idx(struct drm_mtk_layering_info *disp_info,
 				      MTK_DISP_CLIENT_CLEAR_LAYER)) {
 			clear_idx = i;
 			break;
+		} else if (mtk_has_layer_cap(layer_info, MTK_DISP_RSZ_LAYER)) {
+			rsz_lye++;
 		}
 	}
 
@@ -3324,9 +3381,13 @@ static int _dispatch_lye_blob_idx(struct drm_mtk_layering_info *disp_info,
 			lyeblob_ids->fbt_gles_tail = disp_info->gles_tail[HRT_PRIMARY];
 		}
 	}
+	DDPMSG("%s layer_num = %d\n",__func__, disp_info->layer_num[idx]);
 	for (i = 0; i < disp_info->layer_num[idx]; i++) {
 
 		layer_info = &disp_info->input_config[idx][i];
+		rpo_mml_lye = 0;
+		comp_state.dual_comp_id = 0;
+		comp_state.dual_blender_comp_id = 0;
 
 		if (clear_idx < 0 &&
 		    mtk_has_layer_cap(layer_info, MTK_DISP_CLIENT_CLEAR_LAYER))
@@ -3343,6 +3404,7 @@ static int _dispatch_lye_blob_idx(struct drm_mtk_layering_info *disp_info,
 		    i != disp_info->gles_head[idx]) {
 			layer_info->ovl_id = plane_idx - 1;
 			fun_lye++;
+			blender_lye++;
 			if (disp_idx == HRT_PRIMARY)
 				lyeblob_ids->fbt_layer_id = plane_idx - 1;
 
@@ -3351,6 +3413,10 @@ static int _dispatch_lye_blob_idx(struct drm_mtk_layering_info *disp_info,
 
 		if (!is_extended_layer(layer_info))
 			layer_map &= ~layer_map_idx;
+		else {
+			fun_lye++;
+			blender_lye++;
+		}
 
 		layer_map_idx = HRT_GET_FIRST_SET_BIT(layer_map);
 		if (priv->data->ovl_exdma_rule) {
@@ -3358,24 +3424,36 @@ static int _dispatch_lye_blob_idx(struct drm_mtk_layering_info *disp_info,
 			if (mtk_has_layer_cap(layer_info, MTK_MML_DISP_DIRECT_DECOUPLE_LAYER)) {
 				comp_state.comp_id = DDP_COMPONENT_OVL_EXDMA0;
 				fun_lye++;
+				rpo_mml_lye = 1;
 			} else if (mtk_has_layer_cap(layer_info, MTK_MML_DISP_DIRECT_LINK_LAYER)) {
 				comp_state.comp_id = DDP_COMPONENT_OVL_EXDMA0;
-				if (mtk_has_layer_cap(layer_info, MTK_DISP_CLIENT_CLEAR_LAYER))
+				if (mtk_has_layer_cap(layer_info, MTK_DISP_CLIENT_CLEAR_LAYER)) {
 					fun_lye = 0;
-				else
+					blender_lye = -1;
+				} else
 					fun_lye++;
+				rpo_mml_lye = 1;
 			} else if (mtk_has_layer_cap(layer_info, MTK_DISP_RSZ_LAYER)) {
 				comp_state.comp_id = DDP_COMPONENT_OVL_EXDMA2;
 				fun_lye++;
+				rpo_mml_lye = 1;
 			} else if (mtk_has_layer_cap(layer_info, MTK_DISP_CLIENT_CLEAR_LAYER)) {
-				comp_state.comp_id = DDP_COMPONENT_OVL_EXDMA3;
+				comp_state.comp_id = DDP_COMPONENT_OVL_EXDMA2;
+				if (mtk_crtc->path_data->is_exdma_dual_layer)
+					comp_state.dual_comp_id =
+						mtk_lye_get_dual_exdma_id(comp_state.comp_id, mtk_crtc, priv);
 				fun_lye = -1;
+				blender_lye = -1;
 			} else {
 				comp_state.comp_id =
-					mtk_lye_get_exdma_comp_id(disp_idx, i, drm_dev, fun_lye);
+					mtk_lye_get_exdma_comp_id(disp_idx, i, priv, mtk_crtc, fun_lye, rsz_lye);
+				if (mtk_crtc->path_data->is_exdma_dual_layer)
+					comp_state.dual_comp_id =
+						mtk_lye_get_dual_exdma_id(comp_state.comp_id, mtk_crtc, priv);
 			}
-			DDPINFO("%s disp_idx %d, i %d, fun_lye %d, comp %d\n", __func__,
-				disp_idx, i, fun_lye, comp_state.comp_id);
+			DDPINFO("%s disp_idx %d, i %d, fun_lye %d, rsz_lye %d, comp %s dual %s\n", __func__,
+				disp_idx, i, fun_lye, rsz_lye, mtk_dump_comp_str_id(comp_state.comp_id),
+				mtk_dump_comp_str_id(comp_state.dual_comp_id));
 			comp_state.lye_id = 0;
 		} else {
 			comp_state.comp_id =
@@ -3410,11 +3488,29 @@ static int _dispatch_lye_blob_idx(struct drm_mtk_layering_info *disp_info,
 		if (is_extended_layer(layer_info)) {
 			comp_state.ext_lye_id = LYE_EXT0 + ext_cnt;
 			ext_cnt++;
+			if (mtk_crtc->path_data->is_exdma_dual_layer &&
+				comp_state.comp_id == prev_comp_id && rpo_mml_lye == 0)
+				dual_blender--;
 		} else {
 			if (comp_state.comp_id != prev_comp_id)
 				ext_cnt = 0;
 			comp_state.ext_lye_id = LYE_NORMAL;
 		}
+
+		if (priv->data->ovl_exdma_rule) {
+			comp_state.blender_comp_id =
+				mtk_lye_get_blender_comp_id(disp_idx, i, priv, mtk_crtc, blender_lye, dual_blender);
+			if (mtk_crtc->path_data->is_exdma_dual_layer && rpo_mml_lye == 0) {
+				dual_blender++;
+				comp_state.dual_blender_comp_id =
+					mtk_lye_get_dual_blender_id(comp_state.blender_comp_id, mtk_crtc, priv);
+			}
+		}
+
+		DDPINFO("dispatch comp %s ,bind %s dual_bind %s, fun_lye %d\n",
+			mtk_dump_comp_str_id(comp_state.comp_id),
+			mtk_dump_comp_str_id(comp_state.blender_comp_id),
+			mtk_dump_comp_str_id(comp_state.dual_blender_comp_id), blender_lye);
 
 		if (disp_idx == 0 &&
 			((comp_state.comp_id == DDP_COMPONENT_OVL0_2L) ||
@@ -4203,9 +4299,21 @@ static int RPO_rule(struct drm_crtc *crtc,
 
 		if (!is_rsz_valid(c))
 			continue;
-
-		if (same_ratio_limitation(crtc, c, RATIO_LIMIT, disp_w, disp_h))
-			continue;
+		if (!(!(mtk_crtc->is_dual_pipe) &&
+			(i == 0 && private && private->data &&
+			((private->data->mmsys_id == MMSYS_MT6761) ||
+			(private->data->mmsys_id == MMSYS_MT6765) ||
+			(private->data->mmsys_id == MMSYS_MT6768) ||
+			(private->data->mmsys_id == MMSYS_MT6781) ||
+			(private->data->mmsys_id == MMSYS_MT6877) ||
+			(private->data->mmsys_id == MMSYS_MT6833) ||
+			(private->data->mmsys_id == MMSYS_MT6853) ||
+			(private->data->mmsys_id == MMSYS_MT6885) ||
+			(private->data->mmsys_id == MMSYS_MT6991))))) {
+			if (same_ratio_limitation(crtc, c, RATIO_LIMIT,
+				disp_w, disp_h))
+				continue;
+		}
 
 		mtk_rect_make(&src_layer_roi,
 			((c->dst_offset_x * c->src_width * 10) / c->dst_width + 5) / 10,

@@ -33,4 +33,10 @@ struct EEPROM_DRV_FD_DATA {
 	struct CAM_CAL_SENSOR_INFO sensor_info;
 };
 
+//+bugS96901AA5-742,litao.wt,ADD,2024/08/28,add for decoupling code.
+#if defined(__CONFIG_WING_CAM_CAL__)
+#include "eeprom_wing_custom.h"
+#endif
+//-bugS96901AA5-742,litao.wt,ADD,2024/08/28,add for decoupling code.
+
 #endif

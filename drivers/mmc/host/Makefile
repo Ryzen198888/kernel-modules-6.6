@@ -12,7 +12,9 @@ ccflags-y += -I$(srctree)/drivers/mmc/host/
 ccflags-y += -I$(srctree)/include/ufs/
 
 obj-$(CONFIG_DEVICE_MODULES_MMC_MTK)			+= mtk-sd.o
-obj-$(CONFIG_DEVICE_MODULES_MMC_MTK_PRO)		+= mtk-mmc.o
+obj-$(CONFIG_DEVICE_MODULES_MMC_MTK_PRO)		+= mtk-mmc-mod.o
+mtk-mmc-mod-y			:= mtk-mmc.o
+mtk-mmc-mod-$(CONFIG_SEC_MMC_FEATURE) += mmc-sec-feature.o mmc-sec-sysfs.o
 obj-$(CONFIG_DEVICE_MODULES_MMC_DEBUG)			+= mtk-mmc-dbg.o
 obj-$(CONFIG_DEVICE_MODULES_MMC_MTK_MMC_WP)		+= mtk-mmc-wp.o
 obj-$(CONFIG_DEVICE_MODULES_MMC_CQHCI)			+= cqhci.o

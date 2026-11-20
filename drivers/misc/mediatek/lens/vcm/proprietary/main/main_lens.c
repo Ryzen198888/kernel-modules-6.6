@@ -79,6 +79,25 @@ static struct stAF_OisPosInfo OisPosInfo;
 /* ------------------------- */
 
 static struct stAF_DrvList g_stAF_DrvList[MAX_NUM_OF_LENS] = {
+//+bugS96901AA5-742,daizheng.wt,ADD,2024/08/28,add af gt9778 bringup code.
+	{1, AFDRV_TRULY_S5KJN1_GT9778AF, TRULY_S5KJN1_GT9778AF_SetI2Cclient, TRULY_S5KJN1_GT9778AF_Ioctl,
+	 TRULY_S5KJN1_GT9778AF_Release, TRULY_S5KJN1_GT9778AF_GetFileName, NULL},
+	{1, AFDRV_ST_S5KJN1_GT9778AF, ST_S5KJN1_GT9778AF_SetI2Cclient, ST_S5KJN1_GT9778AF_Ioctl,
+	 ST_S5KJN1_GT9778AF_Release, ST_S5KJN1_GT9778AF_GetFileName, NULL},
+	{1, AFDRV_TXD_HI5022Q_GT9778AF, TXD_HI5022Q_GT9778AF_SetI2Cclient, TXD_HI5022Q_GT9778AF_Ioctl,
+	 TXD_HI5022Q_GT9778AF_Release, TXD_HI5022Q_GT9778AF_GetFileName, NULL},
+//-bugS96901AA5-742,daizheng.wt,ADD,2024/08/28,add af gt9778 bringup code.
+	//+S96818AA3-866,chenjiaoyan.wt,ADD,2024/08/27, main camera AF bringup
+	{1, AFDRV_N28TRULYHI5021Q_AW8601WAF, N28TRULYHI5021Q_AW8601WAF_SetI2Cclient, N28TRULYHI5021Q_AW8601WAF_Ioctl,
+	 N28TRULYHI5021Q_AW8601WAF_Release, N28TRULYHI5021Q_AW8601WAF_GetFileName, NULL},
+	{1, AFDRV_N28HI5021QDC_DW9800WAF, N28HI5021QDC_DW9800WAF_SetI2Cclient, N28HI5021QDC_DW9800WAF_Ioctl,
+	 N28HI5021QDC_DW9800WAF_Release, N28HI5021QDC_DW9800WAF_GetFileName, NULL},
+	{1, AFDRV_N28S5KJN1TRULY_GT9778AF, N28S5KJN1TRULY_GT9778AF_SetI2Cclient, N28S5KJN1TRULY_GT9778AF_Ioctl,
+	 N28S5KJN1TRULY_GT9778AF_Release, N28S5KJN1TRULY_GT9778AF_GetFileName, NULL},
+	{1, AFDRV_N28S5KJN1DC_GT9778AF, N28S5KJN1DC_GT9778AF_SetI2Cclient, N28S5KJN1DC_GT9778AF_Ioctl,
+	 N28S5KJN1DC_GT9778AF_Release, N28S5KJN1DC_GT9778AF_GetFileName, NULL},
+	//-S96818AA3-866,chenjiaoyan.wt,ADD,2024/08/27, main camera AF bringup
+	#if 0
 	{1, AFDRV_DW9718TAF, DW9718TAF_SetI2Cclient, DW9718TAF_Ioctl,
 	 DW9718TAF_Release, DW9718TAF_GetFileName, NULL},
 	{1, AFDRV_GT9772AF, GT9772AF_SetI2Cclient, GT9772AF_Ioctl,
@@ -148,6 +167,7 @@ static struct stAF_DrvList g_stAF_DrvList[MAX_NUM_OF_LENS] = {
 	 LC898122AF_Release, LC898122AF_GetFileName, NULL},
 	{1, AFDRV_WV511AAF, WV511AAF_SetI2Cclient, WV511AAF_Ioctl,
 	 WV511AAF_Release, WV511AAF_GetFileName, NULL},
+	#endif
 };
 
 static struct stAF_DrvList *g_pstAF_CurDrv;
@@ -277,8 +297,10 @@ static long AF_SetMotorName(__user struct stAF_MotorName *pstMotorName)
 	struct stAF_MotorName stMotorName;
 
 	if (copy_from_user(&stMotorName, pstMotorName,
-			   sizeof(struct stAF_MotorName)))
+			   sizeof(struct stAF_MotorName))) {
 		LOG_INF("copy to user failed when getting motor information\n");
+		return i4RetValue;
+	}
 
 	for (i = 0; i < MAX_NUM_OF_LENS; i++) {
 		if (g_stAF_DrvList[i].uEnable != 1)
@@ -371,8 +393,10 @@ static long AF_Ioctl(struct file *a_pstFile, unsigned int a_u4Command,
 			(__user struct stAF_MotorName *)a_u4Param;
 
 	if (copy_from_user(&stMotorName, pstMotorName,
-			   sizeof(struct stAF_MotorName)))
+			   sizeof(struct stAF_MotorName))) {
 		LOG_INF("copy to user failed when getting motor information\n");
+		break;
+	}
 
 	LOG_INF("GETDRVNAME : set driver name(%s)\n", stMotorName.uMotorName);
 

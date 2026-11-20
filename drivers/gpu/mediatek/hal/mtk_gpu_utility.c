@@ -57,6 +57,21 @@ bool mtk_get_gpu_loading(unsigned int *pLoading)
 }
 EXPORT_SYMBOL(mtk_get_gpu_loading);
 
+unsigned int (*mtk_get_gpu_loading_avg_fp)(void) = NULL;
+EXPORT_SYMBOL(mtk_get_gpu_loading_avg_fp);
+
+bool mtk_get_gpu_loading_avg(unsigned int *pLoading)
+{
+	if (mtk_get_gpu_loading_avg_fp != NULL) {
+		if (pLoading) {
+			*pLoading = mtk_get_gpu_loading_avg_fp();
+			return true;
+		}
+	}
+	return false;
+}
+EXPORT_SYMBOL(mtk_get_gpu_loading_avg);
+
 unsigned int (*mtk_get_gpu_block_fp)(void) = NULL;
 EXPORT_SYMBOL(mtk_get_gpu_block_fp);
 
@@ -131,7 +146,22 @@ bool mtk_custom_get_gpu_freq_level_count(unsigned int *pui32FreqLevelCount)
 EXPORT_SYMBOL(mtk_custom_get_gpu_freq_level_count);
 
 /* -------------------------------------------------------------------------- */
+unsigned long (*mtk_get_custom_boost_gpu_freq_fp)(void) = NULL;
+EXPORT_SYMBOL(mtk_get_custom_boost_gpu_freq_fp);
 
+bool mtk_get_custom_boost_gpu_freq(unsigned long *pulFreq)
+{
+	if (mtk_get_custom_boost_gpu_freq_fp != NULL) {
+		if (pulFreq) {
+			*pulFreq = mtk_get_custom_boost_gpu_freq_fp();
+			return true;
+		}
+	}
+	return false;
+}
+EXPORT_SYMBOL(mtk_get_custom_boost_gpu_freq);
+
+/* -------------------------------------------------------------------------- */
 void (*mtk_custom_boost_gpu_freq_fp)(unsigned int ui32FreqLevel) = NULL;
 EXPORT_SYMBOL(mtk_custom_boost_gpu_freq_fp);
 
@@ -144,6 +174,22 @@ bool mtk_custom_boost_gpu_freq(unsigned int ui32FreqLevel)
 	return false;
 }
 EXPORT_SYMBOL(mtk_custom_boost_gpu_freq);
+
+/* -------------------------------------------------------------------------- */
+unsigned long (*mtk_get_custom_upbound_gpu_freq_fp)(void) = NULL;
+EXPORT_SYMBOL(mtk_get_custom_upbound_gpu_freq_fp);
+
+bool mtk_get_custom_upbound_gpu_freq(unsigned long *pulFreq)
+{
+	if (mtk_get_custom_upbound_gpu_freq_fp != NULL) {
+		if (pulFreq) {
+			*pulFreq = mtk_get_custom_upbound_gpu_freq_fp();
+			return true;
+		}
+	}
+	return false;
+}
+EXPORT_SYMBOL(mtk_get_custom_upbound_gpu_freq);
 
 /* -------------------------------------------------------------------------- */
 

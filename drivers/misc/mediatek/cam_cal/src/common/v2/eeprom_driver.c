@@ -166,6 +166,10 @@ static ssize_t eeprom_read(struct file *a_file, char __user *user_buffer,
 	if (kbuf == NULL)
 		return -ENOMEM;
 
+	#if defined(__CONFIG_WING_CAM_CAL__)
+	set_eeprom_read_device_id_bywing(pdata->sensor_info.sensor_id,NONE_SENSOR_NUM);
+	#endif
+
 	if (read_region(pdata, kbuf, *offset, size) != size ||
 	    copy_to_user(user_buffer, kbuf, size)) {
 		kfree(kbuf);

@@ -10,7 +10,7 @@
 #include "pd_dbg_info.h"
 
 /*show debug message or not */
-#define ENABLE_RT1711_DBG	0
+#define ENABLE_RT1711_DBG	1
 
 /* RT1711H Private RegMap */
 
@@ -25,12 +25,15 @@
 
 #define RT1711H_REG_BMC_CTRL				(0x90)
 #define RT1711H_REG_BMCIO_RXDZSEL			(0x93)
+#define RT1711H_REG_VCONN_CLIMITEN			(0x95)
 
 #define RT1711H_REG_RT_STATUS				(0x97)
 #define RT1711H_REG_RT_INT					(0x98)
 #define RT1711H_REG_RT_MASK					(0x99)
 
 #define RT1711H_REG_IDLE_CTRL				(0x9B)
+#define RT1711H_REG_INTRST_CTRL				(0x9C)
+#define RT1711H_REG_WATCHDOG_CTRL			(0x9D)
 #define RT1711H_REG_I2CRST_CTRL				(0X9E)
 
 #define RT1711H_REG_SWRESET				(0xA0)
@@ -103,12 +106,15 @@
  * RT1711H_REG_RT_STATUS				(0x97)
  */
 
+#define RT1711H_REG_RA_DETACH				(1<<5)
 #define RT1711H_REG_VBUS_80				(1<<1)
 
 /*
  * RT1711H_REG_RT_INT				(0x98)
  */
 
+#define RT1711H_REG_INT_RA_DETACH			(1<<5)
+#define RT1711H_REG_INT_WATCHDOG			(1<<2)
 #define RT1711H_REG_INT_VBUS_80				(1<<1)
 #define RT1711H_REG_INT_WAKEUP				(1<<0)
 
@@ -116,6 +122,8 @@
  * RT1711H_REG_RT_MASK				(0x99)
  */
 
+#define RT1711H_REG_M_RA_DETACH				(1<<5)
+#define RT1711H_REG_M_WATCHDOG				(1<<2)
 #define RT1711H_REG_M_VBUS_80				(1<<1)
 #define RT1711H_REG_M_WAKEUP				(1<<0)
 
@@ -148,6 +156,26 @@
 #endif
 
 /*
+ * RT1711H_REG_INTRST_CTRL			(0x9C)
+ */
+
+#define RT1711H_REG_INTRST_EN				(1<<7)
+
+/* timeout = (tout+1) * 0.2sec */
+#define RT1711H_REG_INTRST_SET(en, tout) \
+	((en << 7) | (tout & 0x03))
+
+/*
+ * RT1711H_REG_WATCHDOG_CTRL		(0x9D)
+ */
+
+#define RT1711H_REG_WATCHDOG_EN				(1<<7)
+
+/* timeout = (tout+1) * 0.4sec */
+#define RT1711H_REG_WATCHDOG_CTRL_SET(en, tout)	\
+	((en << 7) | (tout & 0x07))
+
+/*
  * RT1711H_REG_I2CRST_CTRL		(0x9E)
  */
 
@@ -164,5 +192,21 @@
 #else
 #define RT1711_INFO(foramt, args...)
 #endif
+
+#define CONFIG_TCPC_WATCHDOG_EN     0
+#define CONFIG_TYPEC_CAP_RA_DETACH  0
+#define CONFIG_TYPEC_CAP_LPM_WAKEUP_WATCHDOG 0
+#define CONFIG_TCPC_VSAFE0V_DETECT_IC 1
+#define CONFIG_TCPC_LOW_POWER_MODE 1
+#define CONFIG_TCPC_INTRST_EN 0
+#define CONFIG_TCPC_VCONN_SUPPLY_MODE 0
+
+#if KERNEL_VERSION(6, 6, 0) <= LINUX_VERSION_CODE
+#define RT_KERNEL_VER_OVER_6_6_0
+#endif
+
+#define TCPC_FLAGS_LPM_WAKEUP_WATCHDOG		(1<<3)
+
+#define TCPC_FLAGS_CHECK_RA_DETACHE		(1<<4)
 
 #endif /* #ifndef __LINUX_RT1711H_H */

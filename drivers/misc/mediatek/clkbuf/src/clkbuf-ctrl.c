@@ -66,6 +66,7 @@ static const struct of_device_id clkbuf_of_match[] = {
 	{ .compatible = "mediatek,mt6991-clkbuf" },
 	{ .compatible = "mediatek,mt8786-clkbuf" },
 	{ .compatible = "mediatek,mt8792-clkbuf" },
+	{ .compatible = "mediatek,mt8799-clkbuf" },
 	{}
 };
 
@@ -328,11 +329,6 @@ static int dump_all(struct device *dev)
 
 	return 0;
 }
-bool clk_buf_is_init_done(void)
-{
-	return _inited;
-}
-EXPORT_SYMBOL(clk_buf_is_init_done);
 
 static int clk_buf_dev_pm_suspend(struct device *dev)
 {

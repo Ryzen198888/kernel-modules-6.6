@@ -61,6 +61,9 @@
 #include "mtk_charger_algorithm_class.h"
 
 static bool algo_waiver_test;
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+extern bool is_mtk_pe2_probe_ok;
+#endif
 module_param(algo_waiver_test, bool, 0644);
 
 static int pe2_dbg_level = PE2_DEBUG_LEVEL;
@@ -401,7 +404,7 @@ static int pe20_set_ta_vchr(struct chg_alg_device *alg, u32 chr_volt)
 
 	} while (!pe2->is_cable_out_occur &&
 		 (pe2_hal_get_charger_type(alg) !=
-		 POWER_SUPPLY_TYPE_USB_DCP) &&
+		 POWER_SUPPLY_TYPE_UNKNOWN) &&
 		 (retry_cnt < retry_cnt_max));
 
 	if (pe2->is_cable_out_occur)
@@ -612,6 +615,27 @@ static char *pe2_state_to_str(int state)
 	return "PE2_UNKNOWN";
 }
 
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+static void pe2_set_current_config(struct chg_alg_device *alg)
+{
+	struct mtk_pe20 *pe2 = dev_get_drvdata(&alg->dev);
+
+	pe2_err("%s set:%d,%d,%d,%d,%d\n", __func__, pe2->input_current_limit1, pe2->charging_current_limit1,
+		pe2->input_current_limit2, pe2->charging_current_limit2, pe2->ref_vbat);
+
+	if (pe2->state == PE2_HW_READY) {
+		if (pe2->input_current_limit1 != -1)
+			pe2->input_current_limit1 = -1;
+		if (pe2->charging_current_limit1 != -1)
+			pe2->charging_current_limit1 = -1;
+		if (pe2->input_current_limit2 != -1)
+			pe2->input_current_limit2 = -1;
+		if (pe2->charging_current_limit2 != -1)
+			pe2->charging_current_limit2 = -1;
+	}
+}
+#endif
+
 static int _pe2_is_algo_ready(struct chg_alg_device *alg)
 {
 	struct mtk_pe20 *pe2;
@@ -628,6 +652,10 @@ static int _pe2_is_algo_ready(struct chg_alg_device *alg)
 	}
 	pe2_dbg("%s state:%s\n", __func__,
 		pe2_state_to_str(pe2->state));
+
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+	pe2_set_current_config(alg);
+#endif
 
 	switch (pe2->state) {
 	case PE2_HW_UNINIT:
@@ -1502,6 +1530,9 @@ static int mtk_pe2_probe(struct platform_device *pdev)
 
 	pe2->alg = chg_alg_device_register("pe2", &pdev->dev,
 					pe2, &pe2_alg_ops, NULL);
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+	is_mtk_pe2_probe_ok = true;
+#endif
 
 	return 0;
 }

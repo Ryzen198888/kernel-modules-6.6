@@ -117,6 +117,13 @@ aliases {
 			boost-dram = <2>;
 		};
 
+		input_booster: input_booster_ddr {
+			compatible = "samsung,input_booster";
+			interconnects = <&dvfsrc MT6873_MASTER_MCUSYS &dvfsrc MT6873_SLAVE_DDR_EMI>;
+			interconnect-names = "inputbooster-perf-bw";
+			required-opps = <&dvfsrc_freq_opp0>;
+		};
+
 		disp_pwm: disp_pwm0@1100e000 {
 			compatible = "mediatek,disp_pwm0",
 			"mediatek,mt6768-disp-pwm";
@@ -264,7 +271,7 @@ aliases {
 				<0>, /*MTK_DRM_OPT_SODI_SUPPORT*/
 				<1>, /*MTK_DRM_OPT_IDLE_MGR*/
 				<0>, /*MTK_DRM_OPT_IDLEMGR_SWTCH_DECOUPLE*/
-				<1>, /*MTK_DRM_OPT_IDLEMGR_BY_REPAINT*/
+				<0>, /*MTK_DRM_OPT_IDLEMGR_BY_REPAINT*/
 				<0>, /*MTK_DRM_OPT_IDLEMGR_ENTER_ULPS*/
 				<0>, /*MTK_DRM_OPT_IDLEMGR_KEEP_LP11*/
 				<1>, /*MTK_DRM_OPT_DYNAMIC_RDMA_GOLDEN_SETTING*/
@@ -516,16 +523,27 @@ aliases {
 		};
 	};
 
+/*+  liupeng6 ADD WIFI MAC Address use efs/wifi/.mac.info */
 	/* chosen */
 	chosen: chosen {
 		bootargs = "console=tty0 root=/dev/ram \
-vmalloc=400M swiotlb=noforce \
-8250.nr_uarts=2 \
-cgroup.memory=nosocket,nokmem \
-firmware_class.path=/vendor/firmware \
-loop.max_part=7 \
-initcall_debug=1 \
-transparent_hugepage=never";
+			vmalloc=400M swiotlb=noforce \
+			nokaslr \
+			printk.devkmsg=on \
+			8250.nr_uarts=2 \
+			cgroup.memory=nosocket,nokmem \
+			firmware_class.path=/vendor/firmware,/efs/wifi \
+			loop.max_part=7 \
+			log_buf_len=2m \
+			initcall_debug=1 \
+			memblock_memsize=procfs \
+			fault_around_bytes=32768 \
+			kswapd_cpumask=0x3f \
+			restrict_cma_redirect \
+			cgroup.memory=nokmem \
+			init_on_alloc=0 \
+			printk.devkmsg=on \
+			transparent_hugepage=never";
 		kaslr-seed = <0 0>;
 	};
 
@@ -922,6 +940,12 @@ transparent_hugepage=never";
 	mobicore: mobicore {
 		compatible = "trustonic,mobicore";
 		interrupts = <GIC_SPI 297 IRQ_TYPE_EDGE_RISING 0>;
+	};
+
+	teegris {
+		compatible = "samsung,teegris";
+		interrupts = <GIC_SPI 262 IRQ_TYPE_EDGE_RISING 0>,
+					<GIC_SPI 263 IRQ_TYPE_EDGE_RISING 0>;
 	};
 
 	tee_sanity {
@@ -1544,17 +1568,19 @@ transparent_hugepage=never";
 			mtk_gauge: mtk_gauge {
 				compatible = "mediatek,mt6358-gauge";
 				bootmode = <&chosen>;
-				charger = <&mt6370_chg>;
+				charger = <&wt_chargers>;
 				io-channels = <&pmic_auxadc AUXADC_BAT_TEMP>,
 						<&pmic_auxadc AUXADC_BATADC>,
 						<&pmic_auxadc AUXADC_VBIF>,
 						<&pmic_auxadc AUXADC_IMP>,
-						<&pmic_auxadc AUXADC_IMIX_R>;
+						<&pmic_auxadc AUXADC_IMIX_R>,
+						<&auxadc 4>;
 				io-channel-names = "pmic_battery_temp",
 						"pmic_battery_voltage",
 						"pmic_bif_voltage",
 						"pmic_ptim_voltage",
-						"pmic_ptim_r";
+						"pmic_ptim_r",
+						"batteryID-channel";
 				nvmem-cells = <&fg_init>, <&fg_soc>;
 				nvmem-cell-names = "initialization", "state-of-charge";
 
@@ -1566,7 +1592,7 @@ transparent_hugepage=never";
 	battery_manager: battery-manager {
 		compatible = "mediatek,battery manager";
 		gauge1 = <&mtk_gauge>;
-		charger = <&mt6370_chg>;
+		charger = <&wt_chargers>;
 		bootmode = <&chosen>;
 	};
 
@@ -1601,7 +1627,7 @@ transparent_hugepage=never";
 		interrupts = <GIC_SPI 73 IRQ_TYPE_EDGE_RISING 0>;
 		mediatek,key-debounce-ms = <1024>;
 		mediatek,hw-map-num = <72>;
-		mediatek,hw-init-map = <114 0 0 0 0 0 0 0 0 0 0 0 0
+		mediatek,hw-init-map = <0 115 0 0 0 0 0 0 0 0 0 0 0
 					0 0 0 0 0 0 0 0 0 0 0 0 0 0
 					0 0 0 0 0 0 0 0 0 0 0 0 0 0
 					0 0 0 0 0 0 0 0 0 0 0 0 0 0
@@ -1613,7 +1639,9 @@ transparent_hugepage=never";
 
 	mrdump_ext_rst: mrdump_ext_rst {
 		compatible = "mediatek, mrdump_ext_rst-eint";
-		mode = "IRQ";
+		mode = "RST";
+		/* S96818AA3-862, wenhui.wt,add, 20240904,VolDown + power key enter dump mode for 8s */
+		force_mode = "SYSRST";
 		status = "okay";
 	};
 
@@ -3246,7 +3274,18 @@ transparent_hugepage=never";
 		io-channels = <&auxadc 1>;
 		io-channel-names = "thermistor-ch1";
 	};
-
+	/*[S96818AA3-712,liuzhaofei@wingtech.com,modify,20240924,add the thermal NTC]*/
+	tboard_thermistor4: thermal-sensor4 {
+		compatible = "mediatek,mtboard-thermistor4";
+		io-channels = <&auxadc 2>;  //For the AUX2, Charge_THERM, wt_mtk_ts_charger.c
+		io-channel-names = "thermistor-ch3";
+	};
+	tboard_thermistor5: thermal-sensor5 {
+		compatible = "mediatek,mtboard-thermistor5";
+		io-channels = <&auxadc 3>;  //For the AUX3, Flash_THERM, wt_mtk_ts_flash.c
+		io-channel-names = "thermistor-ch4";
+	};
+	/*[S96818AA3-712,liuzhaofei@wingtech.com,modify,20240924,add the thermal NTC]*/
 	drcc: drcc {
 		compatible = "mediatek,drcc";
 		state = <255>;
@@ -3456,6 +3495,7 @@ transparent_hugepage=never";
 		cdp-block;
 		wakeup-source;
 		infracg = <&infracfg_ao>;
+		host-suspend-disable;
 		port {
 			musb_drd_switch: endpoint@0 {
 				remote-endpoint = <&usb_role>;
@@ -3474,9 +3514,14 @@ transparent_hugepage=never";
 			reg = <0 0x11cc0800 0 0x100>;
 			clocks = <&clk26m>;
 			clock-names = "ref";
-			mediatek,discth = <0x7>;
-			mediatek,eye-vrt = <0x5>;
-			mediatek,eye-term = <0x5>;
+			mediatek,discth = <0xf>;
+			mediatek,eye-vrt = <0x7>;
+			mediatek,eye-term = <0x3>;
+			mediatek,rev6 = <0x3>;
+			mediatek,disc-host= <0x9>;
+			mediatek,eye-vrt-host = <0x7>;
+			mediatek,eye-term-host = <0x3>;
+			mediatek,rev6-host = <0x3>;
 			nvmem-cells = <&u2_phy_data>;
 			nvmem-cell-names = "intr_cal";
 			nvmem-cell-masks = <0x1f>;
@@ -4813,6 +4858,12 @@ transparent_hugepage=never";
 		};
 	};
 
+	//+S96818AA3-866,limeng5.wt,ADD,2024/08/26, Flashlight ocp8111 bringup.
+	flashlights_ocp8111: flashlights_ocp8111 {
+		compatible = "mediatek,flashlights_ocp8111";
+	};
+	//-S96818AA3-866,limeng5.wt,ADD,2024/08/26, Flashlight ocp8111 bringup.
+
 	camera_af_hw_node: camera_af_hw_node {
 		compatible = "mediatek,camera_af_lens";
 	};
@@ -4996,7 +5047,7 @@ transparent_hugepage=never";
 		gauge = <&mtk_gauge>;
 		min_charger_voltage = <4600000>;
 		pd_vbus_low_bound = <5000000>;
-		pd_vbus_upper_bound = <5000000>;
+		pd_vbus_upper_bound = <9000000>;
 		vsys_watt = <5000000>;
 		ibus_err = <14>;
 
@@ -5051,7 +5102,8 @@ transparent_hugepage=never";
 	charger: charger {
 		compatible = "mediatek,charger";
 		gauge = <&mtk_gauge>;
-		charger = <&mt6370_chg>;
+		charger = <&wt_chargers>;
+		battmanager = <&battery_manager>;
 		bootmode = <&chosen>;
 		pmic = <&main_pmic>;
 
@@ -5059,41 +5111,49 @@ transparent_hugepage=never";
 		charger_configuration= <0>;
 
 		/* common */
-		battery_cv = <4350000>;
-		max_charger_voltage = <6500000>;
+		battery_cv = <4400000>;
+		max_charger_voltage = <10400000>;
 		min_charger_voltage = <4600000>;
 
 		/* sw jeita */
-		/* enable_sw_jeita; */
-		jeita_temp_above_t4_cv = <4240000>;
-		jeita_temp_t3_to_t4_cv = <4240000>;
-		jeita_temp_t2_to_t3_cv = <4340000>;
-		jeita_temp_t1_to_t2_cv = <4240000>;
-		jeita_temp_t0_to_t1_cv = <4040000>;
-		jeita_temp_below_t0_cv = <4040000>;
-		temp_t4_thres = <50>;
-		temp_t4_thres_minus_x_degree = <47>;
+		enable_sw_jeita;
+		jeita_temp_above_t4_cv = <4100000>;
+		jeita_temp_t3_to_t4_cv = <4100000>;
+		jeita_temp_t2_to_t3_cv = <4400000>;
+		jeita_temp_t1_to_t2_cv = <4400000>;
+		jeita_temp_t0_to_t1_cv = <4400000>;
+		jeita_temp_below_t0_cv = <4400000>;
+
+		jeita_temp_above_t4_cc = <0>;
+		jeita_temp_t3_to_t4_cc = <1400000>;
+		jeita_temp_t2_to_t3_cc = <2000000>;
+		jeita_temp_t1_to_t2_cc = <1200000>;
+		jeita_temp_t0_to_t1_cc = <400000>;
+		jeita_temp_below_t0_cc = <0>;
+
+		temp_t4_thres = <55>;
+		temp_t4_thres_minus_x_degree = <54>;
 		temp_t3_thres = <45>;
-		temp_t3_thres_minus_x_degree = <39>;
+		temp_t3_thres_minus_x_degree = <44>;
 		temp_t2_thres = <10>;
-		temp_t2_thres_plus_x_degree = <16>;
-		temp_t1_thres = <0>;
+		temp_t2_thres_plus_x_degree = <11>;
+		temp_t1_thres = <5>;
 		temp_t1_thres_plus_x_degree = <6>;
-		temp_t0_thres = <0>;
-		temp_t0_thres_plus_x_degree = <0>;
+		temp_t0_thres = <1>;
+		temp_t0_thres_plus_x_degree = <1>;
 		temp_neg_10_thres = <0>;
 
 		/* battery temperature protection */
 		enable_min_charge_temp;
 		min_charge_temp = <0>;
-		min_charge_temp_plus_x_degree = <6>;
-		max_charge_temp = <50>;
-		max_charge_temp_minus_x_degree = <47>;
+		min_charge_temp_plus_x_degree = <0>;
+		max_charge_temp = <60>;
+		max_charge_temp_minus_x_degree = <60>;
 
 		/* charging current */
 		usb_charger_current = <500000>;
 		ac_charger_current = <2050000>;
-		ac_charger_input_current = <3200000>;
+		ac_charger_input_current = <2050000>;
 		charging_host_charger_current = <1500000>;
 
 		/* dynamic mivr */
@@ -5104,14 +5164,20 @@ transparent_hugepage=never";
 
 		/* fast charging algo support indicator */
 		enable_fast_charging_indicator;
+
+		/* set safety timer 12 hours*/
+		enable_sw_safety_timer;
+		max_charging_time = <43200>;
+
+		enable-vbat-mon = <0>;
 	};
 
 	mtk_ctd: mtk_ctd {
 		compatible = "mediatek,mtk_ctd";
 		nr-port = <1>;
 		chg-name-port0 = "primary_chg";
-		bc12-sel-port0 = <MTK_CTD_BY_SUBPMIC>;
-		bc12-psy-port0 = <&mt6370_chg>;
+		bc12-sel-port0 = <MTK_CTD_BY_EXTCHG>;
+		bc12-psy-port0 = <&wt_chargers>;
 
 	};
 
@@ -5120,14 +5186,28 @@ transparent_hugepage=never";
 		adapter_name = "pd_adapter";
 	};
 
+	usbpd_pm: usbpd_pm {
+		compatible = "unisemipower,usbpd-pm";
+		pd-bat-volt-max = <4400>;
+		pd-bat-curr-max = <5500>;
+		pd-bus-volt-max = <14500>;
+		pd-bus-curr-max = <2770>;
+		pd-fc2-taper-curr = <1500>; //recommended value, charging current from CP to SW
+		pd-fc2-one-step = <1>;
+		pd-adapter-min-vol-required = <11000>;
+		pd-adapter-min-curr-required = <2000>;
+		pd-fc2-min-vbat-for-cp = <3300>; //set lower in order to cp charging from lk to kernel
+		pd-fc2-disable-sw;
+	};
+
 	extcon_usb: extcon_usb {
 		compatible = "mediatek,extcon-usb";
-		charger = <&mt6370_chg>;
-		vbus-supply = <&otg_vbus>;
-		vbus-voltage = <5000000>;
-		vbus-current = <1800000>;
+		charger = <&wt_chargers>;
+		vbus-supply = <&usb_otg_vbus>;
+		//vbus-voltage = <5000000>;
+		//vbus-current = <1800000>;
 		tcpc = "type_c_port0";
-		mediatek,bypss-typec-sink = <1>;
+		mediatek,bypss-typec-sink = <0>;
 		mediatek,u2;
 		port {
 			usb_role: endpoint@0 {
@@ -5161,6 +5241,10 @@ transparent_hugepage=never";
 		compatible = "mediatek,mt6768-clkbuf";
 		pmic = <&mt6358_clkbuf>;
 		pmif = <&pwrap 0>;
+	};
+
+	lcm: lcm_gpio {
+		compatible = "mediatek,lcm_gpio";
 	};
 
 	touch: touch {
@@ -5423,6 +5507,322 @@ transparent_hugepage=never";
 				"GPU_1_W,APU_1_R,APU_1_W";
 		};
 	};
+
+	input_booster {
+		status = "okay";
+		compatible = "input_booster";
+		resValcount = "2";
+		max_resource_count = "3";
+		max_cluster_count = "3";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* Each Cpu Cluster Start Cpu */
+		cpu_cluster_policy = "6,0";
+
+		/* < CPU, DDR > */
+		ib_release_values = "-1,16";
+
+		/* Select Allowed Resource Index Group */
+		allowed_resources = "0,1";
+
+		booster@1 {
+			booster,label = "Disable_Mode";
+			booster,mode = "1";
+			booster_key@1 {
+				input_booster,label = "Touch_Disable";
+				input_booster,type = <2>;	/* BOOSTER_DEVICE_TOUCH */
+				/* Time table */
+				input_booster,head_time = <0>;
+				input_booster,tail_time = <0>;
+				input_booster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <0 0>;
+					};
+				};
+			};
+		};
+
+		booster@2 {
+			booster,label = "Sip_Mode";
+			booster,mode = "2";
+			booster_key@1 {
+				input_booster,label = "sip_touch";
+				input_booster,type = <2>;	/* BOOSTER_DEVICE_TOUCH */
+				/* Time table */
+				input_booster,head_time = <120>;
+				input_booster,tail_time = <0>;
+				input_booster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <1274000 0>;
+					};
+				};
+			};
+		};
+
+		booster@3 {
+			booster,label = "Game_Mode";
+			booster,mode = "3";
+			booster_key@1 {
+				input_booster,label = "GAME_MT";
+				input_booster,type = <3>;	/* BOOSTER_DEVICE_MULTITOUCH */
+				/* Time table */
+				input_booster,head_time = <0>;
+				input_booster,tail_time = <0>;
+				input_booster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <0 0>;
+					};
+				};
+			};
+		};
+
+		booster@4 {
+			booster,label = "input_booster";
+			booster,mode = "0";
+
+			booster_key@1 {
+				input_booster,label = "key";
+				input_booster,type = <0>;	/* BOOSTER_DEVICE_KEY */
+
+				/* Time table */
+				input_booster,head_time = <200>;
+				input_booster,tail_time = <0>;
+
+				/* Resource Table Sequentially identified with index
+				 * CPU's ID & Index : 0
+				 * DDR's ID & Index : 1
+				*/
+
+				/* Input Booster Resource Frequency */
+				inputbooster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <1274000 0>;
+					};
+
+					resource@2 {
+						resource,label = "DDR";
+						resource,id = "1";
+						resource,value = <0 0>;
+					};
+				};
+			};
+
+			booster_key@2 {
+				input_booster,label = "touchkey";
+				input_booster,type = <1>;	/* BOOSTER_DEVICE_TOUCHKEY */
+
+				/* Time table */
+				input_booster,head_time = <1>;
+				input_booster,tail_time = <300>;
+
+				/* Input Booster Resource Frequency */
+				inputbooster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <1274000 1075200>;
+					};
+
+					resource@2 {
+						resource,label = "DDR";
+						resource,id = "1";
+						resource,value = <0 0>;
+					};
+				};
+			};
+
+			booster_key@3 {
+				input_booster,label = "touch";
+				input_booster,type = <2>;	/* BOOSTER_DEVICE_TOUCH */
+
+				/* Time table */
+				input_booster,head_time = <130>;
+				input_booster,tail_time = <500>;
+
+				/* Input Booster Resource Frequency */
+				inputbooster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <1274000 1075200>;
+					};
+
+					resource@2 {
+						resource,label = "DDR";
+						resource,id = "1";
+						resource,value = <4266 4266>;
+					};
+				};
+			};
+
+			booster_key@4 {
+				input_booster,label = "multitouch";
+				input_booster,type = <3>;	/* BOOSTER_DEVICE_MULTITOUCH */
+
+				/* Time table */
+				input_booster,head_time = <1000>;
+				input_booster,tail_time = <500>;
+
+				/* Input Booster Resource Frequency */
+				inputbooster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <1274000 1075200>;
+					};
+
+					resource@2 {
+						resource,label = "DDR";
+						resource,id = "1";
+						resource,value = <0 0>;
+					};
+				};
+			};
+
+			booster_key@5 {
+				input_booster,label = "keyboard";
+				input_booster,type = <4>;	/* BOOSTER_DEVICE_KEYBOARD */
+
+				/* Time table */
+				input_booster,head_time = <130>;
+				input_booster,tail_time = <130>;
+
+				/* Input Booster Resource Frequency */
+				inputbooster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <1075200 1075200>;
+					};
+
+					resource@2 {
+						resource,label = "DDR";
+						resource,id = "1";
+						resource,value = <0 0>;
+					};
+				};
+			};
+
+			booster_key@6 {
+				input_booster,label = "MOUSE";
+				input_booster,type = <5>;	/* BOOSTER_DEVICE_MOUSE */
+
+				/* Time table */
+				input_booster,head_time = <200>;
+				input_booster,tail_time = <300>;
+
+				/* Input Booster Resource Frequency */
+				inputbooster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <1274000 1075200>;
+					};
+
+					resource@2 {
+						resource,label = "DDR";
+						resource,id = "1";
+						resource,value = <0 0>;
+					};
+				};
+			};
+
+			booster_key@7 {
+				input_booster,label = "mouse_wheel";
+				input_booster,type = <6>;	/* BOOSTER_DEVICE_MOUSE */
+
+				/* Time table */
+				input_booster,head_time = <200>;
+				input_booster,tail_time = <0>;
+
+				/* Input Booster Resource Frequency */
+				inputbooster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <1274000 0>;
+					};
+
+					resource@2 {
+						resource,label = "DDR";
+						resource,id = "1";
+						resource,value = <0 0>;
+					};
+				};
+			};
+
+			booster_key@8 {
+				input_booster,label = "pen_hover";
+				input_booster,type = <7>;	/* BOOSTER_DEVICE_MOUSE */
+
+				/* Time table */
+				input_booster,head_time = <200>;
+				input_booster,tail_time = <300>;
+
+				/* Input Booster Resource Frequency */
+				inputbooster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <1720000 1075200>;
+					};
+
+					resource@2 {
+						resource,label = "DDR";
+						resource,id = "1";
+						resource,value = <0 0>;
+					};
+
+				};
+			};
+
+			booster_key@9 {
+				input_booster,label = "pen";
+				input_booster,type = <8>;	/* BOOSTER_DEVICE_MOUSE */
+
+				/* Time table */
+				input_booster,head_time = <200>;
+				input_booster,tail_time = <600>;
+
+				/* Input Booster Resource Frequency */
+				inputbooster,resource {
+					compatible = "resource";
+					resource@1 {
+						resource,label = "CPU";
+						resource,id = "0";
+						resource,value = <1720000 1100000>;
+					};
+
+					resource@2 {
+						resource,label = "DDR";
+						resource,id = "1";
+						resource,value = <0 0>;
+					};
+				};
+			};
+			/* If you need to add new key type, add it this position */
+		};
+	};
 };
 
 &pio {
@@ -5623,6 +6023,8 @@ transparent_hugepage=never";
 #include "mediatek/cust_mt6768_msdc.dtsi"
 #include "mediatek/bat_setting/mt6768_battery_prop.dtsi"
 #include "mediatek/mt6370.dtsi"
+/*+S96818AA3 gujiayin.wt,modify,2024/08/19 charger bring up*/
+#include "mediatek/wt_s96818_charger.dtsi"
 #include "mediatek/trusty.dtsi"
 
 &hypervisor {
@@ -5707,4 +6109,5 @@ transparent_hugepage=never";
 	md-vmodem-supply = <&mt_pmic_vmodem_buck_reg>;
 	md-vmodem = <750000 750000>;
 };
-
+#include "mediatek/sec_debug_6_6.dtsi"
+#include "mediatek/modem-MTKap-pdata.dtsi"

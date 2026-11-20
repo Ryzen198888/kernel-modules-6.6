@@ -103,7 +103,8 @@ tmem_ffa-y += tee_impl/tee_invoke.o
 endif
 
 ifneq ($(filter y m,$(CONFIG_MICROTRUST_TEE_SUPPORT)\
-				  $(CONFIG_TRUSTONIC_TEE_SUPPORT)),)
+				  $(CONFIG_TRUSTONIC_TEE_SUPPORT)\
+				  $(CONFIG_TEEGRIS_TEE_SUPPORT)),)
 trusted_mem-y += tee_impl/tee_ops.o
 ifneq ($(filter y m,$(CONFIG_ARM_FFA_TRANSPORT)),)
 tmem_ffa-y += tee_impl/tee_ops.o
@@ -158,6 +159,10 @@ endif # !CONFIG_MICROTRUST_TEE_SUPPORT
 ifneq ($(filter y m,$(CONFIG_BLOWFISH_TEE_SUPPORT)),)
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/tzdev
 endif # !CONFIG_BLOWFISH_TEE_SUPPORT
+
+ifneq ($(filter y m,$(CONFIG_TEEGRIS_TEE_SUPPORT)),)
+ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/tee/tzdev/$(CONFIG_TEEGRIS_VERSION)/include/tzdev
+endif # !CONFIG_TEEGRIS_TEE_SUPPORT
 
 ifneq ($(filter y m,$(CONFIG_ALLOC_TMEM_WITH_HIGH_FREQ)),)
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/mediatek/trusted_mem/tmemperf

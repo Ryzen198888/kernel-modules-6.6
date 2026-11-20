@@ -14,3 +14,10 @@ config RT4831A_I2C
 	  Set n to disable.
 	  RT4831 I2C driver for display and backlight.
 
+config LCM_CUST_COMMON
+	tristate "Support common gate ic board"
+	help
+	  I2C gate driver for common support.
+	  Set y to support.
+	  Set n to disable.
+	  LCM CUST COMMON I2C driver for display and backlight.

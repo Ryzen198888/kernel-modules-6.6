@@ -349,7 +349,8 @@ static struct clmutt_param clmutt_data = {
 /****************************************************************************
  *  Weak Function
  ****************************************************************************/
-unsigned long __attribute__ ((weak))
+/* +reqS96902AA5-401 , xiaozheng2.wt, 20241024, 5G to 4G reduction policy*/
+/*unsigned long __attribute__ ((weak))
 ccci_get_md_boot_count(void)
 {
 	pr_notice("E_WF: %s doesn't exist\n", __func__);
@@ -363,7 +364,8 @@ unsigned int id, char *buf, unsigned int len)
 	pr_notice("E_WF: %s doesn't exist\n", __func__);
 	return -316;
 }
-
+*/
+/* -reqS96902AA5-401 , xiaozheng2.wt, 20241024, 5G to 4G reduction policy*/
 /****************************************************************************
  *  Static Function
  ****************************************************************************/

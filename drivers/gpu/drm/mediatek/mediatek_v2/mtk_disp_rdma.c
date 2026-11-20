@@ -323,6 +323,7 @@ static irqreturn_t mtk_disp_rdma_irq_handler(int irq, void *dev_id)
 		//set_swpm_disp_work(); /* counting fps for swpm */
 		if (rdma->id == DDP_COMPONENT_RDMA0)
 			DRM_MMP_EVENT_END(rdma0, val, 0);
+		wakeup_frame_wq(&mtk_crtc->frame_done);
 		DDPIRQ("[IRQ] %s: frame done!\n", mtk_dump_comp_str(rdma));
 		if (mtk_crtc) {
 			if (mtk_crtc->esd_ctx) {
@@ -347,6 +348,8 @@ static irqreturn_t mtk_disp_rdma_irq_handler(int irq, void *dev_id)
 			}
 		}
 		mtk_drm_refresh_tag_end(&priv->ddp_comp);
+		if (!mtk_drm_is_idle(&(rdma->mtk_crtc->base)))
+			mtk_drm_default_tag(&priv->ddp_comp, "DISP_FRAME", TRACE_OFF);
 	}
 
 	if (val & (1 << 1)) {
@@ -354,9 +357,12 @@ static irqreturn_t mtk_disp_rdma_irq_handler(int irq, void *dev_id)
 			cur_time = ktime_get();
 			DRM_MMP_EVENT_START(rdma0, val, 0);
 		}
-		DDPIRQ("[IRQ] %s: frame start!\n", mtk_dump_comp_str(rdma));
+		DDPINFO("[IRQ] %s: frame start!\n", mtk_dump_comp_str(rdma));
 		mtk_drm_refresh_tag_start(&priv->ddp_comp);
 		MMPathTraceDRM(rdma);
+
+		if (!mtk_drm_is_idle(&(rdma->mtk_crtc->base)))
+			mtk_drm_default_tag(&priv->ddp_comp, "DISP_FRAME", TRACE_ON);
 
 		if (mtk_crtc &&
 			mtk_crtc_is_frame_trigger_mode(&mtk_crtc->base)) {
@@ -383,6 +389,7 @@ static irqreturn_t mtk_disp_rdma_irq_handler(int irq, void *dev_id)
 				wake_up_interruptible(&mtk_crtc->present_fence_wq);
 			}
 		}
+		wakeup_frame_wq(&mtk_crtc->frame_start);
 	}
 
 	if (val & (1 << 3)) {
@@ -1845,12 +1852,12 @@ static const struct mtk_disp_rdma_data mt2701_rdma_driver_data = {
 
 const struct mtk_disp_rdma_data mt6768_rdma_driver_data = {
 	.fifo_size = SZ_1K * 6,
-	.pre_ultra_low_us = 95,
-	.pre_ultra_high_us = 105,
-	.ultra_low_us = 75,
-	.ultra_high_us = 95,
-	.urgent_low_us = 55,
-	.urgent_high_us = 70,
+	.pre_ultra_low_us = 80,
+	.pre_ultra_high_us = 90,
+	.ultra_low_us = 60,
+	.ultra_high_us = 80,
+	.urgent_low_us = 43,
+	.urgent_high_us = 58,
 	.sodi_config = mt6768_mtk_sodi_config,
 	.shadow_update_reg = 0x00bc,
 	.support_shadow = false,

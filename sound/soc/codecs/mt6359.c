@@ -28,8 +28,31 @@
 #include "mt6359p-accdet.h"
 #endif
 
+/* +S96901AA5-445, shenwenlei.wt, 20240911, add open the receiver and press ANFR */
+#ifndef WT_COMPILE_FACTORY_VERSION
+#if defined(CONFIG_WT_PROJECT_S96901AA1) || defined(CONFIG_WT_PROJECT_S96901WA1)
+#include <linux/hardware_info.h>
+#endif
+#endif
+/* -S96901AA5-445, shenwenlei.wt, 20240911, add open the receiver and press ANFR */
+
+//+S96901AA5-563, wangdawen.wt, add, 2024/08/14, audio bringup
+#if IS_ENABLED(CONFIG_SND_SOC_FS1815N)
+#include "fs1815/fsm_public.h"
+#endif
+//-S96901AA5-563, wangdawen.wt, add, 2024/08/14, audio bringup
+
 #define MAX_DEBUG_WRITE_INPUT 256
 #define CODEC_SYS_DEBUG_SIZE (1024 * 32) // 32K
+
+/* +S96901AA5-445, shenwenlei.wt, 20240911, add open the receiver and press ANFR */
+#ifndef WT_COMPILE_FACTORY_VERSION
+#if defined(CONFIG_WT_PROJECT_S96901AA1) || defined(CONFIG_WT_PROJECT_S96901WA1)
+extern void exit_anfr_func(void);
+extern void exit_anfr_sx9375(void);
+#endif
+#endif
+/* -S96901AA5-445, shenwenlei.wt, 20240911, add open the receiver and press ANFR */
 
 static ssize_t mt6359_codec_sysfs_read(struct file *filep, struct kobject *kobj,
 				       struct bin_attribute *attr,
@@ -38,6 +61,9 @@ static ssize_t mt6359_codec_sysfs_write(struct file *filp, struct kobject *kobj,
 					struct bin_attribute *bin_attr,
 					char *buf, loff_t off, size_t count);
 
+/* +S96901AA5-740, wangdawen.wt, add, 2024/09/10, add HAC func */
+extern int mt6833_afe_gpio_hac_Select(int mode);
+/* -S96901AA5-740, wangdawen.wt, add, 2024/09/10, add HAC func */
 
 /* static function declaration */
 static void mt6359_set_gpio_smt(struct mt6359_priv *priv)
@@ -338,6 +364,10 @@ static void zcd_enable(struct mt6359_priv *priv, bool enable, int device)
 	}
 }
 
+/* +S96901AA5-740, wangdawen.wt, add, 2024/09/10, add HAC func */
+static const char *const hac_function[] = { "Off", "On" };
+/* -S96901AA5-740, wangdawen.wt, add, 2024/09/10, add HAC func */
+
 static void hp_main_output_ramp(struct mt6359_priv *priv, bool up)
 {
 	int i = 0, stage = 0;
@@ -572,6 +602,34 @@ static int mt6359_snd_soc_put_volsw(struct snd_kcontrol *kcontrol,
 	return err;
 }
 
+/* +S96901AA5-740, wangdawen.wt, add, 2024/09/10, add HAC func */
+static int aw8155_hac_get(struct snd_kcontrol *kcontrol,
+			struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *cmpnt = snd_soc_kcontrol_component(kcontrol);
+	struct mt6359_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+	ucontrol->value.integer.value[0] = priv->ana_gain[AUDIO_ANALOG_VOLUME_HAC];
+	dev_info(priv->dev, "%s(), get gpio_hac_status %lu\n", __func__, ucontrol->value.integer.value[0]);
+	return 0;
+}
+
+static int aw8155_hac_set(struct snd_kcontrol *kcontrol,
+			struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *cmpnt = snd_soc_kcontrol_component(kcontrol);
+	struct mt6359_priv *priv = snd_soc_component_get_drvdata(cmpnt);
+	priv->ana_gain[AUDIO_ANALOG_VOLUME_HAC] = ucontrol->value.integer.value[0];
+    if (ucontrol->value.integer.value[0] == 1) {
+        mt6833_afe_gpio_hac_Select(1);
+		dev_info(priv->dev, "%s(), set gpio_aud_hac_high\n", __func__);
+    } else {
+        mt6833_afe_gpio_hac_Select(0);
+		dev_info(priv->dev, "%s(), set gpio_aud_hac_low\n", __func__);
+    }
+	return 0;
+}
+/* -S96901AA5-740, wangdawen.wt, add, 2024/09/10, add HAC func */
+
 static int mt6359_put_volsw(struct snd_kcontrol *kcontrol,
 			    struct snd_ctl_elem_value *ucontrol)
 {
@@ -636,6 +694,12 @@ static const DECLARE_TLV_DB_SCALE(hp_playback_tlv, -2200, 100, 0);
 static const DECLARE_TLV_DB_SCALE(playback_tlv, -1000, 100, 0);
 static const DECLARE_TLV_DB_SCALE(capture_tlv, 0, 600, 0);
 
+/* +S96901AA5-740, wangdawen.wt, add, 2024/09/10, add HAC func */
+static const struct soc_enum dl_pga_enum[] = {
+    SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(hac_function), hac_function),
+};
+/* -S96901AA5-740, wangdawen.wt, add, 2024/09/10, add HAC func */
+
 static const struct snd_kcontrol_new mt6359_snd_controls[] = {
 	/* dl pga gain */
 	SOC_DOUBLE_EXT_TLV("Headset Volume",
@@ -659,6 +723,10 @@ static const struct snd_kcontrol_new mt6359_snd_controls[] = {
 	SOC_SINGLE_EXT_TLV("PGA3 Volume",
 			   MT6359_AUDENC_ANA_CON2, RG_AUDPREAMP3GAIN_SFT, 4, 0,
 			   snd_soc_get_volsw, mt6359_put_volsw, capture_tlv),
+	/* S96901AA5-740, wangdawen.wt, add, 2024/09/10, add HAC func */
+	MT_SOC_ENUM_EXT_ID("Aw8155_Hac_Switch", dl_pga_enum[0],
+			   aw8155_hac_get, aw8155_hac_set,
+			   AUDIO_ANALOG_VOLUME_HAC),
 };
 
 /* LOL MUX */
@@ -1469,7 +1537,13 @@ static int mt_rcv_event(struct snd_soc_dapm_widget *w,
 {
 	struct snd_soc_component *cmpnt = snd_soc_dapm_to_component(w->dapm);
 	struct mt6359_priv *priv = snd_soc_component_get_drvdata(cmpnt);
-
+/* +S96901AA5-445, shenwenlei.wt, 20240911, add open the receiver and press ANFR */
+#ifndef WT_COMPILE_FACTORY_VERSION
+#if defined(CONFIG_WT_PROJECT_S96901AA1) || defined(CONFIG_WT_PROJECT_S96901WA1)
+	char *name = NULL;
+#endif
+#endif
+/* -S96901AA5-445, shenwenlei.wt, 20240911, add open the receiver and press ANFR */
 	dev_info(priv->dev, "%s(), event 0x%x, mux %u\n",
 		 __func__, event, dapm_kcontrol_get_value(w->kcontrols[0]));
 
@@ -1516,6 +1590,20 @@ static int mt_rcv_event(struct snd_soc_dapm_widget *w,
 		regmap_write(priv->regmap, MT6359_AUDDEC_ANA_CON9, 0x0001);
 		/* Switch HS MUX to audio DAC */
 		regmap_write(priv->regmap, MT6359_AUDDEC_ANA_CON6, 0x009b);
+/* +S96901AA5-445, shenwenlei.wt, 20240911, add open the receiver and press ANFR */
+#ifndef WT_COMPILE_FACTORY_VERSION
+#if defined(CONFIG_WT_PROJECT_S96901AA1) || defined(CONFIG_WT_PROJECT_S96901WA1)
+		name = hardwareinfo_get_prop(HARDWARE_SAR);
+		if (name) {
+			if (!strcmp(name, "hx9036"))
+				exit_anfr_func();
+
+			if (!strcmp(name, "sx9375"))
+				exit_anfr_sx9375();
+		}
+#endif
+#endif
+/* -S96901AA5-445, shenwenlei.wt, 20240911, add open the receiver and press ANFR */
 		break;
 	case SND_SOC_DAPM_PRE_PMD:
 		/* HS mux to open */
@@ -1784,10 +1872,10 @@ static int mt_mic_bias_0_event(struct snd_soc_dapm_widget *w,
 			break;
 		}
 
-		/* MISBIAS0 = 1P9V */
+		/* MISBIAS0 = 2P5V */
 		regmap_update_bits(priv->regmap, MT6359_AUDENC_ANA_CON15,
 				   RG_AUDMICBIAS0VREF_MASK_SFT,
-				   MIC_BIAS_1P9 << RG_AUDMICBIAS0VREF_SFT);
+				   MIC_BIAS_2P5 << RG_AUDMICBIAS0VREF_SFT);
 		/* vow low power select */
 		regmap_update_bits(priv->regmap, MT6359_AUDENC_ANA_CON15,
 				   RG_AUDMICBIAS0LOWPEN_MASK_SFT,
@@ -1870,10 +1958,10 @@ static int mt_mic_bias_2_event(struct snd_soc_dapm_widget *w,
 			break;
 		}
 
-		/* MISBIAS2 = 1P9V */
+		/* MISBIAS2 = 2P5V */
 		regmap_update_bits(priv->regmap, MT6359_AUDENC_ANA_CON17,
 				   RG_AUDMICBIAS2VREF_MASK_SFT,
-				   MIC_BIAS_1P9 << RG_AUDMICBIAS2VREF_SFT);
+				   MIC_BIAS_2P5 << RG_AUDMICBIAS2VREF_SFT);
 		/* vow low power select */
 		regmap_update_bits(priv->regmap, MT6359_AUDENC_ANA_CON17,
 				   RG_AUDMICBIAS2LOWPEN_MASK_SFT,
@@ -5540,6 +5628,12 @@ static int mt6359_codec_probe(struct snd_soc_component *cmpnt)
 	snd_soc_add_component_controls(cmpnt,
 				       mt6359_snd_vow_controls,
 				       ARRAY_SIZE(mt6359_snd_vow_controls));
+
+//+S96901AA5-563, wangdawen.wt, add, 2024/08/14, audio bringup
+#if IS_ENABLED(CONFIG_SND_SOC_FS1815N)
+	fsm_add_codec_controls(cmpnt);
+#endif
+//-S96901AA5-563, wangdawen.wt, add, 2024/08/14, audio bringup
 
 	priv->hp_current_calibrate_val = get_hp_current_calibrate_val(priv);
 

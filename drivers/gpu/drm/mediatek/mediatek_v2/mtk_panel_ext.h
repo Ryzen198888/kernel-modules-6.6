@@ -20,7 +20,7 @@
 #define ESD_CHECK_NUM 3
 #define MAX_TX_CMD_NUM 20
 #define MAX_RX_CMD_NUM 20
-#define READ_DDIC_SLOT_NUM 6
+#define READ_DDIC_SLOT_NUM 4
 #define MAX_DYN_CMD_NUM 20
 #define MAX_TX_CMD_NUM_PACK 64
 #define MAX_MODE_SWITCH_CMD_NUM 20
@@ -29,8 +29,8 @@
 struct mtk_dsi;
 struct cmdq_pkt;
 struct mtk_panel_para_table {
-	u8 count;
-	u8 para_list[64];
+	u16 count;
+	u8 para_list[510];
 };
 
 /*
@@ -150,8 +150,9 @@ typedef void (*dcs_grp_write_gce) (struct mtk_dsi *dsi, struct cmdq_pkt *handle,
 				struct mtk_panel_para_table *para_table,
 				unsigned int para_size);
 typedef int (*panel_tch_rst) (void);
-typedef int (*ddic_dsi_send_cmd)(struct mtk_ddic_dsi_msg *cmd_msg, bool blocking);
-typedef int (*dic_dsi_read_cmd)(struct mtk_ddic_dsi_msg *cmd_msg);
+typedef int (*ddic_dsi_send_cmd)(struct mtk_ddic_dsi_msg *cmd_msg, int blocking,
+                                bool need_lock);
+typedef int (*dic_dsi_read_cmd)(struct mtk_ddic_dsi_msg *cmd_msg, bool need_lock);
 
 enum MTK_PANEL_BASE_VOLTAGE {
 	MTK_PANEL_ANODE_BASE_VOLTAGE,
@@ -188,15 +189,6 @@ enum MTK_PANEL_SPR_OUTPUT_MODE {
 	MTK_PANEL_lOOSELY_SPR_8_BITS,
 	MTK_PANEL_lOOSELY_SPR_10_BITS,
 	MTK_PANEL_PACKED_SPR_12_BITS,
-};
-
-enum LCM_PS_TYPE {
-	LCM_PACKED_PS_UNKNOWN = 0,
-	LCM_PACKED_PS_30BIT_RGB101010 = 8,
-	LCM_PACKED_PS_20BIT_YUV422 = 9,
-	LCM_LOOSELY_PS_20BIT_YUV422 = 10,
-	LCM_PACKED_PS_16BIT_YUV422 = 11,
-	LCM_PACKED_PS_12BIT_YUV420 = 12,
 };
 
 struct esd_check_item {
@@ -514,7 +506,6 @@ enum DISPLAY_MODE {
 };
 
 struct mtk_panel_params {
-	unsigned int prefetch_time;
 	unsigned int pll_clk;
 	unsigned int data_rate;
 	unsigned int data_rate_khz;
@@ -583,9 +574,6 @@ struct mtk_panel_params {
 	bool is_support_dmr;
 	bool is_support_dbi;
 
-	/* for mt6991 yuv support */
-	enum LCM_PS_TYPE ext_pix_mode;
-
 	/*Msync 3.0*/
 	unsigned int skip_vblank;
 	bool vblank_off;
@@ -610,10 +598,8 @@ struct mtk_panel_params {
 	/*vdo ltpo*/
 	unsigned int ltpo_vm_enable;
 	unsigned int ltpo_vm_minimum_fps;
-#if IS_ENABLED(CONFIG_ENABLE_SEND_PPS_PER_FRAME)
-	bool b_send_pps_per_frame;
-	unsigned char pps[128];
-#endif
+
+	unsigned int last_backlight;
 };
 
 struct mtk_panel_ext {
@@ -736,6 +722,7 @@ struct mtk_panel_funcs {
 
 	int (*hbm_set_cmdq)(struct drm_panel *panel, void *dsi_drv,
 			    dcs_write_gce cb, void *handle, bool en);
+	int (*hbm_set_lcm_cmdq)(struct drm_panel *panel, void *handle, bool en);
 	void (*hbm_get_state)(struct drm_panel *panel, bool *state);
 	void (*hbm_get_wait_state)(struct drm_panel *panel, bool *wait);
 	bool (*hbm_set_wait_state)(struct drm_panel *panel, bool wait);
@@ -760,6 +747,9 @@ struct mtk_panel_funcs {
 	void (*lcm_valid_roi)(struct mtk_panel_params *ext_param,
 		unsigned int *x, unsigned int *y, unsigned int *w, unsigned int *h);
 	int (*get_lcm_power_state)(struct drm_panel *panel);
+	int (*set_disp_on_cmdq)(struct drm_panel *panel);
+	int (*set_lcm_backlight_cmdq)(struct drm_panel *panel, void *handle,
+		unsigned int level);
 };
 
 void mtk_panel_init(struct mtk_panel_ctx *ctx);
@@ -777,6 +767,8 @@ int mtk_panel_tch_handle_reg(struct drm_panel *panel);
 void **mtk_panel_tch_handle_init(void);
 int mtk_panel_tch_rst(struct drm_panel *panel);
 enum mtk_lcm_version mtk_drm_get_lcm_version(void);
+void mtk_panel_lock(void);
+void mtk_panel_unlock(void);
 int mtk_lcm_dsi_ddic_handler(struct mipi_dsi_device *dsi_dev,
 				struct cmdq_pkt *handle,
 				mtk_dsi_ddic_handler_cb handler_cb,

@@ -14,8 +14,12 @@ config DEVICE_MODULES_SND_SOC_ALL_CODECS
 	imply DEVICE_MODULES_SND_SOC_HDMI_CODEC
 	imply SND_SOC_RT5512
 	imply SND_SOC_TFA9874
-        imply SND_SOC_RT5509
-        imply SND_SOC_FS16XX
+	imply SND_SOC_RT5509
+	imply SND_SOC_FS16XX
+	imply SND_SOC_FS1815N
+	imply SND_SOC_SIA8159
+	imply WT_HP_MISDETECTION
+	imply WT_PROJECT_HEADPHONE_NODE
 	help
 	  Normally ASoC codec drivers are only built if a machine driver which
 	  uses them is also built since they are only usable with a machine
@@ -59,6 +63,25 @@ config SND_SOC_FS16XX
 	  Config of FS18xx . It is a Smart power amplifier which contain speaker protection,
 	  multi-band DRC, equalizer function. It would be set to yes if device with FS18xx on it.
 	  Select this if your FS16xx is connected via an I2S bus.
+
+config SND_SOC_FS1815N
+	tristate "Foursemi speaker FS1815N amplifier"
+	depends on I2C
+	help
+	  Config of FS1815N . It is a Smart power amplifier which contain speaker protection,
+	  multi-band DRC, equalizer function. It would be set to yes if device with FS18xx on it.
+	  Select this if your FS16xx is connected via an I2S bus.
+
+config SND_SOC_SIA8159
+	tristate "SIA speaker FS1815N amplifier"
+	depends on I2C
+	help
+	  Config of SIA8159 . It is a Smart power amplifier which contain speaker protection,
+	  multi-band DRC, equalizer function. It would be set to yes if device with SIA8159 on it.
+	  Select this if your SIA8159 is connected via an I2S bus.
+
+config WT_HP_MISDETECTION
+ 	tristate "Avoiding headphone misidentification"
 
 config SND_SOC_TFA9874
 	tristate "NXP TFA9874 speaker amplifier"
@@ -195,6 +218,15 @@ config SND_SOC_MT6681_ACCDET
 	  detection mechanism. Select N if you don't
 	  have jack on board.
 
+config SND_SOC_MEDIATEK_CS35L45
+	tristate "cirrus CS35L45 speaker amplifier"
+	depends on I2C
+	help
+	  Config of CS35L45. It is a Smart power
+	  amplifier which contain speaker protection,
+	  multi-band DRC, equalizer function. It would
+	  be set to yes if device with CS35L45 on it.
+
 config SND_SOC_AK7709
 	tristate "Asahi Kasei Microdevices AK7709 CODEC (SPI)"
 	depends on SPI_MASTER
@@ -208,4 +240,9 @@ config SND_SOC_HFDA80X
 	help
 	  Config of hfda80x. It is a Smart amplifier
 	  It would be set to yes if device with HFDA801/HFDA803 on it.
+
+config WT_PROJECT_HEADPHONE_NODE
+	tristate "WT_PROJECT_HEADPHONE_NODE"
+	default n
+
 endmenu

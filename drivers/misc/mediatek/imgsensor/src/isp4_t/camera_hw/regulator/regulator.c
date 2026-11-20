@@ -4,12 +4,17 @@
  */
 
 #include "regulator.h"
-// #include "upmu_common.h"
-
-// #include <asm/siginfo.h>
+#include <linux/regulator/mt6358-regulator.h>
 
 static struct REGULATOR *preg_own;
 static bool Is_Notify_call[IMGSENSOR_SENSOR_IDX_MAX_NUM][REGULATOR_TYPE_MAX_NUM];
+
+#ifdef CONFIG_MTK_S96818_CAMERA
+extern unsigned int mt6358_pmic_config_interface(unsigned int RegNum,
+				   unsigned int val,
+				   unsigned int MASK,
+				   unsigned int SHIFT);
+#endif
 
 struct reg_oc_debug_t {
 	const char *name;
@@ -27,6 +32,7 @@ static struct reg_oc_debug_t
 static const int regulator_voltage[] = {
 	REGULATOR_VOLTAGE_0,
 	REGULATOR_VOLTAGE_1000,
+	REGULATOR_VOLTAGE_1050,
 	REGULATOR_VOLTAGE_1100,
 	REGULATOR_VOLTAGE_1200,
 	REGULATOR_VOLTAGE_1210,
@@ -42,6 +48,9 @@ struct REGULATOR_CTRL regulator_control[REGULATOR_TYPE_MAX_NUM] = {
 	{"vcama"},
 	{"vcamd"},
 	{"vcamio"},
+#ifdef CONFIG_MTK_S96818_CAMERA
+	{"vcamaf"},
+#endif
 };
 
 static struct REGULATOR reg_instance;
@@ -60,7 +69,7 @@ static int regulator_oc_notify(
 			reg_oc_dbg->name, (long)reg_instance.pid);
 
 		gimgsensor.status.oc = 1;
-		aee_kernel_warning("Imgsensor OC", "Over current");
+		//aee_kernel_warning("Imgsensor OC", "Over current");
 		// if (reg_instance.pid != -1 &&
 		// pid_task(find_get_pid(reg_instance.pid), PIDTYPE_PID) != NULL) {
 			// force_sig(SIGKILL,
@@ -159,7 +168,7 @@ static enum IMGSENSOR_RETURN regulator_init(void *pinstance)
 		of_find_compatible_node(NULL, NULL, "mediatek,camera_hw");
 
 	if (pdevice->of_node == NULL) {
-		pr_debug("regulator get cust camera node failed!\n");
+		pr_info("regulator get cust camera node failed!\n");
 		pdevice->of_node = pof_node;
 		return IMGSENSOR_RETURN_ERROR;
 	}
@@ -226,7 +235,11 @@ static enum IMGSENSOR_RETURN regulator_set(
 	int reg_type_offset;
 	atomic_t	*enable_cnt;
 
+	#ifdef CONFIG_MTK_S96818_CAMERA
+	if (pin > IMGSENSOR_HW_PIN_AFVDD   ||
+	#else
 	if (pin > IMGSENSOR_HW_PIN_DOVDD   ||
+	#endif
 	    pin < IMGSENSOR_HW_PIN_AVDD    ||
 	    pin_state < IMGSENSOR_HW_PIN_STATE_LEVEL_0 ||
 	    pin_state >= IMGSENSOR_HW_PIN_STATE_LEVEL_HIGH)
@@ -242,22 +255,45 @@ static enum IMGSENSOR_RETURN regulator_set(
 		&preg->enable_cnt[(unsigned int)sensor_idx][
 			reg_type_offset + pin - IMGSENSOR_HW_PIN_AVDD];
 
+#ifdef CONFIG_MTK_S96818_CAMERA
+	if (pin == IMGSENSOR_HW_PIN_DVDD)
+	{
+		if (pin_state == IMGSENSOR_HW_PIN_STATE_LEVEL_1050) {
+			mt6358_pmic_config_interface(0x1eae, 0x405, 0xfff, 0);   //set dvdd voltage 1.05V
+		} else if (pin_state == IMGSENSOR_HW_PIN_STATE_LEVEL_1200) {
+			mt6358_pmic_config_interface(0x1eae, 0x600, 0xfff, 0);   //set dvdd voltage 1.2V
+		} else if (pin_state == IMGSENSOR_HW_PIN_STATE_LEVEL_1100) {
+			mt6358_pmic_config_interface(0x1eae, 0x500, 0xfff, 0);   //set dvdd voltage 1.1V
+		}
+		pr_info("set dvdd, powertype:%d powerId:%d\n",
+					pin,
+					regulator_voltage[
+					pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0]);
+	}
+#endif
+
 	if (pregulator) {
 		if (pin_state != IMGSENSOR_HW_PIN_STATE_LEVEL_0) {
+			#ifdef CONFIG_MTK_S96818_CAMERA
+			if (pin != IMGSENSOR_HW_PIN_DVDD)
+			{
+			#endif
+				if (regulator_set_voltage(
+					pregulator,
+					regulator_voltage[
+					    pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0],
+					regulator_voltage[
+					 pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0])) {
 
-			if (regulator_set_voltage(
-				pregulator,
-				regulator_voltage[
-				    pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0],
-				regulator_voltage[
-				 pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0])) {
-
-				pr_info(
-				    "[regulator]fail to regulator_set_voltage, powertype:%d powerId:%d\n",
-				    pin,
-				    regulator_voltage[
-				   pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0]);
+					pr_info(
+					    "[regulator]fail to regulator_set_voltage, powertype:%d powerId:%d\n",
+					    pin,
+					    regulator_voltage[
+					   pin_state - IMGSENSOR_HW_PIN_STATE_LEVEL_0]);
+				}
+			#ifdef CONFIG_MTK_S96818_CAMERA
 			}
+			#endif
 			if (regulator_enable(pregulator)) {
 				pr_info(
 				    "[regulator]fail to regulator_enable, powertype:%d powerId:%d\n",

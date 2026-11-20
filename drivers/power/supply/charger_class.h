@@ -96,6 +96,9 @@ struct charger_ops {
 	int (*set_constant_voltage)(struct charger_device *dev, u32 uV);
 	int (*get_constant_voltage)(struct charger_device *dev, u32 *uV);
 
+	/* set rechg */
+	int (*set_recharge)(struct charger_device *dev, u32 uV);
+
 	int (*check_cs_temp)(struct charger_device *dev);
 	int (*cs_status_control)(struct charger_device *chg_dev, bool enable);
 	int (*cs_enable_lowpower)(struct charger_device *chg_dev, bool enable);
@@ -111,6 +114,7 @@ struct charger_ops {
 	/* set termination current */
 	int (*get_eoc_current)(struct charger_device *dev, u32 *uA);
 	int (*set_eoc_current)(struct charger_device *dev, u32 uA);
+	int (*set_enable_term)(struct charger_device *dev, bool enable);
 
 	/* kick wdt */
 	int (*kick_wdt)(struct charger_device *dev);
@@ -131,6 +135,10 @@ struct charger_ops {
 	int (*get_mivr)(struct charger_device *dev, u32 *uV);
 	int (*get_mivr_state)(struct charger_device *dev, bool *in_loop);
 
+	//gujiayin.wt,add shipmode ctrl
+	/* ship mode */
+	int (*set_shipmode)(struct charger_device *dev, bool en);
+	int (*set_shipmode_delay)(struct charger_device *dev, bool en);
 	/* enable/disable powerpath */
 	int (*is_powerpath_enabled)(struct charger_device *dev, bool *en);
 	int (*enable_powerpath)(struct charger_device *dev, bool en);
@@ -213,12 +221,26 @@ struct charger_ops {
 	int (*enable_hz)(struct charger_device *dev, bool en);
 	int (*set_vac_ovp)(struct charger_device *dev, u32 uV);
 
+	/* ALPS09479827 Charger: add charger class APIs of MT6360 for factory */
+	int (*get_vsys_adc)(struct charger_device *dev, u32 *vsys);
+	int (*set_eoc_timer)(struct charger_device *dev, unsigned int mins);
+	int (*enable_eoc)(struct charger_device *dev, bool en);
+	int (*enable_ship_mode)(struct charger_device *dev, bool batdet_dis_dly);
+	int (*enable_aicc)(struct charger_device *dev, bool en);
+	int (*en_wdt)(struct charger_device *dev, bool en);
+	int (*en_ilim)(struct charger_device *dev, bool en);
+	int (*set_iinlmtsel)(struct charger_device *dev, bool en);
+
 	int (*set_property)(struct charger_device *dev,
 			    enum charger_property prop,
 			    union charger_propval *val);
 	int (*get_property)(struct charger_device *dev,
 			    enum charger_property prop,
 			    union charger_propval *val);
+
+	/* misc */
+	int (*get_health)(struct charger_device *dev, int *health);
+	int (*get_charge_type)(struct charger_device *dev, int *type);
 };
 
 static inline void *charger_dev_get_drvdata(
@@ -272,12 +294,18 @@ extern int charger_dev_set_eoc_current(
 	struct charger_device *charger_dev, u32 uA);
 extern int charger_dev_get_eoc_current(
 	struct charger_device *charger_dev, u32 *uA);
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+extern int charger_dev_set_enable_term(
+	struct charger_device *chg_dev, bool enable);
+#endif
 extern int charger_dev_kick_wdt(
 	struct charger_device *charger_dev);
 extern int charger_dev_set_constant_voltage(
 	struct charger_device *charger_dev, u32 uV);
 extern int charger_dev_get_constant_voltage(
 	struct charger_device *charger_dev, u32 *uV);
+extern int charger_dev_set_recharge(
+	struct charger_device *charger_dev, u32 uV);
 extern int charger_dev_dump_init_setting(
 	struct charger_device *charger_dev);
 extern int charger_dev_dump_registers(
@@ -292,6 +320,12 @@ extern int charger_dev_get_mivr_state(
 	struct charger_device *charger_dev, bool *in_loop);
 extern int charger_dev_do_event(
 	struct charger_device *charger_dev, u32 event, u32 args);
+//gujiayin.wt,add shipmode ctrl
+/* ship mode */
+extern int charger_dev_set_shipmode(
+	struct charger_device *chg_dev, bool en);
+extern int charger_dev_set_shipmode_delay(
+	struct charger_device *chg_dev, bool en);
 extern int cs_dev_do_event(
 	struct charger_device *charger_dev, u32 event, u32 args);
 extern int charger_dev_enable_6pin_battery_charging(
@@ -423,6 +457,10 @@ extern int charger_dev_get_property(struct charger_device *dev,
 				    enum charger_property prop,
 				    union charger_propval *val);
 
+/* misc */
+extern int charger_dev_get_health(struct charger_device *dev, int *health);
+extern int charger_dev_get_charge_type(struct charger_device *dev, int *type);
+
 /* For buck1 FPWM */
 extern int charger_dev_enable_hidden_mode(struct charger_device *dev, bool en);
 
@@ -435,5 +473,28 @@ extern int unregister_charger_device_notifier(
 extern int charger_dev_notify(
 	struct charger_device *charger_dev, int event);
 
+extern int charger_dev_get_vsys(
+	struct charger_device *charger_dev, u32 *vsys);
+
+extern int charger_dev_set_eoc_timer(
+	struct charger_device *charger_dev, unsigned int mins);
+
+extern int charger_dev_enable_eoc(
+	struct charger_device *charger_dev, bool en);
+
+extern int charger_dev_enable_ship_mode(
+	struct charger_device *charger_dev, bool batdet_dis_dly);
+
+extern int charger_dev_enable_aicc(
+	struct charger_device *charger_dev,bool en);
+
+extern int charger_dev_en_wdt(
+	struct charger_device *charger_dev, bool en);
+
+extern int charger_dev_en_ilim(
+	struct charger_device *charger_dev, bool en);
+
+extern int charger_dev_set_iinlmtsel(
+	struct charger_device *charger_dev,	bool en);
 
 #endif /*LINUX_POWER_CHARGER_CLASS_H*/

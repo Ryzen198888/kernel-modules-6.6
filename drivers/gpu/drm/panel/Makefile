@@ -27,7 +27,7 @@ obj-$(CONFIG_DRM_PANEL_TIANMA_NT36672C_VDO_144HZ) += panel-tianma-nt36672c-vdo-1
 obj-$(CONFIG_DRM_PANEL_TIANMA_NT36672E_VDO_120HZ_HFP) += panel-tianma-nt36672e-vdo-120hz-hfp.o
 obj-$(CONFIG_DRM_PANEL_TIANMA_NT36672E_VDO_120HZ_VFP) += panel-tianma-nt36672e-vdo-120hz-vfp.o
 obj-$(CONFIG_DRM_PANEL_TIANMA_NT36672E_VDO_120HZ_VFP_6382) += panel-tianma-nt36672e-vdo-120hz-vfp-6382.o
-obj-$(CONFIG_DRM_PANEL_TIANMA_TL1270100) += panel-tianma-tl1270100.o
+obj-$(CONFIG_DRM_PANEL_TIANMA_TL1270100_120HZ) += panel-tianma-tl1270100-120hz.o
 obj-$(CONFIG_DRM_PANEL_ALPHA_JDI_NT36672E_CPHY_VDO) += panel-alpha-jdi-nt36672e-cphy-vdo.o
 obj-$(CONFIG_DRM_PANEL_ALPHA_JDI_NT36672E_VDO_120HZ) += panel-alpha-jdi-nt36672e-vdo-120hz.o
 obj-$(CONFIG_DRM_PANEL_ALPHA_JDI_NT36672E_VDO_120HZ_THRESHOLD) += panel-alpha-jdi-nt36672e-vdo-120hz-threshold.o
@@ -65,6 +65,8 @@ obj-$(CONFIG_DRM_PANEL_BOE_JD9365DA_VDO) += panel-boe-jd9365da-vdo.o
 obj-$(CONFIG_DRM_PANEL_ILI7838E_DV3_ALPHA_CMD) += panel-ili7838e-dv3-alpha-cmd.o
 obj-$(CONFIG_DRM_PANEL_RM692H5_CMD) += panel-rm692h5-cmd.o
 obj-$(CONFIG_DRM_PANEL_NT35695_FHD_VDO_AUO_RT5081_HDP) += panel-nt35695_fhd_dsi_vdo_auo_rt5081_hdp.o
+obj-$(CONFIG_DRM_PANEL_S6E8FC3_VDO) += panel-s6e8fc3-vdo.o
+obj-$(CONFIG_DRM_PANEL_S6E8FC5_CMD) += panel-s6e8fc5-cmd.o
 ifneq ($(wildcard $(srctree)/$(src)/k6985v1_64),)
 obj-$(CONFIG_DRM_TD2204_WQHD_AMB678ZY01_S6E3HC3_CMD) += k6985v1_64/td2204-wqhd-amb678zy01-s6e3hc3-cmd.o
 endif
@@ -88,8 +90,8 @@ endif
 obj-$(CONFIG_DRM_PANEL_SERDES_DP) += panel-serdes-dp.o
 obj-$(CONFIG_DRM_PANEL_SERDES) += panel-serdes-max96789.o bridge-serdes-max96789.o
 obj-$(CONFIG_DRM_PANEL_NT37707_C2V_ARP) += panel-nt37707-c2v-arp.o
-obj-$(CONFIG_DRM_PANEL_NT51021H_WUXGA_VDO_BOE) += panel-nt51021h-wuxga-vdo-boe.o
-obj-$(CONFIG_DRM_PANEL_N11A_42_02_0A_DSC_VDO) += panel-n11a-42-02-0a-dsc-vdo.o
+obj-$(CONFIG_DRM_PANEL_BOE_SW83109_CMD) += panel-boe-sw83109-cmd.o
+obj-$(CONFIG_DRM_PANEL_ANA38407_WQXGA_PLUS_DPHY_CMD) += panel-ana38407-wqxga-plus-dphy-cmd.o
 mediatek-drm-gateic-y := mtk_drm_panel_i2c.o \
 		  mtk_drm_gateic_rt4801h.o \
 		  mtk_drm_gateic_rt4831a.o \
@@ -114,5 +116,20 @@ mediatek-cust-panel-sample-y :=  \
 obj-$(CONFIG_DRM_MEDIATEK_PANEL) += mediatek-drm-gateic.o
 obj-$(CONFIG_DRM_MEDIATEK_PANEL) += mediatek-drm-panel-drv.o
 obj-$(CONFIG_DRM_MEDIATEK_PANEL) += mediatek-cust-panel-sample.o
+
+obj-$(CONFIG_DRM_PANEL_WT_TXD_FT8722_CPHY_VDO_90HZ) += panel-wt-txd-ft8722-cphy-vdo-90hz.o
+obj-$(CONFIG_DRM_PANEL_WT_TIANMA_ILI7807S_CPHY_VDO_90HZ) += panel-wt-tianma-ili7807s-cphy-vdo-90hz.o
+obj-$(CONFIG_DRM_PANEL_WT_DSBJ_HX83112F_CPHY_VDO_90HZ) += panel-wt-dsbj-hx83112f-cphy-vdo-90hz.o
+obj-$(CONFIG_DRM_PANEL_WT_DJN_HX83112F_CPHY_VDO_90HZ) += panel-wt-djn-hx83112f-cphy-vdo-90hz.o
+obj-$(CONFIG_DRM_PANEL_WT_CHUANGWEI_ILI7807S_CPHY_VDO_90HZ) += panel-wt-chuangwei-ili7807s-cphy-vdo-90hz.o
+obj-$(CONFIG_DRM_PANEL_WT_TXD_SHARP_FT8722_CPHY_VDO_90HZ) += panel-wt-txd-sharp-ft8722-cphy-vdo-90hz.o
+obj-$(CONFIG_DRM_PANEL_VIRTUAL_DSI_VDO_DEFAULT) += panel-virtual-dsi-vdo-default.o
+obj-$(CONFIG_DRM_PANEL_WT_N28_TRULY_NT36528_HDP_VDO) += panel-wt-n28-truly-nt36528-hdp-vdo.o
+obj-$(CONFIG_DRM_PANEL_WT_N28_DSBJ_FT8057S_HDP_VDO) += panel-wt-n28-dsbj-ft8057s-hdp-vdo.o
+obj-$(CONFIG_DRM_PANEL_WT_N28_XINXIAN_TD4160_HDP_VDO) += panel-wt-n28-xinxian-td4160-hdp-vdo.o
+obj-$(CONFIG_DRM_PANEL_WT_N28_TXD_GC7272_HDP_VDO) += panel-wt-n28-txd-gc7272-hdp-vdo.o
+obj-$(CONFIG_DRM_PANEL_WT_N28_BOE_TD4160_HDP_VDO) += panel-wt-n28-boe-td4160-hdp-vdo.o
+obj-$(CONFIG_DRM_PANEL_WT_N28_XINXIAN_ICNL9916C_HDP_VDO) += panel-wt-n28-xinxian-icnl9916c-hdp-vdo.o
+obj-$(CONFIG_DRM_PANEL_WT_N28_DSBJ_ICNL9916C_HDP_VDO) += panel-wt-n28-dsbj-icnl9916c-hdp-vdo.o
 
 ccflags-$(CONFIG_DRM_MEDIATEK_PANEL) += -I$(DEVICE_MODULES_PATH)/drivers/leds/

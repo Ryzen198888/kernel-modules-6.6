@@ -89,22 +89,23 @@ static enum UT_RET_STATE tmem_alloc_simple_test(struct ut_params *params,
 	if (ut_is_halt())
 		return UT_STATE_FAIL;
 
-	ASSERT_EQ(0, mem_alloc_simple_test(mem_type, NULL, reg_final_state,
-					   un_order_size_cfg),
+	ASSERT_EQ(0,
+		  mem_alloc_simple_test(mem_type, NULL, reg_final_state,
+					un_order_size_cfg),
 		  test_desc);
 	return UT_STATE_PASS;
 }
 
 static enum UT_RET_STATE tmem_memory_order_free_test(struct ut_params *params,
-						char *test_desc)
+						     char *test_desc)
 {
 	mem_order_free_test();
 
 	return UT_STATE_PASS;
 }
 
-static enum UT_RET_STATE tmem_memory_fragmentation_test(struct ut_params *params,
-						char *test_desc)
+static enum UT_RET_STATE
+tmem_memory_fragmentation_test(struct ut_params *params, char *test_desc)
 {
 	mem_fragmentation_test();
 
@@ -112,14 +113,15 @@ static enum UT_RET_STATE tmem_memory_fragmentation_test(struct ut_params *params
 }
 
 static enum UT_RET_STATE tmem_alloc_page_test(struct ut_params *params,
-						char *test_desc)
+					      char *test_desc)
 {
 	enum TRUSTED_MEM_TYPE mem_type = params->param1;
 	int reg_final_state = params->param2;
 	int un_order_size_cfg = params->param3;
 
-	ASSERT_EQ(0, mem_alloc_page_test(mem_type, NULL, reg_final_state,
-					   un_order_size_cfg),
+	ASSERT_EQ(0,
+		  mem_alloc_page_test(mem_type, NULL, reg_final_state,
+				      un_order_size_cfg),
 		  test_desc);
 	return UT_STATE_PASS;
 }
@@ -174,8 +176,9 @@ tmem_regmgr_region_defer_off_test(struct ut_params *params, char *test_desc)
 	if (ut_is_halt())
 		return UT_STATE_FAIL;
 
-	ASSERT_EQ(0, mem_regmgr_region_defer_off_test(mem_type, NULL,
-						      reg_final_state),
+	ASSERT_EQ(0,
+		  mem_regmgr_region_defer_off_test(mem_type, NULL,
+						   reg_final_state),
 		  test_desc);
 	return UT_STATE_PASS;
 }
@@ -190,8 +193,9 @@ tmem_regmgr_region_online_count_test(struct ut_params *params, char *test_desc)
 	if (ut_is_halt())
 		return UT_STATE_FAIL;
 
-	ASSERT_EQ(0, mem_regmgr_region_online_count_test(mem_type, NULL,
-							 reg_final_state),
+	ASSERT_EQ(0,
+		  mem_regmgr_region_online_count_test(mem_type, NULL,
+						      reg_final_state),
 		  test_desc);
 	return UT_STATE_PASS;
 }
@@ -207,9 +211,10 @@ tmem_region_on_off_stress_test(struct ut_params *params, char *test_desc)
 	if (ut_is_halt())
 		return UT_STATE_FAIL;
 
-	ASSERT_EQ(0, mem_region_on_off_stress_test(mem_type, reg_final_state,
-						   round),
-		  test_desc);
+	ASSERT_EQ(
+		0,
+		mem_region_on_off_stress_test(mem_type, reg_final_state, round),
+		test_desc);
 	return UT_STATE_PASS;
 }
 
@@ -383,8 +388,9 @@ static enum UT_RET_STATE profile_dump_all(struct ut_params *params,
 }
 #endif
 
-#if IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT) || \
-	IS_ENABLED(CONFIG_MICROTRUST_TEE_SUPPORT)
+#if IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT)                                   \
+	|| IS_ENABLED(CONFIG_MICROTRUST_TEE_SUPPORT)                           \
+	|| IS_ENABLED(CONFIG_TEEGRIS_TEE_SUPPORT)
 #define PROT_TEST_PA_ADDR64_START (0x180000000ULL)
 #define PROT_TEST_PA_ADDR64_ZERO (0x0ULL)
 #define PROT_TEST_POOL_SIZE_NORMAL SZ_256M
@@ -519,16 +525,19 @@ static struct test_case test_cases[] = {
 #if IS_ENABLED(CONFIG_MTK_SECURE_MEM_SUPPORT)
 	CASE(SECMEM_UT_PROC_BASIC, "SVP Basic", TRUSTED_MEM_SVP_REGION,
 	     REGMGR_REGION_FINAL_STATE_OFF, 0, tmem_basic_test),
-	CASE(SECMEM_UT_PROC_REGION_SIMPLE_ALLOC, "SVP-region-based Alloc Simple",
-	     TRUSTED_MEM_SVP_REGION, REGMGR_REGION_FINAL_STATE_OFF,
-	     MEM_UNORDER_SIZE_TEST_CFG_DISABLE, tmem_alloc_simple_test),
+	CASE(SECMEM_UT_PROC_REGION_SIMPLE_ALLOC,
+	     "SVP-region-based Alloc Simple", TRUSTED_MEM_SVP_REGION,
+	     REGMGR_REGION_FINAL_STATE_OFF, MEM_UNORDER_SIZE_TEST_CFG_DISABLE,
+	     tmem_alloc_simple_test),
 	CASE(SECMEM_UT_PROC_UNORDERED_SIZE, "SVP Alloc Un-ordered Size",
 	     TRUSTED_MEM_SVP_REGION, REGMGR_REGION_FINAL_STATE_OFF,
 	     MEM_UNORDER_SIZE_TEST_CFG_ENABLE, tmem_alloc_simple_test),
-	CASE(SECMEM_UT_PROC_ALIGNMENT, "SVP Alloc Alignment", TRUSTED_MEM_SVP_REGION,
-	     REGMGR_REGION_FINAL_STATE_OFF, 0, tmem_alloc_alignment_test),
-	CASE(SECMEM_UT_PROC_SATURATION, "SVP Saturation", TRUSTED_MEM_SVP_REGION,
-	     REGMGR_REGION_FINAL_STATE_OFF, 1, tmem_alloc_saturation_test),
+	CASE(SECMEM_UT_PROC_ALIGNMENT, "SVP Alloc Alignment",
+	     TRUSTED_MEM_SVP_REGION, REGMGR_REGION_FINAL_STATE_OFF, 0,
+	     tmem_alloc_alignment_test),
+	CASE(SECMEM_UT_PROC_SATURATION, "SVP Saturation",
+	     TRUSTED_MEM_SVP_REGION, REGMGR_REGION_FINAL_STATE_OFF, 1,
+	     tmem_alloc_saturation_test),
 	CASE(SECMEM_UT_PROC_SATURATION_STRESS, "SVP Saturation Stress",
 	     TRUSTED_MEM_SVP_REGION, REGMGR_REGION_FINAL_STATE_OFF,
 	     UT_SATURATION_STRESS_ROUNDS, tmem_alloc_saturation_test),
@@ -558,16 +567,18 @@ static struct test_case test_cases[] = {
 #if IS_ENABLED(CONFIG_MTK_PROT_MEM_SUPPORT)
 	CASE(PMEM_UT_PROC_BASIC, "PROT Basic", TRUSTED_MEM_PROT_REGION,
 	     REGMGR_REGION_FINAL_STATE_OFF, 0, tmem_basic_test),
-	CASE(PMEM_UT_PROC_SIMPLE_ALLOC, "PROT Alloc Simple", TRUSTED_MEM_PROT_REGION,
-	     REGMGR_REGION_FINAL_STATE_OFF, MEM_UNORDER_SIZE_TEST_CFG_DISABLE,
-	     tmem_alloc_simple_test),
+	CASE(PMEM_UT_PROC_SIMPLE_ALLOC, "PROT Alloc Simple",
+	     TRUSTED_MEM_PROT_REGION, REGMGR_REGION_FINAL_STATE_OFF,
+	     MEM_UNORDER_SIZE_TEST_CFG_DISABLE, tmem_alloc_simple_test),
 	CASE(PMEM_UT_PROC_UNORDERED_SIZE, "PROT Alloc Un-ordered Size",
 	     TRUSTED_MEM_PROT_REGION, REGMGR_REGION_FINAL_STATE_OFF,
 	     MEM_UNORDER_SIZE_TEST_CFG_ENABLE, tmem_alloc_simple_test),
-	CASE(PMEM_UT_PROC_ALIGNMENT, "PROT Alloc Alignment", TRUSTED_MEM_PROT_REGION,
-	     REGMGR_REGION_FINAL_STATE_OFF, 0, tmem_alloc_alignment_test),
-	CASE(PMEM_UT_PROC_SATURATION, "PROT Saturation", TRUSTED_MEM_PROT_REGION,
-	     REGMGR_REGION_FINAL_STATE_OFF, 1, tmem_alloc_saturation_test),
+	CASE(PMEM_UT_PROC_ALIGNMENT, "PROT Alloc Alignment",
+	     TRUSTED_MEM_PROT_REGION, REGMGR_REGION_FINAL_STATE_OFF, 0,
+	     tmem_alloc_alignment_test),
+	CASE(PMEM_UT_PROC_SATURATION, "PROT Saturation",
+	     TRUSTED_MEM_PROT_REGION, REGMGR_REGION_FINAL_STATE_OFF, 1,
+	     tmem_alloc_saturation_test),
 	CASE(PMEM_UT_PROC_SATURATION_STRESS, "PROT Saturation Stress",
 	     TRUSTED_MEM_PROT_REGION, REGMGR_REGION_FINAL_STATE_OFF,
 	     UT_SATURATION_STRESS_ROUNDS, tmem_alloc_saturation_test),
@@ -593,16 +604,18 @@ static struct test_case test_cases[] = {
 #if IS_ENABLED(CONFIG_MTK_WFD_SMEM_SUPPORT)
 	CASE(WFD_SMEM_UT_PROC_BASIC, "WFD Basic", TRUSTED_MEM_WFD_REGION,
 	     REGMGR_REGION_FINAL_STATE_OFF, 0, tmem_basic_test),
-	CASE(WFD_SMEM_UT_PROC_SIMPLE_ALLOC, "WFD Alloc Simple", TRUSTED_MEM_WFD_REGION,
-	     REGMGR_REGION_FINAL_STATE_OFF, MEM_UNORDER_SIZE_TEST_CFG_DISABLE,
-	     tmem_alloc_simple_test),
+	CASE(WFD_SMEM_UT_PROC_SIMPLE_ALLOC, "WFD Alloc Simple",
+	     TRUSTED_MEM_WFD_REGION, REGMGR_REGION_FINAL_STATE_OFF,
+	     MEM_UNORDER_SIZE_TEST_CFG_DISABLE, tmem_alloc_simple_test),
 	CASE(WFD_SMEM_UT_PROC_UNORDERED_SIZE, "WFD Alloc Un-ordered Size",
 	     TRUSTED_MEM_WFD_REGION, REGMGR_REGION_FINAL_STATE_OFF,
 	     MEM_UNORDER_SIZE_TEST_CFG_ENABLE, tmem_alloc_simple_test),
-	CASE(WFD_SMEM_UT_PROC_ALIGNMENT, "WFD Alloc Alignment", TRUSTED_MEM_WFD_REGION,
-	     REGMGR_REGION_FINAL_STATE_OFF, 0, tmem_alloc_alignment_test),
-	CASE(WFD_SMEM_UT_PROC_SATURATION, "WFD Saturation", TRUSTED_MEM_WFD_REGION,
-	     REGMGR_REGION_FINAL_STATE_OFF, 1, tmem_alloc_saturation_test),
+	CASE(WFD_SMEM_UT_PROC_ALIGNMENT, "WFD Alloc Alignment",
+	     TRUSTED_MEM_WFD_REGION, REGMGR_REGION_FINAL_STATE_OFF, 0,
+	     tmem_alloc_alignment_test),
+	CASE(WFD_SMEM_UT_PROC_SATURATION, "WFD Saturation",
+	     TRUSTED_MEM_WFD_REGION, REGMGR_REGION_FINAL_STATE_OFF, 1,
+	     tmem_alloc_saturation_test),
 	CASE(WFD_SMEM_UT_PROC_SATURATION_STRESS, "WFD Saturation Stress",
 	     TRUSTED_MEM_WFD_REGION, REGMGR_REGION_FINAL_STATE_OFF,
 	     UT_SATURATION_STRESS_ROUNDS, tmem_alloc_saturation_test),
@@ -636,9 +649,8 @@ static struct test_case test_cases[] = {
 	     TRUSTED_MEM_AP_SCP_SHM, REGMGR_REGION_FINAL_STATE_OFF,
 	     MEM_UNORDER_SIZE_TEST_CFG_DISABLE, tmem_alloc_simple_test),
 
-	CASE(AP_TUI_UT_PROC_BASIC, "TUI Basic",
-	     TRUSTED_MEM_TUI_REGION, REGMGR_REGION_FINAL_STATE_OFF, 0,
-	     tmem_basic_test),
+	CASE(AP_TUI_UT_PROC_BASIC, "TUI Basic", TRUSTED_MEM_TUI_REGION,
+	     REGMGR_REGION_FINAL_STATE_OFF, 0, tmem_basic_test),
 	CASE(AP_TUI_UT_PROC_SIMPLE_ALLOC, "TUI Alloc Simple",
 	     TRUSTED_MEM_TUI_REGION, REGMGR_REGION_FINAL_STATE_OFF,
 	     MEM_UNORDER_SIZE_TEST_CFG_DISABLE, tmem_alloc_simple_test),
@@ -646,16 +658,18 @@ static struct test_case test_cases[] = {
 	CASE(AP_SAPU_DATA_SHM_UT_PROC_BASIC, "SAPU_DATA_SHM Basic",
 	     TRUSTED_MEM_SAPU_DATA_SHM, REGMGR_REGION_FINAL_STATE_OFF, 0,
 	     tmem_basic_test),
-	CASE(AP_SAPU_DATA_SHM_UT_PROC_SIMPLE_ALLOC, "SAPU_DATA_SHM Alloc Simple",
-	     TRUSTED_MEM_SAPU_DATA_SHM, REGMGR_REGION_FINAL_STATE_OFF,
-	     MEM_UNORDER_SIZE_TEST_CFG_DISABLE, tmem_alloc_simple_test),
+	CASE(AP_SAPU_DATA_SHM_UT_PROC_SIMPLE_ALLOC,
+	     "SAPU_DATA_SHM Alloc Simple", TRUSTED_MEM_SAPU_DATA_SHM,
+	     REGMGR_REGION_FINAL_STATE_OFF, MEM_UNORDER_SIZE_TEST_CFG_DISABLE,
+	     tmem_alloc_simple_test),
 
 	CASE(AP_SAPU_ENGINE_SHM_UT_PROC_BASIC, "SAPU_ENGINE_SHM Basic",
 	     TRUSTED_MEM_SAPU_ENGINE_SHM, REGMGR_REGION_FINAL_STATE_OFF, 0,
 	     tmem_basic_test),
-	CASE(AP_SAPU_ENGINE_SHM_UT_PROC_SIMPLE_ALLOC, "SAPU_ENGINE_SHM Alloc Simple",
-	     TRUSTED_MEM_SAPU_ENGINE_SHM, REGMGR_REGION_FINAL_STATE_OFF,
-	     MEM_UNORDER_SIZE_TEST_CFG_DISABLE, tmem_alloc_simple_test),
+	CASE(AP_SAPU_ENGINE_SHM_UT_PROC_SIMPLE_ALLOC,
+	     "SAPU_ENGINE_SHM Alloc Simple", TRUSTED_MEM_SAPU_ENGINE_SHM,
+	     REGMGR_REGION_FINAL_STATE_OFF, MEM_UNORDER_SIZE_TEST_CFG_DISABLE,
+	     tmem_alloc_simple_test),
 
 #if IS_ENABLED(CONFIG_MTK_HAPP_MEM_SUPPORT)
 	CASE(HAPP_UT_PROC_BASIC, "HAPP Basic", TRUSTED_MEM_HAPP,
@@ -815,8 +829,9 @@ static struct test_case test_cases[] = {
 	     mtee_mchunks_multiple_thread_alloc),
 #endif
 
-#if IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT) || \
-	IS_ENABLED(CONFIG_MICROTRUST_TEE_SUPPORT)
+#if IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT)                                   \
+	|| IS_ENABLED(CONFIG_MICROTRUST_TEE_SUPPORT)                           \
+	|| IS_ENABLED(CONFIG_TEEGRIS_TEE_SUPPORT)
 	CASE(FR_UT_PROC_CONFIG_PROT_REGION, "Set TEE Protect Region Test", 0, 0,
 	     0, config_tee_prot_region_test),
 #endif

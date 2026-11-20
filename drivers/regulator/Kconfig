@@ -214,6 +214,16 @@ config REGULATOR_RT5133
 	  GPIO cannot be used to drive output high. It need to pay more
 	  attention on the usage.
 
+config REGULATOR_MAX77816
+	tristate "Maxim MAX77816 boost regualtor"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  This adds support for MAX77816 boost converter that integrates the
+	  bypass switch. If the input voltage is low than the required voltage,
+	  MAX77816 will enter boost mode. Otherwise, enable internal bypass
+	  switch to enter bypass mode.
+
 config DEVICE_MODULES_REGULATOR_RT6160
 	tristate "Richtek RT6160 BuckBoost voltage regulator"
 	depends on I2C
@@ -224,6 +234,18 @@ config DEVICE_MODULES_REGULATOR_RT6160
 	  Buck or Boost. The mode transition depend on the input source voltage.
 	  The wide output range is from 2025mV to 5200mV and can be used on most
 	  common application scenario.
+
+config SD_DET_ACTIVE_HIGH
+	bool "Define for SD_DET_ACTIVE_HIGH"
+	help
+	  MT6360 platform modifies ldo configuration.
+	  No means high level is SD unplugged, yes means low level is SD unplugged
+
+config MTK_S96818_CAMERA
+	bool "MediaTek MT6358 PMIC - Customize for S96818 camera"
+#	depends on DEVICE_MODULES_REGULATOR_MT6358
+	help
+	  MediaTek MT6358 PMIC - Customize for S96818 camera
 
 endif
 

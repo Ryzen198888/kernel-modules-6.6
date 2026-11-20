@@ -643,6 +643,10 @@ const struct gpufreq_opp_info *gpufreq_get_signed_table(enum gpufreq_target targ
 int gpufreq_set_test_mode(unsigned int mode);
 int gpufreq_set_stress_test(unsigned int mode);
 
+#if IS_ENABLED(CONFIG_MTK_GPU_MT6833_SUPPORT)
+extern int __gpufreq_get_gpu_temp(void);
+#endif
+
 #if IS_ENABLED(CONFIG_MTK_GPU_MT6877_SUPPORT)
 #define MT_GPUFREQ_SHADER_PWR_CTL_WA    1
 /**

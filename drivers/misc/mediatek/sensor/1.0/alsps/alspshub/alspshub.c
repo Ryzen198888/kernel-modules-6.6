@@ -11,6 +11,8 @@
 #include <SCP_sensorHub.h>
 #include "SCP_power_monitor.h"
 #include <linux/pm_wakeup.h>
+#include<linux/hardware_info.h>
+#include <asm/setup.h>
 
 
 #define ALSPSHUB_DEV_NAME     "alsps_hub_pl"
@@ -70,6 +72,58 @@ enum {
 	CMC_TRC_CVT_PS = 0x0040,
 	CMC_TRC_DEBUG = 0x8000,
 } CMC_TRC;
+
+extern char wt_saved_command_line[COMMAND_LINE_SIZE];
+
+//+S96818AA1, duxin2.wt,ADD, 2023/07/11, fix lcdType None
+#if defined(CONFIG_WT_PROJECT_S96818AA1) || defined(CONFIG_WT_PROJECT_S96818BA1)
+#define HARDWARE_MAX_ITEM_LONGTH        64
+enum {
+	N28_NT36528_DSI_VDO_HDP_TRULY_TRULY = 11,
+	N28_FT8057s_DSI_VDO_HDP_DSBJ_MANTIX,
+	N28_TD4160_DSI_VDO_HDP_XINXIAN_INX,
+	N28_GC7272_DSI_VDO_HDP_TXD_SHARP,
+	N28_NT36528_DSI_VDO_HDP_TXD_SHARP,
+	N28_GC7272_DSI_VDO_HDP_XIANXIAN_HKC,
+	N28_TD4160_DSI_VDO_HDP_BOE_BOE,
+//+S96818AA1, liuling3.wt,ADD, 2023/09/01, add n28 lcd Type
+        N28_ICNL9916C_DSI_VDO_HDP_XINXIAN_HKC,
+        N28_ICNL9916C_DSI_VDO_HDP_DSBJ_MDT,
+//-S96818AA1, liuling3.wt,ADD, 2023/09/01, add n28 lcd Type
+	LCD_MAX_TYPES
+};
+struct LCDInfo {
+	char lcdName[HARDWARE_MAX_ITEM_LONGTH];
+	int32_t lcdType;
+};
+static const struct LCDInfo lcdInfo[LCD_MAX_TYPES] = {
+	{.lcdName = "n28_nt36528_dsi_vdo_hdp_truly_truly", .lcdType = N28_NT36528_DSI_VDO_HDP_TRULY_TRULY},
+	{.lcdName = "n28_ft8057s_dsi_vdo_hdp_dsbj_mantix", .lcdType = N28_FT8057s_DSI_VDO_HDP_DSBJ_MANTIX},
+	{.lcdName = "n28_td4160_dsi_vdo_hdp_xinxian_inx", .lcdType = N28_TD4160_DSI_VDO_HDP_XINXIAN_INX},
+	{.lcdName = "n28_gc7272_dsi_vdo_hdp_txd_sharp", .lcdType = N28_GC7272_DSI_VDO_HDP_TXD_SHARP},
+	{.lcdName = "n28_nt36528_dsi_vdo_hdp_txd_sharp", .lcdType = N28_NT36528_DSI_VDO_HDP_TXD_SHARP},
+	{.lcdName = "n28_gc7272_dsi_vdo_hdp_xianxian_hkc", .lcdType = N28_GC7272_DSI_VDO_HDP_XIANXIAN_HKC},
+	{.lcdName = "n28_td4160_dsi_vdo_hdp_boe_boe", .lcdType = N28_TD4160_DSI_VDO_HDP_BOE_BOE},
+//+S96818AA1, liuling3.wt,ADD, 2023/09/01, add n28 lcd Type
+        {.lcdName = "n28_icnl9916c_dsi_vdo_hdp_xinxian_hkc", .lcdType = N28_ICNL9916C_DSI_VDO_HDP_XINXIAN_HKC},
+        {.lcdName = "n28_icnl9916c_dsi_vdo_hdp_dsbj_mdt", .lcdType = N28_ICNL9916C_DSI_VDO_HDP_DSBJ_MDT},
+//-S96818AA1, liuling3.wt,ADD, 2023/09/01, add n28 lcd Type
+};
+
+static int32_t sensor_match_lcm_name(void)
+{
+	int index = 0;
+	printk("wt_saved_command_line is %s \t%s, %d\n", wt_saved_command_line,__func__,__LINE__);
+	for(index = 0; index < LCD_MAX_TYPES; index++) {
+		if (strstr(wt_saved_command_line, lcdInfo[index].lcdName)) {
+			printk("%s Found correct LCD %s\n", __func__, lcdInfo[index].lcdName);
+			return lcdInfo[index].lcdType;
+		}
+	}
+	return N28_NT36528_DSI_VDO_HDP_TRULY_TRULY;
+}
+#endif
+//-S96818AA1, duxin2.wt,ADD, 2023/07/11, fix lcdType None
 
 long alspshub_read_ps(u8 *ps)
 {
@@ -686,7 +740,21 @@ static int als_set_cali(uint8_t *data, uint8_t count)
 	spin_unlock(&calibration_lock);
 	return sensor_cfg_to_hub(ID_LIGHT, data, count);
 }
-
+static int als_set_lcdinfo(uint8_t *data, uint8_t count)
+{
+	int res = 0;
+//+S96818AA1, duxin2.wt,ADD, 2023/07/11, fix lcdType None
+#if defined(CONFIG_WT_PROJECT_S96818AA1) || defined(CONFIG_WT_PROJECT_S96818BA1)
+	data[0] = sensor_match_lcm_name();
+#endif
+//-S96818AA1, duxin2.wt,ADD, 2023/07/11, fix lcdType None
+	res = sensor_set_lcdname_to_hub(ID_LIGHT, data, count);
+	if (res < 0) {
+		pr_err("%s is failed!!\n", __func__);
+		return -1;
+	}
+	return 0;
+}
 static int rgbw_enable(int en)
 {
 	int res = 0;
@@ -935,6 +1003,7 @@ static int alspshub_probe(struct platform_device *pdev)
 	als_ctl.batch = als_batch;
 	als_ctl.flush = als_flush;
 	als_ctl.set_cali = als_set_cali;
+	als_ctl.als_set_lcdinfo = als_set_lcdinfo;//Bug725045,wangyun4.wt,MOD,20220308,S96516SA1  add Distinguish als parmeter according to lcd type
 	als_ctl.rgbw_enable = rgbw_enable;
 	als_ctl.rgbw_batch = rgbw_batch;
 	als_ctl.rgbw_flush = rgbw_flush;

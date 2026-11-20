@@ -355,10 +355,18 @@ static int mtk_compr_offload_open(struct snd_soc_component *component,
 				  struct snd_compr_stream *stream)
 {
 	int ret = 0;
+	int offload_featureID = get_featureid_by_dsp_daiid(ID);
 #if IS_ENABLED(CONFIG_MTK_SLBC) && !IS_ENABLED(CONFIG_ADSP_SLB_LEGACY)
 	int slc_sign = get_dsp_task_attr(AUDIO_TASK_OFFLOAD_ID, ADSP_TASK_ATTR_ADSP_SLC_SIGN);
 #endif
 
+	pr_debug("%s()+\n", __func__);
+
+	ret = mtk_dsp_register_feature(offload_featureID);
+	if (ret) {
+		pr_info("%s(), offload register feature fail", __func__);
+		return -1;
+	}
 #ifdef use_wake_lock
 	mtk_compr_offload_int_wakelock(true);
 #endif
@@ -441,6 +449,8 @@ static int mtk_afe_dloffload_probe(struct snd_soc_component *component)
 static int mtk_compr_offload_free(struct snd_soc_component *component,
 				  struct snd_compr_stream *stream)
 {
+	int ret = 0;
+	int offload_featureID = get_featureid_by_dsp_daiid(ID);
 #if IS_ENABLED(CONFIG_MTK_SLBC) && !IS_ENABLED(CONFIG_ADSP_SLB_LEGACY)
 	int slc_sign = get_dsp_task_attr(AUDIO_TASK_OFFLOAD_ID, ADSP_TASK_ATTR_ADSP_SLC_SIGN);
 
@@ -453,6 +463,8 @@ static int mtk_compr_offload_free(struct snd_soc_component *component,
 		mutex_unlock(&slc_mutex);
 	}
 #endif
+
+	pr_debug("%s()+\n", __func__);
 	if (afe_offload_block.state != OFFLOAD_STATE_IDLE) {
 		/* stop hw */
 		mtk_scp_ipi_send(get_dspscene_by_dspdaiid(ID),
@@ -480,6 +492,11 @@ static int mtk_compr_offload_free(struct snd_soc_component *component,
 #ifdef use_wake_lock
 	mtk_compr_offload_int_wakelock(false);
 #endif
+	ret = mtk_dsp_deregister_feature(offload_featureID);
+	if (ret) {
+		pr_info("%s(), offload deregister feature fail", __func__);
+		return -1;
+	}
 	return 0;
 }
 

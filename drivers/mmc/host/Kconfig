@@ -36,6 +36,14 @@ config DEVICE_MODULES_MMC_MTK_PRO
 
 	  If unsure, say N.
 
+config SEC_MMC_FEATURE
+	tristate "SEC specific MMC/SD feature"
+	depends on DEVICE_MODULES_MMC_MTK_PRO
+	help
+	  Enable Samsung MMC/SD feature support.
+	  Enabling this allows kernel to use SEC specific feature
+	  defined and implemented by SEC.
+
 config DEVICE_MODULES_MMC_CQHCI
 	tristate "Command Queue Host Controller Interface support"
 	depends on HAS_DMA

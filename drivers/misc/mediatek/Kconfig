@@ -180,6 +180,7 @@ source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/trusty/Kconfig"
 source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/mkp/Kconfig"
 source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/masp/Kconfig"
 source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/ise_lpm/Kconfig"
+source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/tui/Kconfig"
 endmenu # Security
 
 menu "Tinysys"
@@ -265,14 +266,22 @@ config MTK_VM_DEBUG
 	  Say Y here if you need debug kernel memory management.
 	  If unsure, say N
 
-config MTK_WIFI_PRODUCT
-	bool "Code for product version Wi-Fi driver"
-	default y
+config MTK_WIFI_DEBUG
+	bool "debug version build variant for Wi-Fi driver"
+	default n
 	help
-	  This is used for product version Wi-Fi driver, which equals to
-	  distinguishing user load and eng/userdebug load.
-	  Say Y if this is user load.
+	  This is used for Wi-Fi driver to distinguishing user load and
+	  eng/userdebug load.
+	  Say Y if this is eng/userdebug load.
 	  If not, say N.
+
+config MTK_GATE_IC
+	tristate "MediaTek Gate IC Support"
+	help
+	  This selects the MediaTek(R) Gate IC connected to MediaTek chips.
+	  If you want to use MediaTek(R) Gate IC  support, say Y or M here.
+	  If unsure, say N.
+	  Mediatek GATE IC module includes display gate ic, backlight gate ic.
 
 source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/blocktag/Kconfig"
 source "$(KCONFIG_EXT_PREFIX)drivers/misc/mediatek/mtprof/Kconfig"
@@ -493,6 +502,9 @@ config MTK_HOST_DRV_WWAN_SUPPORT
 	  If unsure, say N.
 endmenu # Host Driver
 
+config HARDEWARE_INFO
+	tristate "hardware info"
+
 config MTK_AUTO_SUPPORT
        tristate "smart platform modules"
        help
@@ -500,3 +512,4 @@ config MTK_AUTO_SUPPORT
          When the modules/codes only for auto project.
          Say m here if is auto project.
          If unsure, say N.
+

@@ -61,7 +61,6 @@
 #define PANEL_VREFRESH_NODE_NAME				"panel-mode-vrefresh"
 #define PANEL_PLL_NODE_NAME						"panel-mode-pll"
 #define PANEL_LPPF_NODE_NAME					"panel-mode-lppf"
-#define PANEL_PREFETCH_TIME					    "panel-mode-prefetch"
 #define PANEL_WIDTH_MM_NODE_NAME				"panel-mode-width-mm"
 #define PANEL_HEIGHT_MM_NODE_NAME				"panel-mode-height-mm"
 
@@ -148,6 +147,8 @@ struct serdes {
 #if IS_ENABLED(CONFIG_ENABLE_SERDES_HOTPLUG)
 #if ENABLE_HOTPLUG_INT
 	int irq_num;
+	wait_queue_head_t hotplug_wq;
+	atomic_t hotplug_event;
 #endif
 #endif
 
@@ -167,8 +168,6 @@ struct serdes {
 	struct serdes_cmd *link_status_cmd;
 #if IS_ENABLED(CONFIG_ENABLE_SERDES_HOTPLUG)
 	struct task_struct *hotplug_task;
-	wait_queue_head_t hotplug_wq;
-	atomic_t hotplug_event;
 #endif
 	u32 comp_setting_cmd_num;
 	struct comp_cmd comp_setting_cmd[MAX_COMPATIBLE_NUM];
@@ -466,15 +465,6 @@ static int serdes_get_timing_info_from_dts(struct serdes *ser_des, u8 port)
 		} else {
 			pr_info("lppf = 0!\n");
 			des->disp_mode.lppf = 0;
-		}
-
-		ret = of_property_read_u32(mode_node, PANEL_PREFETCH_TIME, &read_value);
-		if (!ret) {
-			des->disp_mode.prefetch = read_value;
-			pr_info("disp_mode.prefetch = %d\n", read_value);
-		} else {
-			pr_info("prefetch = 0!\n");
-			des->disp_mode.prefetch = 0;
 		}
 
 		ret = of_property_read_u32(mode_node, PANEL_WIDTH_MM_NODE_NAME, &read_value);
@@ -1623,12 +1613,9 @@ static int serdes_hotplug_kthread(void *data)
 				atomic_read(&ser_des->hotplug_event));
 			atomic_set(&ser_des->hotplug_event, 0);
 			disable_irq(ser_des->irq_num);
-		} else {
-			wait_event_interruptible(ser_des->hotplug_wq, atomic_read(&ser_des->hotplug_event));
+		} else
 			msleep(2000);
-		}
 #else
-		wait_event_interruptible(ser_des->hotplug_wq, atomic_read(&ser_des->hotplug_event));
 		msleep(2000);
 #endif
 		if (kthread_should_stop())
@@ -1649,7 +1636,7 @@ static int serdes_hotplug_kthread(void *data)
 			serdes_set_dual_setting(ser_des);
 		if (reset_a) {
 			serdes_init_des(ser_des, 0);
-			serdes_bl_on(ser_des, 0);
+			serdes_bl_on(ser_des, 1);
 		}
 
 		if (reset_b) {
@@ -1691,14 +1678,6 @@ void serdes_enable(struct drm_bridge *bridge, u8 port)
 	else
 		ser_des->port0_enabled = true;
 
-#if IS_ENABLED(CONFIG_ENABLE_SERDES_HOTPLUG)
-#if ENABLE_HOTPLUG_INT
-	enable_irq(ser_des->irq_num);
-#else
-	atomic_set(&ser_des->hotplug_event, 1);
-	wake_up_interruptible(&ser_des->hotplug_wq);
-#endif
-#endif
 	pr_info("%s -\n", __func__);
 }
 EXPORT_SYMBOL(serdes_enable);
@@ -1769,12 +1748,9 @@ void serdes_disable(struct drm_bridge *bridge, u8 port)
 
 #if IS_ENABLED(CONFIG_ENABLE_SERDES_HOTPLUG)
 #if ENABLE_HOTPLUG_INT
-	if (ser_des->irq_num)
-		disable_irq(ser_des->irq_num);
-#else
-	atomic_set(&ser_des->hotplug_event, 0);
-	wake_up_interruptible(&ser_des->hotplug_wq);
+	disable_irq(ser_des->irq_num);
 #endif
+	kthread_stop(ser_des->hotplug_task);
 #endif
 
 	serdes_bl_off(ser_des, port);
@@ -1821,7 +1797,6 @@ void serdes_get_modes(struct drm_bridge *bridge, struct vdo_timing *disp_mode, u
 	} else {
 		disp_mode->pll = des->disp_mode.pll;
 		disp_mode->lppf = des->disp_mode.lppf;
-		disp_mode->prefetch = des->disp_mode.prefetch;
 	}
 }
 EXPORT_SYMBOL(serdes_get_modes);
@@ -1893,6 +1868,8 @@ static int serdes_iic_driver_probe(struct i2c_client *client)
 			return -EBUSY;
 		}
 		disable_irq(max96789->irq_num);
+		atomic_set(&max96789->hotplug_event, 0);
+		init_waitqueue_head(&max96789->hotplug_wq);
 	}
 #endif
 #endif
@@ -2017,11 +1994,6 @@ static int serdes_iic_driver_probe(struct i2c_client *client)
 		}
 	}
 
-#if IS_ENABLED(CONFIG_ENABLE_SERDES_HOTPLUG)
-	max96789->hotplug_task = kthread_run(serdes_hotplug_kthread, max96789, "hotplug");
-	atomic_set(&max96789->hotplug_event, 0);
-	init_waitqueue_head(&max96789->hotplug_wq);
-#endif
 	if (max96789->inited_in_lk) {
 		max96789->port0_enabled = true;
 		max96789->port0_pre_enabled = true;
@@ -2030,12 +2002,12 @@ static int serdes_iic_driver_probe(struct i2c_client *client)
 			max96789->port1_pre_enabled = true;
 		}
 #if IS_ENABLED(CONFIG_ENABLE_SERDES_HOTPLUG)
+		max96789->hotplug_task = kthread_run(serdes_hotplug_kthread, max96789, "hotplug");
 #if ENABLE_HOTPLUG_INT
 		if (max96789->irq_num)
 			enable_irq(max96789->irq_num);
-#else
-		atomic_set(&max96789->hotplug_event, 1);
-		wake_up_interruptible(&max96789->hotplug_wq);
+		atomic_set(&ser_des->hotplug_event, 1);
+		wake_up_interruptible(&ser_des->hotplug_wq);
 #endif
 #endif
 	}
@@ -2074,10 +2046,6 @@ static void serdes_iic_driver_remove(struct i2c_client *client)
 	if (max96789->irq_num)
 		free_irq(max96789->irq_num, max96789);
 #endif
-	if (!IS_ERR_OR_NULL(max96789->hotplug_task)) {
-		kthread_stop(max96789->hotplug_task);
-		max96789->hotplug_task = NULL;
-	}
 #endif
 	pr_info("%s -\n", __func__);
 }

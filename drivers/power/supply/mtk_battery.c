@@ -33,7 +33,27 @@
 #if IS_ENABLED(CONFIG_MTK_AEE_FEATURE)
 #include <mt-plat/aee.h>
 #endif
+#include <linux/of_gpio.h>
+#include <linux/gpio.h>
+#if IS_ENABLED(CONFIG_W2_CHARGER_PRIVATE) || IS_ENABLED(CONFIG_N28_CHARGER_PRIVATE)
+#include <linux/iio/consumer.h>
+#include <linux/of_platform.h>
+#include <linux/hardware_info.h>
+#endif
 
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+static char* battery_name[] = {"W2_SCUD_4V4_5000mAh","W2_BYD_4V4_5000mAh"};
+#elif defined(CONFIG_N28_CHARGER_PRIVATE)
+static char* battery_name[] = {"N28_BYD_4V4_5000mAh","N28_ATL_4V4_5000mAh","N28_GF_4V4_5000mAh","NONE","NONE"};
+#endif
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+int temp_cycle = -1;
+EXPORT_SYMBOL(temp_cycle);
+#endif
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+bool is_upm6910 = false;
+EXPORT_SYMBOL(is_upm6910);
+#endif
 
 struct mtk_battery *gmb;
 
@@ -611,13 +631,14 @@ int adc_battemp(struct mtk_battery *gm, int res)
 	ptable = gm->tmp_table;
 	if (res >= ptable[0].TemperatureR) {
 		tbatt_value = -40;
-	} else if (res <= ptable[20].TemperatureR) {
-		tbatt_value = 60;
+	} else if (res <= ptable[22].TemperatureR) {
+// S96818AA3-815, gujiayin.wt, MODIFY, 20240918, Change the range for the battery temperature to 70 degrees
+		tbatt_value = 70;
 	} else {
 		res1 = ptable[0].TemperatureR;
 		tmp1 = ptable[0].BatteryTemp;
 
-		for (i = 0; i <= 20; i++) {
+		for (i = 0; i <= 22; i++) {
 			if (res >= ptable[i].TemperatureR) {
 				res2 = ptable[i].TemperatureR;
 				tmp2 = ptable[i].BatteryTemp;
@@ -876,6 +897,12 @@ int force_get_tbat(struct mtk_battery *gm, bool update)
 		}
 	}
 
+//+ gujiayin.wt modify 20240918 disable battery temperature protect
+#ifdef CONFIG_MTK_DISABLE_TEMP_PROTECT
+	bat_temperature_val = 25;
+	bm_err("CONFIG_MTK_DISABLE_TEMP_PROTECT\n");
+#endif
+//- gujiayin.wt modify 20240918 disable battery temperature protect
 	if (bat_temperature_val == -EHOSTDOWN)
 		return gm->cur_bat_temp;
 
@@ -883,6 +910,7 @@ int force_get_tbat(struct mtk_battery *gm, bool update)
 
 	return bat_temperature_val;
 }
+EXPORT_SYMBOL(force_get_tbat);
 
 void fg_update_porp_control(struct property_control *prop_control)
 {
@@ -1673,22 +1701,287 @@ void reload_battery_zcv_table(
 	}
 }
 
+#if defined (CONFIG_W2_CHARGER_PRIVATE) || defined (CONFIG_N28_CHARGER_PRIVATE)
+void wt_fgauge_get_profile_id(struct platform_device *battery_dev,
+	struct mtk_battery *gm)
+{
+	int id_volt = 0;
+	int id = 0;
+	int ret = 0;
+	int auxadc_voltage = 0;
+	struct iio_channel *channel;
+
+	channel = devm_iio_channel_get(&(battery_dev->dev), "batteryID-channel");
+	if (IS_ERR(channel)) {
+		ret = PTR_ERR(channel);
+		bm_err(gm, "[%s] iio channel not found %d\n", __func__, ret);
+		return;
+	}
+
+	if (channel)
+		ret = iio_read_channel_processed(channel, &auxadc_voltage);
+
+
+	if (ret <= 0) {
+		bm_err(gm, "[%s] iio_read_channel_processed failed\n", __func__);
+		return;
+	}
+
+	bm_err(gm, "[%s]auxadc_voltage is %d\n", __func__, auxadc_voltage);
+	id_volt = auxadc_voltage * 1500 / 4096;
+	bm_err(gm, "[%s]battery_id_voltage is %d\n", __func__, id_volt);
+
+	if ((sizeof(g_battery_id_voltage) /
+		sizeof(int)) != TOTAL_BATTERY_NUMBER) {
+		bm_debug(gm, "[%s]error! voltage range incorrect!\n",
+			__func__);
+		return;
+	}
+
+	for (id = 0; id < TOTAL_BATTERY_NUMBER; id++) {
+		//zhaosidong.wt, 2020/12/16, battery id detection
+		if (abs(id_volt - g_battery_id_voltage[id]) < 50) {
+			gm->battery_id = id;
+			break;
+		} else if (g_battery_id_voltage[id] == -1) {
+			gm->battery_id = 0;
+		}
+	}
+	bm_err(gm, "[%s][Loren]Battery id (%d)\n",
+		__func__,
+		gm->battery_id);
+}
+#else
 void fg_check_bat_type(struct platform_device *dev,
 	struct mtk_battery *gm)
 {
+	int _battery_id_gpio_0, _battery_id_gpio_1;
+	int _battery_id_0, _battery_id_1;
 	int val = 0, bat_dect = 0;
 	struct device_node *np = dev->dev.of_node;
 
 	gm->battery_id = 0;
 
+	_battery_id_gpio_1 = of_get_named_gpio(np, "batteryid-gpio1", 0);
+	_battery_id_gpio_0 = of_get_named_gpio(np, "batteryid-gpio", 0);
+
 	fg_read_dts_val(gm, np, "DETECT_BAT_TYPE", &(bat_dect), 1);
-	if (bat_dect) {
-		fg_read_dts_val(gm, np, "bat_type", &(val), 1);
-		gm->battery_id = val;
+	/* check batteryid gpio */
+	if (_battery_id_gpio_0 < 0) {//no use battery id gpio
+		if (bat_dect) {
+			fg_read_dts_val(gm, np, "bat_type", &(val), 1);
+			gm->battery_id = val;
+		}
+		bm_err(gm, "[%s] init battery type val:%d %d\n",
+			__func__, gm->battery_id, bat_dect);
+
+		return;
 	}
-	bm_err(gm, "[%s] init battery type val:%d %d\n",
-		__func__, gm->battery_id, bat_dect);
+
+	_battery_id_0 = gpio_get_value(_battery_id_gpio_0);
+
+	if (_battery_id_gpio_1 < 0) {
+		gm->battery_id = _battery_id_0;
+		bm_err(gm, "[%s]GPIO Battery id (%d) (battery_id_gpio= %d)\n",
+			__func__, gm->battery_id, _battery_id_gpio_0);
+	} else {
+		_battery_id_1 = gpio_get_value(_battery_id_gpio_1);
+		gm->battery_id = (_battery_id_1 << 1) + (_battery_id_0);
+		bm_err(gm, "[%s]GPIO Battery id (%d) (battery_id_gpio= %d %d)\n",
+			__func__, gm->battery_id, _battery_id_gpio_1, _battery_id_gpio_0);
+	}
 }
+#endif
+
+static void fg_custom_part_ntc_table(struct mtk_battery *gm,
+	const struct device_node *np)
+{
+	struct fg_temp *p_fg_temp_table;
+	int bat_temp = 0, temperature_r = 0;
+	int saddles = 0, idx = 0, ret = 0, ret_a = 0;
+	int i;
+
+	p_fg_temp_table = gm->tmp_table;
+
+	ret = fg_read_dts_val(gm, np, "RBAT_TYPE", &(gm->rbat.type), 1);
+	ret_a = fg_read_dts_val(gm, np, "RBAT_PULL_UP_R",
+			&(gm->rbat.rbat_pull_up_r), 1);
+	if ((ret == -1) || (ret_a == -1)) {
+		bm_err(gm, "Fail to get ntc type from dts.Keep default value\t");
+		bm_err(gm, "RBAT_TYPE=%d, RBAT_PULL_UP_R=%d\n",
+			gm->rbat.type, gm->rbat.rbat_pull_up_r);
+		return;
+	}
+	bm_err(gm, "From DTS. RBAT_TYPE = %d, RBAT_PULL_UP_R=%d\n",
+		gm->rbat.type, gm->rbat.rbat_pull_up_r);
+
+	fg_read_dts_val(gm, np, "rbat_temperature_table_num", &saddles, 1);
+	bm_err(gm, "%s : rbat_temperature_table_num(%d)\n", __func__, saddles);
+
+	idx = 0;
+
+	while (1) {
+		if (idx >= (saddles * 2))
+			break;
+		ret = of_property_read_u32_index(np, "rbat_battery_temperature",
+							idx, &bat_temp);
+
+		idx++;
+		if (!of_property_read_u32_index( np, "rbat_battery_temperature",
+							idx, &temperature_r))
+			bm_debug(gm, "bat_temp = %d, temperature_r=%d\n",
+					bat_temp, temperature_r);
+
+		p_fg_temp_table->BatteryTemp = bat_temp;
+		p_fg_temp_table->TemperatureR = temperature_r;
+
+		idx++;
+		p_fg_temp_table++;
+	}
+
+	bm_debug(gm, "[after]gm->tmp_table - bat_temp : temperature_r\n");
+	for (i = 0; i < saddles; i++) {
+		bm_debug(gm, "%d : %d %d\n", i, gm->tmp_table[i].BatteryTemp,
+			gm->tmp_table[i].TemperatureR);
+	}
+}
+
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+static int wt_get_batt_cycle(struct mtk_battery_manager *bm)
+{
+	int batt_cycle_cnt = 0;
+	int qmax = 0, cycle = 0;
+	int ret_val = 0;
+
+	if (bm->gm1 != NULL) {
+		if(!bm->gm1->bat_plug_out) {
+			if (bm->gm1->battery_id < 0 || bm->gm1->battery_id >= TOTAL_BATTERY_NUMBER)
+				ret_val = bm->gm1->fg_table_cust_data.fg_profile[0].q_max * 10;
+			else
+				ret_val = bm->gm1->fg_table_cust_data.fg_profile[bm->gm1->battery_id].q_max * 10;
+			cycle += (bm->gm1->bat_cycle + 1) * ret_val;
+			qmax += ret_val;
+		}
+	}
+
+	if (bm->gm2 != NULL) {
+		if(!bm->gm2->bat_plug_out) {
+			if (bm->gm2->battery_id < 0 || bm->gm2->battery_id >= TOTAL_BATTERY_NUMBER)
+				ret_val = bm->gm2->fg_table_cust_data.fg_profile[0].q_max * 10;
+			else
+				ret_val = bm->gm2->fg_table_cust_data.fg_profile[bm->gm2->battery_id].q_max * 10;
+			cycle += (bm->gm2->bat_cycle + 1) * ret_val;
+			qmax += ret_val;;
+		}
+	}
+
+	if (qmax != 0)
+		batt_cycle_cnt = cycle / qmax;
+	pr_err("[%s] batt_cycle=%d\n", __func__, batt_cycle_cnt);
+	return batt_cycle_cnt;
+}
+#endif
+#if defined (CONFIG_W2_CHARGER_PRIVATE) || defined (CONFIG_N28_CHARGER_PRIVATE)
+int wt_set_batt_cycle_fv(void)
+{
+	struct mtk_battery *gm;
+	static int cycle = 0;
+	static int cycle_fv = 0;
+	int i = 0;
+	int batt_cycle = 0;
+
+	gm = gmb;
+	if (gm == NULL) {
+		bm_err(gm, "[%s] gm is NULL\n", __func__);
+		return 0;
+	}
+	if (IS_ERR_OR_NULL(gm->bm))
+		batt_cycle = 1;
+	else
+		batt_cycle = wt_get_batt_cycle(gm->bm);
+
+	if (gm->batt_cycle_fv_cfg == NULL) {
+		bm_err(gm, "[%s] gm->batt_cycle_fv_cfg is NULL\n", __func__);
+		return 0;
+	}
+
+	if (((cycle == batt_cycle) && (temp_cycle == -1)) || ((cycle == temp_cycle) && (temp_cycle != -1))) {
+		return cycle_fv;
+	}
+
+	if(temp_cycle != -1) {
+		cycle = temp_cycle;
+		bm_err(gm, "bat_cycle=%d,temp_cycle=%d,temp_cycle is effective\n",batt_cycle,cycle);
+	} else if (batt_cycle >= 0) {
+		cycle = batt_cycle;
+		bm_err(gm, "bat cycle = %d is effective\n",cycle);
+	}
+
+	if (gm->batt_cycle_fv_cfg && gm->fv_levels) {
+		for (i = 0; i < gm->fv_levels; i += 3) {
+			if ((cycle >= gm->batt_cycle_fv_cfg[i]) && (cycle <= gm->batt_cycle_fv_cfg[i + 1])) {
+				cycle_fv = gm->batt_cycle_fv_cfg[i + 2];
+				bm_err(gm, "WT set cv = %d,cycle=%d,i=%d\n", cycle_fv,cycle,i);
+				return cycle_fv;
+			}
+		}
+		if (i >= gm->fv_levels){
+			cycle_fv = gm->batt_cycle_fv_cfg[gm->fv_levels - 1];
+			bm_err(gm, "the maximum cycle level WT set cv = %d,cycle=%d,i=%d,fv_levels=%d\n", cycle_fv,cycle,i,gm->fv_levels);
+			return cycle_fv;
+		}
+	}
+	return 0;
+}
+EXPORT_SYMBOL(wt_set_batt_cycle_fv);
+#endif
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+int wt_get_cv_by_cycle(void)
+{
+	static int cycle = 0;
+	int cycle_fv = 0;
+	struct mtk_battery *gm;
+
+	gm = gmb;
+	if (gm == NULL) {
+		bm_err(gm, "[%s] gm is NULL\n", __func__);
+		return 0;
+	}
+	if (IS_ERR_OR_NULL(gm->bm))
+		cycle = 1;
+	else
+		cycle = wt_get_batt_cycle(gm->bm);
+	if(temp_cycle != -1)
+		cycle = temp_cycle;
+
+	if(is_upm6910){
+		if(cycle > 999)
+			cycle_fv = 4240000;
+		else if (cycle > 699)
+			cycle_fv = 4280000;
+		else if (cycle > 399)
+			cycle_fv = 4310000;
+		else if (cycle > 299)
+			cycle_fv = 4330000;
+		else
+			cycle_fv = 4350000;
+	}else{
+		if(cycle > 999)
+			cycle_fv = 4240000;
+		else if (cycle > 699)
+			cycle_fv = 4272000;
+		else if (cycle > 399)
+			cycle_fv = 4304000;
+		else if (cycle > 299)
+			cycle_fv = 4352000;
+		else
+			cycle_fv = 4368000;
+	}
+	printk("N28 charger ic is %s,cycle = %d,cv = %d",is_upm6910 ? "UPM6910":"SGM41513",cycle,cycle_fv);
+	return cycle_fv;
+}
+EXPORT_SYMBOL_GPL(wt_get_cv_by_cycle);
+#endif
 
 void fg_custom_init_from_dts(struct platform_device *dev,
 	struct mtk_battery *gm)
@@ -1703,12 +1996,41 @@ void fg_custom_init_from_dts(struct platform_device *dev,
 	char node_name[128];
 	struct fuel_gauge_custom_data *fg_cust_data;
 	struct fuel_gauge_table_custom_data *fg_table_cust_data;
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+	int byte_len;
+	int cycle_fv;
+
+	if (of_find_property(np, "wt,batt-cycle-ranges", &byte_len)) {
+		gm->batt_cycle_fv_cfg = devm_kzalloc(&dev->dev, byte_len, GFP_KERNEL);
+		if (gm->batt_cycle_fv_cfg) {
+			gm->fv_levels = byte_len / sizeof(u32);
+			ret = of_property_read_u32_array(np, "wt,batt-cycle-ranges",
+				gm->batt_cycle_fv_cfg, gm->fv_levels);
+			if (ret < 0) {
+				bm_err(gm, "Couldn't read battery limits ret = %d\n", ret);
+				gm->batt_cycle_fv_cfg = NULL;
+			} else {
+				for (i = 0; i < gm->fv_levels; i += 3) {
+					bm_err(gm, "wt,batt-cycle-ranges:%d,%d,%d\n",
+						gm->batt_cycle_fv_cfg[i],
+						gm->batt_cycle_fv_cfg[i+1],
+						gm->batt_cycle_fv_cfg[i+2]);
+				}
+			}
+		}
+	} else {
+		bm_err(gm, "wt,batt-cycle-ranges No configuration\n");
+	}
+
+	cycle_fv = wt_set_batt_cycle_fv();
+#endif
 
 	bat_id = fgauge_get_profile_id(gm);
 	fg_cust_data = &gm->fg_cust_data;
 	fg_table_cust_data = &gm->fg_table_cust_data;
-
-
+#if defined (CONFIG_W2_CHARGER_PRIVATE) || defined (CONFIG_N28_CHARGER_PRIVATE)
+	hardwareinfo_set_prop(HARDWARE_BATTERY_ID, battery_name[bat_id]);
+#endif
 	if (gm->ptim_lk_v == 0) {
 		fg_read_dts_val(gm, np, "fg_swocv_v", &(lk_v), 1);
 		gm->ptim_lk_v = lk_v;
@@ -1797,10 +2119,17 @@ void fg_custom_init_from_dts(struct platform_device *dev,
 	if (ret == -1)
 		fg_cust_data->com_r_fg_value = fg_cust_data->r_fg_value;
 
+	/* note [ALPS05395813] battery: add custom ntc_table */
+	fg_custom_part_ntc_table(gm, np);
+
 	fg_read_dts_val(gm, np, "FULL_TRACKING_BAT_INT2_MULTIPLY",
 		&(fg_cust_data->full_tracking_bat_int2_multiply), 1);
 	fg_read_dts_val(gm, np, "enable_tmp_intr_suspend",
 		&(gm->enable_tmp_intr_suspend), 1);
+
+	/* dynamic CV */
+	fg_read_dts_val(gm, np, "DYNAMIC_CV_FACTOR", &(fg_cust_data->dynamic_cv_factor), 1);
+	fg_read_dts_val(gm, np, "CHARGER_IEOC", &(fg_cust_data->charger_ieoc), 1);
 
 	/* Aging Compensation */
 	fg_read_dts_val(gm, np, "AGING_ONE_EN", &(fg_cust_data->aging_one_en), 1);
@@ -2123,6 +2452,8 @@ void fg_custom_init_from_dts(struct platform_device *dev,
 	gm->disableGM30 |= of_property_read_bool(
 		np, "disable-mtkbattery");
 	gm->disableGM30 |= gm->is_evb_board;
+	gm->nouse_baton_undet = of_property_read_bool(
+		np, "nouse-baton-undet");
 
 	fg_read_dts_val(gm, np, "MULTI_TEMP_GAUGE0",
 		&(fg_cust_data->multi_temp_gauge0), 1);
@@ -2215,6 +2546,16 @@ void fg_custom_init_from_dts(struct platform_device *dev,
 			i*TOTAL_BATTERY_NUMBER + gm->battery_id,
 			&(fg_table_cust_data->fg_profile[i].pseudo1),
 			UNIT_TRANS_100);
+ #if defined (CONFIG_W2_CHARGER_PRIVATE) || defined (CONFIG_N28_CHARGER_PRIVATE)
+		printk("get cycle_fv = %d\n", cycle_fv);
+		if (cycle_fv != 0) {
+			sprintf(node_name, "g_FG_PSEUDO100_cv%d", cycle_fv / 1000);
+			fg_read_dts_val_by_idx(gm, np, node_name,
+				i*TOTAL_BATTERY_NUMBER + gm->battery_id,
+				&(fg_table_cust_data->fg_profile[i].pseudo100),
+				UNIT_TRANS_100);
+		} else
+#endif
 		fg_read_dts_val_by_idx(gm, np, "g_FG_PSEUDO100",
 			i*TOTAL_BATTERY_NUMBER + gm->battery_id,
 			&(fg_table_cust_data->fg_profile[i].pseudo100),
@@ -2660,6 +3001,15 @@ static int uisoc_set(struct mtk_battery *gm,
 	else
 		gm->ui_soc = (daemon_ui_soc + 50) / 100;
 
+//+ gujiayin.wt modify 20240918 disable battery temperature protect
+#ifdef CONFIG_MTK_DISABLE_TEMP_PROTECT
+	if (gm->ui_soc < 5) {
+		bm_err("CONFIG_MTK_DISABLE_TEMP_PROTECT,  gm->ui_soc:%d\n", gm->ui_soc);
+		gm->ui_soc = 4;
+	}
+#endif
+//- gujiayin.wt modify 20240918 disable battery temperature protect
+
 	/* when UISOC changes, check the diff time for smooth */
 	if (old_uisoc != gm->ui_soc) {
 		now_time = ktime_get_boottime();
@@ -2922,7 +3272,8 @@ static void fg_drv_update_hw_status(struct mtk_battery *gm)
 	gauge_get_property_control(gm, GAUGE_PROP_BATTERY_EXIST,
 		&is_battery_exist, 0);
 
-
+	bm_err(gm, "ss_precise_soc: %d.%d\n",  gm->ss_precise_soc/10, gm->ss_precise_soc%10);
+	bm_err(gm, "ss_precise_ui_soc: %d.%d\n",  gm->ss_precise_ui_soc/10, gm->ss_precise_ui_soc%10);
 	bm_err(gm, "[%s] car[%ld,%ld,%ld,%ld,%ld] tmp:%d soc:%d uisoc:%d vbat:%d ibat:%d baton:%d algo:%d gm3:%d %d %d %d %d %d, get_prop:%d %lld %d %d %d %lld %ld %lld, boot:%d rac:%d\n",
 		gm->gauge->name,
 		car,
@@ -3203,6 +3554,14 @@ void fg_check_bootmode(struct device *dev,
 	}
 }
 
+int get_bootmode_from_battery(void)
+{
+	printk("%s:bootmode:0x%x\n", __func__, gmb->bootmode);
+
+	return gmb->bootmode;
+}
+EXPORT_SYMBOL(get_bootmode_from_battery);
+
 int fg_check_lk_swocv(struct device *dev,
 	struct mtk_battery *gm)
 {
@@ -3308,7 +3667,11 @@ int battery_init(struct platform_device *pdev)
 	fg_check_bootmode(&pdev->dev, gm);
 	fg_check_lk_swocv(&pdev->dev, gm);
 	fg_prop_control_init(gm);
+#if defined (CONFIG_W2_CHARGER_PRIVATE) || defined (CONFIG_N28_CHARGER_PRIVATE)
+	wt_fgauge_get_profile_id(pdev, gm);
+#else
 	fg_check_bat_type(pdev, gm);
+#endif
 	fg_custom_init_from_header(gm);
 	fg_custom_init_from_dts(pdev, gm);
 	mtk_irq_thread_init(gm);

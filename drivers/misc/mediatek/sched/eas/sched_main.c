@@ -519,6 +519,11 @@ static long eas_ioctl_impl(struct file *filp,
 	};
 #endif
 
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+	sysctl_prio_control_low = 0;
+	sysctl_prio_control_high = 0;
+#endif
+
 	cpumask_clear(&mask);
 	cpumask_copy(&mask, cpu_possible_mask);
 	SA_task_args.mask = mask.bits[0];
@@ -853,6 +858,36 @@ static long eas_ioctl_impl(struct file *filp,
 		if (easctl_copy_from_user(&val, (void *)arg, sizeof(unsigned int)))
 			return -1;
 		unset_runnable_boost_enable();
+		break;
+	case EAS_SET_ADAPTIVE_LOW_FREQ_C0:
+		if (easctl_copy_from_user(&val, (void *)arg, sizeof(unsigned int)))
+			return -1;
+		set_adaptive_freq(0,val,ADAPTIVE_LOW);
+		break;
+	case EAS_SET_ADAPTIVE_HIGH_FREQ_C0:
+		if (easctl_copy_from_user(&val, (void *)arg, sizeof(unsigned int)))
+			return -1;
+		set_adaptive_freq(0,val,ADAPTIVE_HIGH);
+		break;
+	case EAS_SET_ADAPTIVE_LOW_FREQ_C1:
+		if (easctl_copy_from_user(&val, (void *)arg, sizeof(unsigned int)))
+			return -1;
+		set_adaptive_freq(1,val,ADAPTIVE_LOW);
+		break;
+	case EAS_SET_ADAPTIVE_HIGH_FREQ_C1:
+		if (easctl_copy_from_user(&val, (void *)arg, sizeof(unsigned int)))
+			return -1;
+		set_adaptive_freq(1,val,ADAPTIVE_HIGH);
+		break;
+	case EAS_SET_ADAPTIVE_LOW_FREQ_C2:
+		if (easctl_copy_from_user(&val, (void *)arg, sizeof(unsigned int)))
+			return -1;
+		set_adaptive_freq(2,val,ADAPTIVE_LOW);
+		break;
+	case EAS_SET_ADAPTIVE_HIGH_FREQ_C2:
+		if (easctl_copy_from_user(&val, (void *)arg, sizeof(unsigned int)))
+			return -1;
+		set_adaptive_freq(2,val,ADAPTIVE_HIGH);
 		break;
 	default:
 		pr_debug(TAG "%s %d: unknown cmd %x\n",

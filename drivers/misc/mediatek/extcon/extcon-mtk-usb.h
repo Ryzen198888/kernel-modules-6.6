@@ -8,6 +8,9 @@ struct mtk_extcon_info {
 	struct extcon_dev *edev;
 	struct usb_role_switch *role_sw;
 	unsigned int c_role; /* current data role */
+#if IS_ENABLED(CONFIG_USB_NOTIFIER)
+	unsigned int last_dr_event; /* Last data role event */
+#endif
 	struct workqueue_struct *extcon_wq;
 	struct regulator *vbus;
 	unsigned int vbus_vol;
@@ -29,6 +32,9 @@ struct mtk_extcon_info {
 	struct delayed_work wq_detcable;
 	unsigned int vbus_limit_cur;
 	bool vbus_cur_inlimit;
+#if defined(CONFIG_W2_CHARGER_PRIVATE)
+	struct charger_device *chg_dev;
+#endif
 };
 
 struct usb_role_info {

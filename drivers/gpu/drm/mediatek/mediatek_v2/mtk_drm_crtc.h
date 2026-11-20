@@ -36,8 +36,6 @@
 #if IS_ENABLED(CONFIG_ARM64)
 #if IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 #define MAX_CRTC 7
-#elif IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO)
-#define MAX_CRTC 6
 #else
 #define MAX_CRTC 4
 #endif
@@ -48,7 +46,6 @@
 #define OVL_LAYER_NR 12L
 #define MAX_LAYER_NR 20
 #endif
-#define OVL_EXT_LYE_NUM 3
 #define OVL_PHY_LAYER_NR 4L
 #define RDMA_LAYER_NR 1UL
 #define EXTERNAL_INPUT_LAYER_NR 2UL
@@ -1203,6 +1200,7 @@ struct mtk_drm_crtc {
 	struct task_struct *mode_switch_task;
 	wait_queue_head_t mode_switch_wq;
 	wait_queue_head_t mode_switch_end_wq;
+	wait_queue_head_t mode_switch_end_timeout_wq;
 	atomic_t singal_for_mode_switch;
 
 	struct drm_crtc_state *old_mode_switch_state;
@@ -1234,7 +1232,6 @@ struct mtk_drm_crtc {
 
 	unsigned int usage_ovl_fmt[MAX_LAYER_NR]; // for mt6989 hrt by larb
 	unsigned int usage_ovl_compr[MAX_LAYER_NR];
-	unsigned int usage_ovl_ext_compr[MAX_LAYER_NR * OVL_EXT_LYE_NUM]; // for mt6899 port bw report
 
 	struct mtk_ddp_comp *last_blender;
 
@@ -1262,6 +1259,21 @@ struct mtk_drm_crtc {
 	bool is_plane0_updated;
 
 	struct mutex sol_lock;
+
+	/* For simple_api */
+	int need_lock_tid;
+	int customer_lock_tid;
+	int frame_update_cnt;
+
+	/* For Frame start / end */
+	struct frame_condition_wq frame_start;
+	struct frame_condition_wq frame_done;
+
+	enum mtk_set_lcm_sceanario set_lcm_scn;
+
+	bool cust_skip_frame;
+	bool reset_path;
+
 };
 
 enum BL_GAMMA_GAIN {
@@ -1521,6 +1533,8 @@ void mtk_drm_layer_dispatch_to_dual_pipe(
 	struct mtk_plane_state *plane_state_l,
 	struct mtk_plane_state *plane_state_r,
 	unsigned int w);
+bool mtk_drm_crtc_check_dual_exdma(struct mtk_drm_crtc *mtk_crtc,
+	struct mtk_plane_state *plane_state);
 void mtk_crtc_dual_layer_config(struct mtk_drm_crtc *mtk_crtc,
 		struct mtk_ddp_comp *comp, unsigned int idx,
 		struct mtk_plane_state *plane_state, struct cmdq_pkt *cmdq_handle);
@@ -1648,7 +1662,10 @@ void mtk_disp_set_module_hrt(struct mtk_drm_crtc *mtk_crtc, unsigned int bw_base
 	struct cmdq_pkt *handle, enum mtk_ddp_io_cmd event);
 
 void mtk_drm_crtc_exdma_ovl_path(struct mtk_drm_crtc *mtk_crtc,
-	struct mtk_ddp_comp *comp, unsigned int plane_index, struct cmdq_pkt *cmdq_handle);
+	struct mtk_ddp_comp *comp, unsigned int blender_id,
+	struct cmdq_pkt *cmdq_handle, bool reset_flag, bool rpo_flag);
+void mtk_drm_crtc_blender_ovl_path(struct mtk_drm_crtc *mtk_crtc,
+	struct mtk_ddp_comp *comp, struct cmdq_pkt *cmdq_handle, bool reset_flag);
 void mtk_drm_crtc_exdma_ovl_path_out(struct mtk_drm_crtc *mtk_crtc,
 	struct cmdq_pkt *cmdq_handle);
 void mtk_drm_crtc_exdma_path_setting_reset(struct mtk_drm_crtc *mtk_crtc,
@@ -1659,5 +1676,5 @@ void mtk_crtc_gce_event_config(struct drm_crtc *crtc);
 void mtk_crtc_vdisp_ao_config(struct drm_crtc *crtc);
 void mml_cmdq_pkt_init(struct drm_crtc *crtc, struct cmdq_pkt *cmdq_handle);
 struct mtk_ddp_comp *mtk_disp_get_wdma_comp_by_scn(struct drm_crtc *crtc, enum addon_scenario scn);
-
+void release_fence_frame_skip(struct drm_crtc *crtc);
 #endif /* MTK_DRM_CRTC_H */

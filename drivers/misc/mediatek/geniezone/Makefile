@@ -35,6 +35,9 @@ ifneq ($(filter y m, $(CONFIG_TEE)),)
     include $(DEVICE_MODULES_PATH)/drivers/tee/gud/Makefile.include
   else ifneq ($(filter y m, $(CONFIG_MICROTRUST_TEE_SUPPORT)),)
     include $(DEVICE_MODULES_PATH)/drivers/tee/teei/Makefile.include
+  else ifneq ($(filter y m, $(CONFIG_TEEGRIS_TEE_SUPPORT)),)
+    include $(DEVICE_MODULES_PATH)/drivers/tee/tzdev/$(CONFIG_TEEGRIS_VERSION)/include/Makefile.include
+    ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/tee/tzdev/$(CONFIG_TEEGRIS_VERSION)/include/tzdev/
   #else ifeq ($(CONFIG_BLOWFISH_TEE_SUPPORT),y)
   # ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/misc/tzdev
   else

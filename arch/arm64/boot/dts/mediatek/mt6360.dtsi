@@ -225,24 +225,21 @@ status = "okay";
 			pd,charging-policy = <0x31>;
 
 			pd,source-pdo-size = <1>;
-			pd,source-pdo-data = <0x00019096>; /* 5V, 1500 mA */
+			pd,source-pdo-data = <0x00019032>; /*Extb P210310-03851,lvyc,MODIFY,202104,Confiured charging current 500 mA */
 			pd,sink-pdo-size = <1>;
 			pd,sink-pdo-data = <0x000190c8>;
 
 			/*
 			 * No DP, host + device
-			 *	pd,id-vdo-size = <6>;
-			 *	pd,id-vdo-data = <0xd14029cf 0x0 0x63600000
-						  0x61000000 0x0 0x41000000>;
-			 * With DP Sink capability
-			 *	pd,id-vdo-size = <6>;
-			 *	pd,id-vdo-data = <0xd54029cf 0x0 0x63600000
-						  0x61000000 0x0 0x41000000>;
+			 *	pd,id-vdo-size = <3>;
+			 *	pd,id-vdo-data = <0xd10029cf 0x0 0x63600000>;
+			 * With DP
+			 *	pd,id-vdo-size = <3>;
+			 *	pd,id-vdo-data = <0xd60029cf 0x0 0x63600000>;
 			 */
 
-			pd,id-vdo-size = <6>;
-			pd,id-vdo-data = <0xd14029cf 0x0 0x63600000
-					  0x61000000 0x0 0x41000000>;
+			pd,id-vdo-size = <3>;
+			pd,id-vdo-data = <0xd60029cf 0x0 0x63600000>;
 
 			bat,nr = <1>;
 			bat-info0 {
@@ -295,6 +292,7 @@ status = "okay";
 				pin-assignment,mode-c;
 				pin-assignment,mode-d;
 				pin-assignment,mode-e;
+				pin_assignment,mode_f;
 			};
 		};
 	};

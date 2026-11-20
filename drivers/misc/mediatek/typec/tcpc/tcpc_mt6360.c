@@ -41,6 +41,11 @@
 #define MEDIATEK_6360_DID_V2	0x3492
 #define MEDIATEK_6360_DID_V3	0x3493
 
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+bool is_tcpc_mt6360_probe_ok = false;
+EXPORT_SYMBOL(is_tcpc_mt6360_probe_ok);
+#endif
+
 
 struct mt6360_chip {
 	struct i2c_client *client;
@@ -981,6 +986,19 @@ static int mt6360_get_alert_mask(struct tcpc_device *tcpc, u32 *mask)
 	return 0;
 }
 
+static int mt6360_get_alert_status(struct tcpc_device *tcpc, u32 *alert)
+{
+	int ret;
+	u8 buf[4] = {0};
+
+	ret = mt6360_i2c_block_read(tcpc, TCPC_V10_REG_ALERT, 4, buf);
+	if (ret < 0)
+		return ret;
+	*alert = le16_to_cpu(*(u16 *)&buf[0]);
+
+	return 0;
+}
+
 static int mt6360_get_alert_status_and_mask(struct tcpc_device *tcpc,
 					    u32 *alert, u32 *mask)
 {
@@ -1909,6 +1927,7 @@ static struct tcpc_ops mt6360_tcpc_ops = {
 	.fault_status_clear = mt6360_fault_status_clear,
 	.set_alert_mask = mt6360_set_alert_mask,
 	.get_alert_mask = mt6360_get_alert_mask,
+	.get_alert_status = mt6360_get_alert_status,
 	.get_alert_status_and_mask = mt6360_get_alert_status_and_mask,
 	.get_power_status = mt6360_get_power_status,
 	.get_fault_status = mt6360_get_fault_status,
@@ -2248,6 +2267,9 @@ static int mt6360_i2c_probe(struct i2c_client *client)
 		dev_err(chip->dev, "%s init alert fail\n", __func__);
 		goto err_init_alert;
 	}
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+	is_tcpc_mt6360_probe_ok = true;
+#endif
 
 	dev_info(chip->dev, "%s successfully!\n", __func__);
 	return 0;

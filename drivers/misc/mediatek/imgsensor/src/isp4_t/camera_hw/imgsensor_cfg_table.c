@@ -28,8 +28,9 @@ struct IMGSENSOR_HW_CFG imgsensor_custom_config[] = {
 			{IMGSENSOR_HW_ID_MCLK, IMGSENSOR_HW_PIN_MCLK},
 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AVDD},
 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DOVDD},
-			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_DVDD},
-			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_PDN},
+			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AFVDD},
+			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DVDD},
+			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_AVDD_2V8},
 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_RST},
 			{IMGSENSOR_HW_ID_NONE, IMGSENSOR_HW_PIN_NONE},
 		},
@@ -41,11 +42,8 @@ struct IMGSENSOR_HW_CFG imgsensor_custom_config[] = {
 			{IMGSENSOR_HW_ID_MCLK, IMGSENSOR_HW_PIN_MCLK},
 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AVDD},
 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DOVDD},
-			#ifdef IMGSENSOR_TB8786P2
 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DVDD},
-			#else
-			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_DVDD},
-			#endif
+			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_AVDD_2V8},
 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_PDN},
 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_RST},
 			{IMGSENSOR_HW_ID_NONE, IMGSENSOR_HW_PIN_NONE},
@@ -56,7 +54,7 @@ struct IMGSENSOR_HW_CFG imgsensor_custom_config[] = {
 		IMGSENSOR_I2C_DEV_2,
 		{
 			{IMGSENSOR_HW_ID_MCLK, IMGSENSOR_HW_PIN_MCLK},
-			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_AVDD},
+			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AVDD},
 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DOVDD},
 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DVDD},
 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_PDN},
@@ -133,8 +131,9 @@ struct IMGSENSOR_HW_CFG imgsensor_isp4_t_ref[] = {
 		IMGSENSOR_I2C_DEV_0,
 		{
 			{IMGSENSOR_HW_ID_MCLK, IMGSENSOR_HW_PIN_MCLK},
-			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_AVDD},
+			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AVDD},
 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DOVDD},
+			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_AFVDD},
 			{IMGSENSOR_HW_ID_REGULATOR, IMGSENSOR_HW_PIN_DVDD},
 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_PDN},
 			{IMGSENSOR_HW_ID_GPIO, IMGSENSOR_HW_PIN_RST},
@@ -207,6 +206,206 @@ struct IMGSENSOR_HW_POWER_SEQ platform_power_sequence[] = {
 
 /* Legacy design */
 struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
+//+S96818AA3-866,chenjiaoyan.wt,ADD,2024/08/22, main sensor bringup
+#if defined(N28HI5021QREARTRULY_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_N28HI5021QREARTRULY_MIPI_RAW,
+		{
+			{DOVDD, Vol_1800, 1},
+			{DVDD, Vol_1100, 1},
+			{AVDD, Vol_2800, 2},
+			{AVDD_2V8, Vol_High, 2},
+			{AFVDD, Vol_2800, 1},
+			{SensorMCLK, Vol_High,5 },
+			{RST, Vol_Low, 2},
+			{RST, Vol_High, 5},
+		},
+	},
+#endif
+#if defined(N28HI5021QREARDC_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_N28HI5021QREARDC_MIPI_RAW,
+		{
+			{DOVDD, Vol_1800, 1},
+			{DVDD, Vol_1100, 1},
+			{AVDD, Vol_2800, 2},
+			{AVDD_2V8, Vol_High, 2},
+			{AFVDD, Vol_2800, 1},
+			{SensorMCLK, Vol_High,5 },
+			{RST, Vol_Low, 2},
+			{RST, Vol_High, 5},
+		},
+	},
+#endif
+#if defined(N28GC50E0REARTXD_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_N28GC50E0REARTXD_MIPI_RAW,
+		{
+			{DOVDD, Vol_1800, 1},
+			{DVDD, Vol_1200, 1},
+			{AVDD, Vol_2800, 2},
+			{PDN, Vol_High, 2},
+			{SensorMCLK, Vol_High,5 },
+			{RST, Vol_Low, 2},
+			{RST, Vol_High, 5},
+		},
+	},
+#endif
+#if defined(N28S5KJN1REARTRULY_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_N28S5KJN1REARTRULY_MIPI_RAW,
+		{
+			{RST, Vol_Low, 0},
+			{DOVDD, Vol_1800, 0},
+			{DVDD, Vol_1050, 1},
+			{AVDD, Vol_2800, 1},
+			{AVDD_2V8, Vol_High, 2},
+			{AFVDD, Vol_2800, 1},
+			{SensorMCLK, Vol_High,5 },
+			{RST, Vol_High, 5},
+		},
+	},
+#endif
+#if defined(N28S5KJN1REARDC_MIPI_RAW)
+	{
+		SENSOR_DRVNAME_N28S5KJN1REARDC_MIPI_RAW,
+		{
+			{RST, Vol_Low, 0},
+			{DOVDD, Vol_1800, 0},
+			{DVDD, Vol_1050, 1},
+			{AVDD, Vol_2800, 1},
+			{AVDD_2V8, Vol_High, 2},
+			{AFVDD, Vol_2800, 1},
+			{SensorMCLK, Vol_High,5 },
+			{RST, Vol_High, 5},
+		},
+	},
+#endif
+//-S96818AA3-866,chenjiaoyan.wt,ADD,2024/08/22, main sensor bringup
+//+S96818AA1-1936,chenming.wt,ADD,2023/04/11,c2519 depth sensor bringup
+#if defined(N28C2519DEPCXT_MIPI_MONO)
+      {
+              SENSOR_DRVNAME_N28C2519DEPCXT_MIPI_MONO,
+              {
+                      {PDN, Vol_Low, 1},
+                      {DOVDD, Vol_1800, 20},
+                      {AVDD, Vol_2800, 10},
+                      {PDN, Vol_High, 10},
+                      {SensorMCLK, Vol_High, 10},
+              },
+      },
+#endif
+#if defined(N28C2519DEPCXT2_MIPI_MONO)
+      {
+              SENSOR_DRVNAME_N28C2519DEPCXT2_MIPI_MONO,
+              {
+                      {PDN, Vol_Low, 1},
+                      {DOVDD, Vol_1800, 20},
+                      {AVDD, Vol_2800, 10},
+                      {PDN, Vol_High, 10},
+                      {SensorMCLK, Vol_High, 10},
+              },
+      },
+#endif
+#if defined(N28C2519DEPCXT3_MIPI_MONO)
+      {
+              SENSOR_DRVNAME_N28C2519DEPCXT3_MIPI_MONO,
+              {
+                      {PDN, Vol_Low, 1},
+                      {DOVDD, Vol_1800, 20},
+                      {AVDD, Vol_2800, 10},
+                      {PDN, Vol_High, 10},
+                      {SensorMCLK, Vol_High, 10},
+              },
+      },
+#endif
+#if defined(N28C2519DEPCXT4_MIPI_MONO)
+      {
+              SENSOR_DRVNAME_N28C2519DEPCXT4_MIPI_MONO,
+              {
+                      {PDN, Vol_Low, 1},
+                      {DOVDD, Vol_1800, 20},
+                      {AVDD, Vol_2800, 10},
+                      {PDN, Vol_High, 10},
+                      {SensorMCLK, Vol_High, 10},
+              },
+      },
+#endif
+#if defined(N28C2519DEPCXT5_MIPI_MONO)
+      {
+              SENSOR_DRVNAME_N28C2519DEPCXT5_MIPI_MONO,
+              {
+                      {PDN, Vol_Low, 1},
+                      {DOVDD, Vol_1800, 20},
+                      {AVDD, Vol_2800, 10},
+                      {PDN, Vol_High, 10},
+                      {SensorMCLK, Vol_High, 10},
+              },
+      },
+#endif
+//-S96818AA1-1936,chenming.wt,ADD,2023/04/11,c2519 depth sensor bringup
+//+S96818AA1-1936,chenming.wt,ADD,2023/04/11,c2519 depth sensor bringup
+#if defined(N28GC2375HDEPLH_MIPI_RAW)
+      {
+              SENSOR_DRVNAME_N28GC2375HDEPLH_MIPI_RAW,
+              {
+                      {DOVDD, Vol_1800, 20},
+                      {DVDD, Vol_1800, 1},
+                      {AVDD, Vol_2800, 10},
+                      {SensorMCLK, Vol_High, 10},
+                      {PDN, Vol_Low, 1},
+              },
+      },
+#endif
+#if defined(N28GC2375HDEPLH2_MIPI_RAW)
+      {
+              SENSOR_DRVNAME_N28GC2375HDEPLH2_MIPI_RAW,
+              {
+                      {DOVDD, Vol_1800, 20},
+                      {DVDD, Vol_1800, 1},
+                      {AVDD, Vol_2800, 10},
+                      {SensorMCLK, Vol_High, 10},
+                      {PDN, Vol_Low, 1},
+              },
+      },
+#endif
+#if defined(N28GC2375HDEPLH3_MIPI_RAW)
+      {
+              SENSOR_DRVNAME_N28GC2375HDEPLH3_MIPI_RAW,
+              {
+                      {DOVDD, Vol_1800, 20},
+                      {DVDD, Vol_1800, 1},
+                      {AVDD, Vol_2800, 10},
+                      {SensorMCLK, Vol_High, 10},
+                      {PDN, Vol_Low, 1},
+              },
+      },
+#endif
+#if defined(N28GC2375HDEPLH4_MIPI_RAW)
+      {
+              SENSOR_DRVNAME_N28GC2375HDEPLH4_MIPI_RAW,
+              {
+                      {DOVDD, Vol_1800, 20},
+                      {DVDD, Vol_1800, 1},
+                      {AVDD, Vol_2800, 10},
+                      {SensorMCLK, Vol_High, 10},
+                      {PDN, Vol_Low, 1},
+              },
+      },
+#endif
+#if defined(N28GC2375HDEPLH5_MIPI_RAW)
+      {
+              SENSOR_DRVNAME_N28GC2375HDEPLH5_MIPI_RAW,
+              {
+                      {DOVDD, Vol_1800, 20},
+                      {DVDD, Vol_1800, 1},
+                      {AVDD, Vol_2800, 10},
+                      {SensorMCLK, Vol_High, 10},
+                      {PDN, Vol_Low, 1},
+              },
+      },
+#endif
+//-S96818AA1-1936,chenming.wt,ADD,2023/04/11,c2519 depth sensor bringup
 #if defined(GC08A3_MIPI_RAW)
 	{
 		SENSOR_DRVNAME_GC08A3_MIPI_RAW,
@@ -239,49 +438,101 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		},
 	},
 #endif
-#if defined(S5K4H7SUB_MIPI_RAW)
-	{
-		SENSOR_DRVNAME_S5K4H7SUB_MIPI_RAW,
-		{
-			{SensorMCLK, Vol_High, 0},
-			{PDN, Vol_Low, 0},
-			{RST, Vol_Low, 0},
-			{DOVDD, Vol_1800, 1},
-			{AVDD, Vol_2800, 1},
-			{DVDD, Vol_1200, 1},
-			//{AFVDD, Vol_2800, 1},
-			{PDN, Vol_High, 1},
-			{RST, Vol_High, 0}
-		},
-	},
+//-S96818AA1-1936,guomin2.wt,ADD,2024/06/11,s5kjn1 main sensor bringup
+//+S96818AA1-1936,wuwenhao2.wt,ADD,2023/04/12,hi846 sub sensor bringup
+#if defined(N28HI846FRONTTRULY_MIPI_RAW)
+        {
+            SENSOR_DRVNAME_N28HI846FRONTTRULY_MIPI_RAW,
+            {
+				 {RST, Vol_Low, 0},
+				 {DOVDD, Vol_1800, 0},
+				 {AVDD, Vol_2800, 0},
+				 {AVDD_2V8, Vol_High, 1},
+				 {DVDD, Vol_1200, 2},
+				 {SensorMCLK, Vol_High, 1},
+				 {RST, Vol_High, 1}
+            },
+        },
 #endif
-#if defined(OV13B10_MIPI_RAW)
-	{
-		SENSOR_DRVNAME_OV13B10_MIPI_RAW,
-		{
-			{RST, Vol_Low, 1},
-			{AVDD, Vol_2800, 0},
-			{DVDD, Vol_1200, 0},
-			{DOVDD, Vol_1800, 1},
-			{RST, Vol_High, 5},
-			{SensorMCLK, Vol_High, 1},
-		},
-	},
+//-S96818AA1-1936,wuwenhao2.wt,ADD,2023/04/12,hi846 sub sensor bringup
+//+S96818AA1-1936,wuwenhao2.wt,ADD,2023/04/12,gc08a3 sub sensor bringup
+#if defined(N28GC08A3FRONTCXT_MIPI_RAW)
+        {
+            SENSOR_DRVNAME_N28GC08A3FRONTCXT_MIPI_RAW,
+            {
+				 {RST, Vol_Low, 0},
+				 {DOVDD, Vol_1800, 1},
+				 {DVDD, Vol_1200, 1},
+				 {AVDD, Vol_2800, 1},
+				 {AVDD_2V8, Vol_High, 1},
+				 {SensorMCLK, Vol_High, 1},
+				 {RST, Vol_High, 5}
+            },
+        },
 #endif
-
-#if defined(S5KJN1_MIPI_RAW)
-	{
-		SENSOR_DRVNAME_S5KJN1_MIPI_RAW,
-		{
-			{RST, Vol_Low, 0},
-			{DOVDD, Vol_1800, 0},
-			{DVDD, Vol_1100, 1},
-			{AVDD, Vol_High, 1},
-			{RST, Vol_High, 1, Vol_Low, 1},
-			{SensorMCLK, Vol_High, 2},
-		},
-	},
+//-S96818AA1-1936,wuwenhao2.wt,ADD,2023/04/12,gc08a3 sub sensor bringup
+#if defined(N28SC800CSFRONTDC_MIPI_RAW)
+        {
+            SENSOR_DRVNAME_N28SC800CSFRONTDC_MIPI_RAW,
+            {
+                {RST, Vol_Low, 0},
+                {SensorMCLK, Vol_High, 0},
+                {DOVDD, Vol_1800, 1},
+                {DVDD, Vol_1200, 1},
+                {AVDD, Vol_2800, 1},
+                {AVDD_2V8, Vol_High, 1},
+                {RST, Vol_High, 2},
+                {RST, Vol_Low, 2},
+                {RST, Vol_High, 2}
+            },
+        },
 #endif
+//+S96818AA1-1936,wuwenhao2.wt,ADD,2023/04/25,c8496 sub sensor bringup
+#if defined(N28C8496FRONTDC_MIPI_RAW)
+        {
+            SENSOR_DRVNAME_N28C8496FRONTDC_MIPI_RAW,
+            {
+                {RST, Vol_Low, 0},
+                {DOVDD, Vol_1800, 1},
+                {AVDD, Vol_2800, 1},
+                {AVDD_2V8, Vol_High, 1},
+                {DVDD, Vol_1200, 1},
+                {RST, Vol_High, 5},
+                {SensorMCLK, Vol_High, 5},
+            },
+        },
+#endif
+//-S96818AA1-1936,wuwenhao2.wt,ADD,2023/04/25,c8496 sub sensor bringup
+//+S96818AA1-1936,zhujianjia.wt,ADD,2023/08/21,sc800csa sub sensor bringup
+#if defined(N28SC800CSAFRONTDC_MIPI_RAW)
+        {
+            SENSOR_DRVNAME_N28SC800CSAFRONTDC_MIPI_RAW,
+            {
+                {RST, Vol_Low, 0},
+                {SensorMCLK, Vol_High, 0},
+                {DOVDD, Vol_1800, 1},
+                {DVDD, Vol_1200, 1},
+                {AVDD, Vol_2800, 1},
+                {AVDD_2V8, Vol_High, 1},
+                {RST, Vol_High, 2}
+            },
+        },
+#endif
+//-S96818AA1-1936,zhujianjia.wt,ADD,2023/08/21,sc800csa sub sensor bringup
+//+S96818AA1-1936,chenming.wt,ADD,2023/04/11,c2519 depth sensor bringup
+#if defined(N28C2519DEPCXT_MIPI_MONO)
+      {
+              SENSOR_DRVNAME_N28C2519DEPCXT_MIPI_MONO,
+              {
+                      {PDN, Vol_Low, 1},
+                      {DOVDD, Vol_1800, 20},
+                      {AVDD, Vol_2800, 10},
+                      {PDN, Vol_High, 10},
+                      {SensorMCLK, Vol_High, 10},
+              },
+      },
+#endif
+#if 0
 #if defined(IMX519_MIPI_RAW)
 	{
 		SENSOR_DRVNAME_IMX519_MIPI_RAW,
@@ -854,7 +1105,7 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		},
 	},
 #endif
+#endif
 	/* add new sensor before this line */
 	{NULL,},
 };
-

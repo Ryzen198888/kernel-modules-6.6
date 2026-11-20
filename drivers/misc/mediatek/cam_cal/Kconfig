@@ -102,3 +102,9 @@ config MTK_V4L2_CAM_CAL
 	  MTK_V4L2_CAM_CAL define if the camera cal driver should be
 	  built in or not. If you want to use EEPROM which contains
 	  calibration data for sensor. You have enable MTK_V4L2_CAM_CAL
+
+config CONFIG_WING_CAM_CAL
+	bool "Define for CONFIG_WING_CAM_CAL"
+	help
+	  Thin module is used for wingcam custom eeprom.
+	  depend on MTK_CAM_CAL

@@ -30,3 +30,9 @@ camera_eeprom-objs += ../common/$(COMMON_VERSION)/eeprom_utils.o
 # Platform code
 camera_eeprom-objs += eeprom_i2c_custom_driver.o
 camera_eeprom-objs += cam_cal_list.o
+
+ifeq ($(CONFIG_CONFIG_WING_CAM_CAL),$(filter $(CONFIG_WING_CAM_CAL),y))
+camera_eeprom-objs += eeprom_wing_custom.o
+ccflags-y += -D__CONFIG_WING_CAM_CAL__
+subdir-ccflags-y += -D__CONFIG_WING_CAM_CAL__
+endif

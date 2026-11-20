@@ -979,6 +979,9 @@ extern int tcpm_set_pd_local_source_cap(
 
 extern bool tcpm_inquire_usb_comm(struct tcpc_device *tcpc);
 
+extern bool tcpm_is_src_usb_suspend_support(
+	struct tcpc_device *tcpc);
+
 /* Request TCPM to send PD Request */
 
 extern int tcpm_dpm_pd_power_swap(struct tcpc_device *tcpc,
@@ -1541,6 +1544,12 @@ static inline int tcpm_set_pd_local_source_cap(
 }
 
 static inline bool tcpm_inquire_usb_comm(struct tcpc_device *tcpc)
+{
+	return false;
+}
+
+static inline bool tcpm_is_src_usb_suspend_support(
+	struct tcpc_device *tcpc)
 {
 	return false;
 }

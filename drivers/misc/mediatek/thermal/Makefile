@@ -120,6 +120,10 @@ endif
 thermal_monitor-y += common/coolers/mtk_cooler_bcct_v1.o
 thermal_monitor-y += src/mtk_pmic_efuse.o
 thermal_monitor-y += src/mtk_thermal_ipi.o
+#[+S96818AA3-712, liuzhaofei, add ntc add the thermal to S96818, 20240924]
+thermal_monitor-y += common/thermal_zones/wt_mtk_ts_charger_S96818.o
+thermal_monitor-y += common/thermal_zones/wt_mtk_ts_flash_S96818.o
+#[+S96818AA3-712, liuzhaofei, add ntc add the thermal to S96818, 20240924]
 endif
 
 ifneq ($(strip $(CONFIG_MTK_PLAT_POWER_MT6877)),)
@@ -205,6 +209,11 @@ thermal_monitor-y += v5/src/mtk_ts_6359dcxo.o
 thermal_monitor-y += common/thermal_zones/mtk_ts_imgsensor.o
 thermal_monitor-y += common/thermal_zones/mtk_ts_btsnrpa.o
 thermal_monitor-y += common/thermal_zones/mtk_ts_dctm.o
+#Begin S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC;
+thermal_monitor-y += common/thermal_zones/wt_mtk_ts_charger.o
+thermal_monitor-y += common/thermal_zones/wt_mtk_ts_flash.o
+thermal_monitor-y += common/thermal_zones/wt_mtk_ts_mainboard.o
+#End  S96901AA5-512,songyuanqiao@wingtech.com,modify,20240920,add the thermal NTC;
 thermal_monitor-y += common/coolers/mtk_cooler_bcct_v1.o
 ifeq ($(CONFIG_MTK_THERMAL_PA_VIA_ATCMD),y)
 thermal_monitor-y += common/coolers/mtk_cooler_mutt_gen97.o

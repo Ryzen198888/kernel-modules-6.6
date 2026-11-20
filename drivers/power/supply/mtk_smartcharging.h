@@ -110,7 +110,7 @@ struct smartcharging {
 
 extern int wakeup_sc_algo_cmd(struct scd_cmd_param_t_1 *data, int subcmd, int para1);
 extern void sc_update(struct mtk_charger *info);
-extern void sc_select_charging_current(struct mtk_charger *info, struct charger_data *pdata);
+//extern void sc_select_charging_current(struct mtk_charger *info, struct charger_data *pdata);
 
 #endif /* End of _MTK_SMARTCHARGING_H */
 

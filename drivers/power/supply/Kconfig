@@ -305,6 +305,44 @@ config CHARGER_BQ2589X
 	  bq2589x charger IC Battery Charger. The base name for this driver is
 	  'bq2589x_charger.c'.
 
+config MTK_DISABLE_TEMP_PROTECT
+        bool "control of TEMP protect"
+        default n
+        help
+           Say Y here to enable a function which disabled TEMP protect...
+           WARNNING:Only SCM could open it.
+
+config CHARGER_SD7601
+	tristate "SD7601 battery charger driver"
+	depends on I2C
+	depends on GPIOLIB || COMPILE_TEST
+	select REGMAP_I2C
+	help
+	  Say Y to enable support for the SD7601 battery charger.
+
+config CHARGER_UPM6910
+	tristate "UPM6910 battery charger driver"
+	depends on I2C
+	depends on GPIOLIB || COMPILE_TEST
+	select REGMAP_I2C
+	help
+	  Say Y to enable support for the UPM6910 battery charger.
+
+config CHARGER_PUMP
+	tristate "PUMP battery charger driver"
+	depends on I2C
+	depends on GPIOLIB || COMPILE_TEST
+	select REGMAP_I2C
+	help
+	  Say Y to enable support for the PUMP battery charger.
+
+config N28_CHARGER_PRIVATE
+	bool "N28_CHARGER_PRIVATE"
+	default n
+	help
+	  Say Y to enable
+	  If unsure, say N.
+
 config CHARGER_BQ25601
 	tristate "CHARGER_BQ25601"
 	help
@@ -322,4 +360,10 @@ config CHARGER_SGM41516D
 	  and config MTK_SWCHR_SUPPORT
 	  Set to Yes if SGM41516D is used.
 
+config W2_CHARGER_PRIVATE
+	bool "W2_CHARGER_PRIVATE"
+	default n
+	help
+	  Say Y to enable
+	  If unsure, say N.
 source "$(KCONFIG_EXT_PREFIX)drivers/power/supply/ufcs/Kconfig"

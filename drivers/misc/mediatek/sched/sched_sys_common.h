@@ -25,3 +25,7 @@ extern void task_rotate_init(void);
 extern void check_for_migration(struct task_struct *p);
 #endif
 #endif
+
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+extern struct kobj_attribute sched_prio_control;
+#endif

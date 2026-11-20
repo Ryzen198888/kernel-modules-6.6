@@ -39,6 +39,7 @@
 #include <usb20.h>
 
 int musb_fake_CDP;
+int musb_state;
 
 /*
  * kernel_init_done should be set in early-init stage through
@@ -1250,7 +1251,9 @@ void musb_start(struct musb *musb)
 	intrusbe = musb_readb(regs, MUSB_INTRUSBE);
 	if (musb->is_host) {
 		musb->intrtxe = 0xffff;
+		musb_writew(regs, MUSB_INTRTXE, musb->intrtxe);
 		musb->intrrxe = 0xfffe;
+		musb_writew(regs, MUSB_INTRRXE, musb->intrrxe);
 		intrusbe = 0xf7;
 
 		while (!musb_platform_get_vbus_status(musb)) {
@@ -1261,10 +1264,9 @@ void musb_start(struct musb *musb)
 			}
 		}
 
+//zhaosidong.wt,  change usb state
+		musb_sync_with_bat(musb, USB_CONFIGURED);
 	} else if (!musb->is_host) {
-		/* enable ep0 interrupt */
-		musb->intrtxe = 0x1;
-		musb->intrrxe = 0;
 		/* device mode enable reset interrupt */
 		intrusbe |= MUSB_INTR_RESET;
 #if IS_ENABLED(CONFIG_USBIF_COMPLIANCE)
@@ -1273,8 +1275,6 @@ void musb_start(struct musb *musb)
 #endif
 	}
 
-	musb_writew(regs, MUSB_INTRTXE, musb->intrtxe);
-	musb_writew(regs, MUSB_INTRRXE, musb->intrrxe);
 	musb_writeb(regs, MUSB_INTRUSBE, intrusbe);
 
 	/* In U2 host mode, USB bus will issue
@@ -4164,9 +4164,16 @@ EXPORT_SYMBOL(musb_platform_reset);
 
 void musb_sync_with_bat(struct musb *musb, int usb_state)
 {
+	musb_state = usb_state;
 	DBG(1, "BATTERY_SetUSBState, state=%d\n", usb_state);
 }
 EXPORT_SYMBOL(musb_sync_with_bat);
+
+int get_usb_state_from_musb_core(void)
+{
+	return musb_state;
+}
+EXPORT_SYMBOL(get_usb_state_from_musb_core);
 
 /*-------------------------------------------------------------------------*/
 static irqreturn_t generic_interrupt(int irq, void *__hci)

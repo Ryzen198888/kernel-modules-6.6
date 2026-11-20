@@ -243,7 +243,7 @@ static void mtk_ovl_outproc_all_layer_off(struct mtk_ddp_comp *comp,
 	struct cmdq_pkt *handle, int keep_first_layer)
 {
 	//int i = 0;
-	DDPMSG("%s+ %s\n", __func__, mtk_dump_comp_str(comp));
+	DDPINFO("%s+ %s\n", __func__, mtk_dump_comp_str(comp));
 
 #ifdef IF_ZERO
 	if (keep_first_layer) {

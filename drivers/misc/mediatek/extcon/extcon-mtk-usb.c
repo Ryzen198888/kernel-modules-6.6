@@ -27,6 +27,28 @@
 #include "tcpm.h"
 #endif
 
+#if defined(CONFIG_W2_CHARGER_PRIVATE)
+#include "charger_class.h"
+#endif
+
+#if IS_ENABLED(CONFIG_WT_PROJECT_S96818AA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96818BA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96901AA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96902AA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96901WA1)
+#include <linux/input/tp_notifier.h>
+#endif
+
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+extern bool is_sd7601_chg_probe_ok;
+extern bool is_upm6910_chg_probe_ok;
+#endif
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+extern bool is_tcpc_mt6360_probe_ok;
+#endif
+
+#if IS_ENABLED(CONFIG_USB_NOTIFIER)
+#include <linux/usb_notify.h>
+
+static struct mtk_extcon_info *g_extcon;
+#endif
+
 static const unsigned int usb_extcon_cable[] = {
 	EXTCON_USB,
 	EXTCON_USB_HOST,
@@ -82,10 +104,86 @@ static void mtk_usb_extcon_update_role(struct work_struct *work)
 	kfree(role);
 }
 
+#if IS_ENABLED(CONFIG_USB_NOTIFY_LAYER)
+void register_set_peripheral (int (*f)(bool));
+void register_set_host (int (*f)(bool));
+
+#if IS_ENABLED(CONFIG_USB_NOTIFIER)
+int mtk_usb_notify_set_mode(int role)
+{
+	struct mtk_extcon_info *extcon = g_extcon;
+	struct usb_role_info *role_info;
+
+	if (!extcon) {
+		pr_info("%s: g_extcon is NULL\n", __func__);
+		return -ENODEV;
+	}
+
+	pr_info("%s: role %d\n", __func__, role);
+	/* create and prepare worker */
+	role_info = kzalloc(sizeof(*role_info), GFP_ATOMIC);
+	if (!role_info)
+		return -ENOMEM;
+
+	INIT_DELAYED_WORK(&role_info->dwork, mtk_usb_extcon_update_role);
+
+	role_info->extcon = extcon;
+	role_info->d_role = role;
+	/* issue connection work */
+	queue_delayed_work(extcon->extcon_wq, &role_info->dwork, 0);
+	pr_info("%s: role %d--\n", __func__, role);
+	return 0;
+}
+#endif
+
+int set_host(bool enable){
+	if(enable) {
+		mtk_usb_notify_set_mode(USB_ROLE_HOST);
+	}else {
+		mtk_usb_notify_set_mode(USB_ROLE_NONE);
+	}
+	return 0;
+}
+
+int set_peripheral(bool enable){
+	if(enable) {
+		mtk_usb_notify_set_mode(USB_ROLE_DEVICE);
+	}else {
+		mtk_usb_notify_set_mode(USB_ROLE_NONE);
+	}
+	return 0;
+}
+#endif
+
+
 static int mtk_usb_extcon_set_role(struct mtk_extcon_info *extcon,
 						unsigned int role)
 {
 	struct usb_role_info *role_info;
+
+#if IS_ENABLED(CONFIG_USB_NOTIFIER)
+	struct otg_notify *o_notify = get_otg_notify();
+	unsigned int cur_dr = extcon->c_role;
+	
+	extcon->last_dr_event = role;
+	
+	dev_info(extcon->dev, "curent role (%d), new role (%d)\n", cur_dr, role);
+	
+	if (o_notify){
+		if (role == USB_ROLE_DEVICE) {
+			send_otg_notify(o_notify, NOTIFY_EVENT_VBUS, 1);
+		} else if (role == USB_ROLE_HOST) {
+			send_otg_notify(o_notify, NOTIFY_EVENT_HOST, 1);
+		} else if (role == USB_ROLE_NONE) {
+			if (cur_dr == USB_ROLE_DEVICE) {
+				send_otg_notify(o_notify, NOTIFY_EVENT_VBUS, 0);
+			} else {
+				send_otg_notify(o_notify, NOTIFY_EVENT_HOST, 0);
+			}
+		}
+	}
+	return 0;
+#endif
 
 	/* create and prepare worker */
 	role_info = kzalloc(sizeof(*role_info), GFP_ATOMIC);
@@ -124,8 +222,13 @@ static bool usb_is_online(struct mtk_extcon_info *extcon)
 
 	dev_info(extcon->dev, "online=%d, type=%d\n", pval.intval, tval.intval);
 
+
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	if (tval.intval == POWER_SUPPLY_TYPE_USB || tval.intval == POWER_SUPPLY_TYPE_USB_CDP)
+#else
 	if (pval.intval && (tval.intval == POWER_SUPPLY_TYPE_USB ||
 			tval.intval == POWER_SUPPLY_TYPE_USB_CDP))
+#endif
 		return true;
 	else
 		return false;
@@ -140,8 +243,14 @@ static void mtk_usb_extcon_psy_detector(struct work_struct *work)
 	/* Since we will set USB to none when type-c plug out */
 	#if IS_ENABLED(CONFIG_TCPC_CLASS)
 	if (extcon->tcpc_dev) {
-		if (usb_is_online(extcon) && extcon->c_role == USB_ROLE_NONE)
-			mtk_usb_extcon_set_role(extcon, USB_ROLE_DEVICE);
+#if IS_ENABLED(CONFIG_USB_NOTIFIER)
+                if (usb_is_online(extcon) && extcon->c_role == USB_ROLE_NONE
+                        && extcon->last_dr_event == USB_ROLE_NONE)
+                        mtk_usb_extcon_set_role(extcon, USB_ROLE_DEVICE);
+#else
+                if (usb_is_online(extcon) && extcon->c_role == USB_ROLE_NONE)
+                        mtk_usb_extcon_set_role(extcon, USB_ROLE_DEVICE);
+#endif
 	} else {
 	#endif
 		if (usb_is_online(extcon))
@@ -386,6 +495,10 @@ fail:
 	return ret;
 }
 
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+extern void set_cc_orientation(int cc_ori);
+#endif
+
 #if IS_ENABLED(CONFIG_TCPC_CLASS)
 static int mtk_extcon_tcpc_notifier(struct notifier_block *nb,
 		unsigned long event, void *data)
@@ -396,6 +509,9 @@ static int mtk_extcon_tcpc_notifier(struct notifier_block *nb,
 	struct device *dev = extcon->dev;
 	bool vbus_on;
 
+#if defined(CONFIG_W2_CHARGER_PRIVATE)
+	extcon->chg_dev = get_charger_by_name("primary_chg");
+#endif
 	switch (event) {
 	case TCP_NOTIFY_SOURCE_VBUS:
 		dev_info(dev, "source vbus = %dmv\n",
@@ -410,15 +526,30 @@ static int mtk_extcon_tcpc_notifier(struct notifier_block *nb,
 		if (noti->typec_state.old_state == TYPEC_UNATTACHED &&
 			noti->typec_state.new_state == TYPEC_ATTACHED_SRC) {
 			dev_info(dev, "Type-C SRC plug in\n");
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+			set_cc_orientation(noti->typec_state.polarity + 1);
+#endif
 			mtk_usb_extcon_set_role(extcon, USB_ROLE_HOST);
+#if defined(CONFIG_W2_CHARGER_PRIVATE)
+			//dev_info(dev, "[Loren]set hz flag true\n");
+			//charger_dev_enable_hz(extcon->chg_dev, true);
+#endif
+#if defined(CONFIG_W2_CHARGER_PRIVATE)
+		} else if ((extcon->bypss_typec_sink) &&
+#else
 		} else if (!(extcon->bypss_typec_sink) &&
+#endif
 			noti->typec_state.old_state == TYPEC_UNATTACHED &&
 			(noti->typec_state.new_state == TYPEC_ATTACHED_SNK ||
 			noti->typec_state.new_state == TYPEC_ATTACHED_NORP_SRC ||
 			noti->typec_state.new_state == TYPEC_ATTACHED_CUSTOM_SRC ||
 			noti->typec_state.new_state == TYPEC_ATTACHED_DBGACC_SNK)) {
 			dev_info(dev, "Type-C SINK plug in\n");
+#if IS_ENABLED(CONFIG_WT_PROJECT_S96818AA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96818BA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96901AA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96902AA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96901WA1)
+			usb_notifier_call_chain_for_tp(USB_PLUG_IN, NULL);
+#else
 			mtk_usb_extcon_set_role(extcon, USB_ROLE_DEVICE);
+#endif
 		} else if ((noti->typec_state.old_state == TYPEC_ATTACHED_SRC ||
 			noti->typec_state.old_state == TYPEC_ATTACHED_SNK ||
 			noti->typec_state.old_state == TYPEC_ATTACHED_NORP_SRC ||
@@ -426,18 +557,38 @@ static int mtk_extcon_tcpc_notifier(struct notifier_block *nb,
 			noti->typec_state.old_state == TYPEC_ATTACHED_DBGACC_SNK) &&
 			noti->typec_state.new_state == TYPEC_UNATTACHED) {
 			dev_info(dev, "Type-C plug out\n");
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+			set_cc_orientation(0);
+#endif
 			mtk_usb_extcon_set_role(extcon, USB_ROLE_NONE);
+#if defined(CONFIG_W2_CHARGER_PRIVATE)
+			dev_info(dev, "[Loren]set hz flag false\n");
+			charger_dev_enable_hz(extcon->chg_dev, false);
+#endif
+#if IS_ENABLED(CONFIG_WT_PROJECT_S96818AA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96818BA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96901AA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96902AA1) || IS_ENABLED(CONFIG_WT_PROJECT_S96901WA1)
+			usb_notifier_call_chain_for_tp(USB_PLUG_OUT, NULL);
+#endif
 		}
 		break;
 	case TCP_NOTIFY_DR_SWAP:
 		dev_info(dev, "%s dr_swap, new role=%d\n",
 				__func__, noti->swap_state.new_role);
 		if (noti->swap_state.new_role == PD_ROLE_UFP &&
-				extcon->c_role != USB_ROLE_DEVICE) {
+#if IS_ENABLED(CONFIG_USB_NOTIFIER)
+				extcon->last_dr_event != USB_ROLE_DEVICE
+#else
+				extcon->c_role != USB_ROLE_DEVICE
+#endif
+		) {			
 			dev_info(dev, "switch role to device\n");
 			mtk_usb_extcon_set_role(extcon, USB_ROLE_DEVICE);
 		} else if (noti->swap_state.new_role == PD_ROLE_DFP &&
-				extcon->c_role != USB_ROLE_HOST) {
+#if IS_ENABLED(CONFIG_USB_NOTIFIER)
+				extcon->last_dr_event != USB_ROLE_HOST
+#else
+				extcon->c_role != USB_ROLE_HOST
+#endif
+			) {
 			dev_info(dev, "switch role to host\n");
 			mtk_usb_extcon_set_role(extcon, USB_ROLE_HOST);
 		} else
@@ -686,6 +837,23 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 
 	extcon->dev = dev;
 
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	if (is_sd7601_chg_probe_ok || is_upm6910_chg_probe_ok) {
+		pr_err("%s: primary_chg probe ok\n", __func__);
+	} else {
+		pr_err("%s: primary_chg probe ok\n", __func__);
+		ret = -EPROBE_DEFER;
+		return ret;
+	}
+#endif
+#if defined (CONFIG_W2_CHARGER_PRIVATE)
+	if (is_tcpc_mt6360_probe_ok) {
+		pr_err("%s: tcpc_mt6360_probe ok\n", __func__);
+	} else {
+		pr_err("%s: tcpc_mt6360_probe fail\n", __func__);
+		return -EPROBE_DEFER;
+	}
+#endif
 	/* extcon */
 	extcon->edev = devm_extcon_dev_allocate(dev, usb_extcon_cable);
 	if (IS_ERR(extcon->edev)) {
@@ -718,6 +886,9 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 	extcon->bypss_typec_sink =
 		of_property_read_bool(dev->of_node,
 			"mediatek,bypss-typec-sink");
+#if defined (CONFIG_N28_CHARGER_PRIVATE)
+	extcon->bypss_typec_sink = 0;
+#endif
 
 #if IS_ENABLED(CONFIG_TCPC_CLASS)
 	ret = of_property_read_string(dev->of_node, "tcpc", &tcpc_name);
@@ -746,6 +917,12 @@ static int mtk_usb_extcon_probe(struct platform_device *pdev)
 	ret = mtk_usb_extcon_tcpc_init(extcon);
 	if (ret < 0)
 		dev_err(dev, "failed to init tcpc\n");
+#endif
+
+#if IS_ENABLED(CONFIG_USB_NOTIFIER)
+	g_extcon = extcon;
+	register_set_peripheral(set_peripheral);
+	register_set_host(set_host);
 #endif
 
 	platform_set_drvdata(pdev, extcon);
@@ -849,4 +1026,3 @@ module_exit(mtk_usb_extcon_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("MediaTek Extcon USB Driver");
-

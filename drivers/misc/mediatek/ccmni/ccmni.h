@@ -60,7 +60,11 @@
 /* set networktype to MD */
 #define  SIOCSNETTYPE		(SIOCDEVPRIVATE + 15)
 
+#ifdef CONFIG_MTK_SRIL_SUPPORT
+#define  CCMNI_INTERFACE_NUM    30
+#else
 #define  CCMNI_INTERFACE_NUM    21
+#endif
 #define  DPMAIF_DRIVER          (1<<2)
 #define  CLDMA_DRIVER           (1<<0)
 

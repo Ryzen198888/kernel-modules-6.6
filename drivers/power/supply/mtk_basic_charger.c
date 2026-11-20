@@ -81,28 +81,6 @@ static void select_cv(struct mtk_charger *info)
 	info->setting.cv = constant_voltage;
 }
 
-static int mtk_charger_force_disable_power_path(struct mtk_charger *info,
-	bool disable)
-{
-	int ret = 0;
-
-	if (!info)
-		return -EINVAL;
-
-	mutex_lock(&info->pp_lock[CHG1_SETTING]);
-
-	if (disable == info->force_disable_pp[CHG1_SETTING])
-		goto out;
-
-	info->force_disable_pp[CHG1_SETTING] = disable;
-	ret = charger_dev_enable_powerpath(info->chg1_dev,
-		info->force_disable_pp[CHG1_SETTING] ?
-		false : info->enable_pp[CHG1_SETTING]);
-out:
-	mutex_unlock(&info->pp_lock[CHG1_SETTING]);
-	return ret;
-}
-
 static bool is_typec_adapter(struct mtk_charger *info)
 {
 	int rp;
@@ -110,7 +88,7 @@ static bool is_typec_adapter(struct mtk_charger *info)
 
 	rp = adapter_dev_get_property(info->adapter_dev[PD], TYPEC_RP_LEVEL);
 	cap_type = adapter_dev_get_property(info->adapter_dev[PD], CAP_TYPE);
-	if (cap_type == MTK_CAP_TYPE_UNKNOWN &&
+	if (cap_type == TA_DETECT_FAIL &&
 			rp != 500 &&
 			info->chr_type != POWER_SUPPLY_TYPE_USB &&
 			info->chr_type != POWER_SUPPLY_TYPE_USB_CDP)
@@ -125,11 +103,34 @@ static bool support_fast_charging(struct mtk_charger *info)
 	int i = 0, state = 0;
 	bool ret = false;
 
+#ifdef CONFIG_N28_CHARGER_PRIVATE
+	int type;
+
+	type = adapter_dev_get_property(info->select_adapter, CAP_TYPE);
+	if (type == MTK_PD_APDO)
+		info->fast_charging_indicator = PE5_ID;
+	else if(type == MTK_PD)
+		info->fast_charging_indicator = PDC_ID;
+	else
+		info->fast_charging_indicator = 0;
+#endif
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+	int type;
+
+	type = adapter_dev_get_property(info->select_adapter, CAP_TYPE);
+	if ((type == MTK_PD_APDO) || (type == MTK_PD))
+		info->fast_charging_indicator = PDC_ID;
+	else
+		info->fast_charging_indicator = 0;
+#endif
 	for (i = 0; i < MAX_ALG_NO; i++) {
 		alg = info->alg[i];
 		if (alg == NULL)
 			continue;
-
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+		if (alg->alg_id == PE2_ID)
+			info->fast_charging_indicator = PE2_ID;
+#endif
 		if (info->enable_fast_charging_indicator &&
 		    ((alg->alg_id & info->fast_charging_indicator) == 0))
 			continue;
@@ -148,6 +149,38 @@ static bool support_fast_charging(struct mtk_charger *info)
 	return ret;
 }
 
+#ifdef CONFIG_AFC_CHARGER
+#if 0
+bool is_pd_adapter(struct mtk_charger *info)
+{
+	int ta_type = MTK_CAP_TYPE_UNKNOWN;
+
+	ta_type = adapter_dev_get_property(info->select_adapter, CAP_TYPE);
+	if (ta_type == MTK_PD_APDO || ta_type == MTK_PD)
+		return true;
+
+	return false;
+}
+#else
+bool is_pd_adapter(struct mtk_charger *info)
+{
+	if (info->ta_type == MTK_PD_CONNECT_PE_READY_SNK
+			|| info->ta_type == MTK_PD_CONNECT_PE_READY_SNK_PD30
+			|| info->ta_type == MTK_PD_CONNECT_PE_READY_SNK_APDO) {
+		return true;
+	}
+
+	return false;
+}
+#endif
+EXPORT_SYMBOL(is_pd_adapter);
+#endif
+
+#ifndef CONFIG_MTK_DISABLE_TEMP_PROTECT
+#ifdef CHARGING_THERMAL_ENABLE
+extern void ap_thermal_machine(struct mtk_charger *info);
+#endif
+#endif
 static bool select_charging_current_limit(struct mtk_charger *info,
 	struct chg_limit_setting *setting)
 {
@@ -155,6 +188,7 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 	bool is_basic = false;
 	u32 ichg1_min = 0, aicr1_min = 0;
 	int ret;
+	int ta_type = MTK_CAP_TYPE_UNKNOWN;
 
 	select_cv(info);
 
@@ -162,7 +196,6 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 	pdata2 = &info->chg_data[CHG2_SETTING];
 	pdata_dvchg = &info->chg_data[DVCHG1_SETTING];
 	// pdata_dvchg2 = &info->chg_data[DVCHG2_SETTING];
-
 	if (info->usb_unlimited) {
 		pdata->input_current_limit =
 					info->data.ac_charger_input_current;
@@ -194,6 +227,15 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 		is_basic = true;
 		goto done;
 	}
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+	/*store_mode charger current limit*/
+	if (batt_store_mode) {
+		pdata->charging_current_limit = 100000;
+		chr_err("store mode icl = %d", pdata->charging_current_limit);
+		is_basic = true;
+		goto done;
+	}
+#endif
 
 	if (info->chr_type == POWER_SUPPLY_TYPE_USB &&
 	    info->usb_type == POWER_SUPPLY_USB_TYPE_SDP) {
@@ -236,9 +278,42 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 				info->data.usb_charger_current;
 		is_basic = true;
 	}
+#ifdef CONFIG_AFC_CHARGER
+	if (!is_pd_adapter(info)) {
+		if (info->chr_type == POWER_SUPPLY_TYPE_USB_DCP) {
+			if (afc_get_is_connect(info)) {
+				if (info->disable_quick_charge) {
+					afc_9v_to_5v(info);
+				} else {
+					afc_5v_to_9v(info);
+				}
+			} else {
+				afc_check_charger(info);
+			}
+		}
+	}
 
-	if (support_fast_charging(info))
+	afc_set_charging_current(info,
+				&pdata->charging_current_limit,
+				&pdata->input_current_limit);
+
+	if (!afc_get_is_connect(info) && support_fast_charging(info)) {
+#else
+	if (support_fast_charging(info)) {
+#endif
 		is_basic = false;
+#ifdef CONFIG_W2_CHARGER_PRIVATE
+		if (get_chg_alg_by_name("pe2") == NULL) {
+			chr_err("cannot get pe2\n");
+		} else {
+			if (info->chr_type == POWER_SUPPLY_TYPE_USB_DCP && info->fast_charging_indicator == PE2_ID
+				&& chg_alg_is_algo_running(get_chg_alg_by_name("pe2"))) {
+				pdata->input_current_limit = info->data.pe2_charger_input_current;
+				pdata->charging_current_limit = info->data.pe2_charger_current;
+			}
+		}
+#endif
+	}
 	else {
 		is_basic = true;
 		/* AICL */
@@ -251,25 +326,26 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 				pdata->input_current_limit_by_aicl =
 					info->data.max_dmivr_charger_current;
 		}
+#ifdef CONFIG_AFC_CHARGER
+		chr_err("type-C: afc_connect=%d,typec_adapter=%d\n",
+			afc_get_is_connect(info), is_typec_adapter(info));
+		if (!afc_get_is_connect(info) && is_typec_adapter(info)) {
+#else
 		if (is_typec_adapter(info)) {
+#endif
 			if (adapter_dev_get_property(info->adapter_dev[PD]
 			, TYPEC_RP_LEVEL)
 				== 3000) {
-				pdata->input_current_limit = 3000000;
-				pdata->charging_current_limit = 3000000;
+				pdata->input_current_limit = 1500000;
+				pdata->charging_current_limit = 2000000;
 			} else if (adapter_dev_get_property(info->adapter_dev[PD],
 				TYPEC_RP_LEVEL) == 1500) {
 				pdata->input_current_limit = 1500000;
 				pdata->charging_current_limit = 2000000;
 			} else {
 				chr_err("type-C: inquire rp error\n");
-				if (info->en_cts_mode) {
-					pdata->input_current_limit = 100000;
-					pdata->charging_current_limit = 100000;
-				} else {
-					pdata->input_current_limit = 500000;
-					pdata->charging_current_limit = 500000;
-				}
+				pdata->input_current_limit = 500000;
+				pdata->charging_current_limit = 500000;
 			}
 
 			chr_err("type-C:%d current:%d\n",
@@ -279,20 +355,45 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 		}
 	}
 
+	ta_type = adapter_dev_get_property(info->select_adapter, CAP_TYPE);
+	if ((ta_type == MTK_PD_APDO) || (ta_type == MTK_PD &&
+		(info->chr_type != POWER_SUPPLY_TYPE_USB &&
+		info->usb_type != POWER_SUPPLY_USB_TYPE_SDP))) {
+		pdata->input_current_limit = FIX_PDO_INPUT_CURRENT;
+		pdata->charging_current_limit = FIX_PDO_CHARGER_CURRENT;
+		chr_err("type-C: ta type is PD\n");
+	}
+
 	if (info->enable_sw_jeita) {
 		if (IS_ENABLED(CONFIG_USBIF_COMPLIANCE)
 			&& info->chr_type == POWER_SUPPLY_TYPE_USB)
 			chr_debug("USBIF & STAND_HOST skip current check\n");
 		else {
-			if (info->sw_jeita.sm == TEMP_T0_TO_T1) {
-				pdata->input_current_limit = 500000;
-				pdata->charging_current_limit = 350000;
+			if (info->sw_jeita.sm != TEMP_T2_TO_T3) {
+				pdata->charging_current_limit = info->sw_jeita.cc;
 			}
 		}
 	}
 
-	sc_select_charging_current(info, pdata);
-
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+/* set current for 15w pd and pps when disable quick charge*/
+	if (info->disable_quick_charge && is_pd_adapter(info)) {
+		pdata->input_current_limit = FIX_PDO_COMMON_INPUT_CURRENT;
+		//if (info->sw_jeita.cc <= info->data.ac_charger_current) {
+			//pdata->charging_current_limit = info->sw_jeita.cc;
+		//} else {
+			pdata->charging_current_limit = info->data.ac_charger_current;
+		//}
+	}
+#endif
+//+ gujiayin.wt modify 20240918 disable battery temperature protect
+#ifndef CONFIG_MTK_DISABLE_TEMP_PROTECT
+	//sc_select_charging_current(info, pdata);
+#ifdef CHARGING_THERMAL_ENABLE
+	ap_thermal_machine(info);
+	pdata->thermal_charging_current_limit = info->ap_thermal_data.cc;
+	pdata->thermal_input_current_limit = -1;
+#endif
 	if (pdata->thermal_charging_current_limit != -1) {
 		if (pdata->thermal_charging_current_limit <=
 			pdata->charging_current_limit) {
@@ -300,10 +401,18 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 					pdata->thermal_charging_current_limit;
 			info->setting.charging_current_limit1 =
 					pdata->thermal_charging_current_limit;
+		} else {
+			info->setting.charging_current_limit1 =
+					pdata->charging_current_limit;
 		}
 		pdata->thermal_throttle_record = true;
-	} else
-		info->setting.charging_current_limit1 = info->sc.sc_ibat;
+	} else {
+		if (info->enable_sw_jeita && (info->sw_jeita.sm != TEMP_T2_TO_T3)) {
+			info->setting.charging_current_limit1 = pdata->charging_current_limit;
+		} else {
+			info->setting.charging_current_limit1 = pdata->thermal_charging_current_limit;
+		}
+	}
 
 	if (pdata->thermal_input_current_limit != -1) {
 		if (pdata->thermal_input_current_limit <=
@@ -317,51 +426,6 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 	} else
 		info->setting.input_current_limit1 = -1;
 
-	/* only in pdtest mode */
-	if (pdata->usb_input_current_limit != -1) {
-		if (pdata->usb_input_current_limit < 100000 &&
-		adapter_dev_get_property(info->adapter_dev[PD],
-		PD_SRC_PDO_SUPPORT_USB_SUSPEND)) {
-			info->en_power_path = false;
-		} else if (pdata->usb_input_current_limit >= 100000 &&
-			pdata->pd_input_current_limit >= 100000)
-			info->en_power_path = true;
-		if (pdata->usb_input_current_limit <=
-			pdata->input_current_limit) {
-			pdata->input_current_limit =
-				pdata->usb_input_current_limit;
-			info->setting.input_current_limit1 =
-				pdata->input_current_limit;
-		}
-	} else {
-		info->setting.input_current_limit1 =
-		info->setting.input_current_limit1 == -1?
-		-1:info->setting.input_current_limit1;
-		info->en_power_path =
-		pdata->pd_input_current_limit >= 100000;
-	}
-	// for pdtest: first run
-	if (pdata->pd_input_current_limit != -1) {
-		if (pdata->pd_input_current_limit <=
-			pdata->input_current_limit) {
-			pdata->input_current_limit =
-					pdata->pd_input_current_limit;
-			info->setting.input_current_limit1 =
-					pdata->input_current_limit;
-			info->en_power_path =
-					pdata->pd_input_current_limit >= 100000;
-		}
-	} else {
-		info->setting.input_current_limit1 =
-		info->setting.input_current_limit1 == -1?
-		-1:info->setting.input_current_limit1;
-	}
-
-	if (info->en_cts_mode)
-		chr_err("pdtest: %d, pd: %d, usb: %d, ret: %d\n",
-		info->en_cts_mode, pdata->pd_input_current_limit,
-		pdata->usb_input_current_limit, pdata->input_current_limit);
-
 	if (pdata2->thermal_charging_current_limit != -1) {
 		if (pdata2->thermal_charging_current_limit <=
 			pdata2->charging_current_limit) {
@@ -371,7 +435,7 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 					pdata2->charging_current_limit;
 		}
 	} else
-		info->setting.charging_current_limit2 = info->sc.sc_ibat;
+		info->setting.charging_current_limit2 = pdata2->thermal_charging_current_limit;
 
 	if (pdata2->thermal_input_current_limit != -1) {
 		if (pdata2->thermal_input_current_limit <=
@@ -383,6 +447,8 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 		}
 	} else
 		info->setting.input_current_limit2 = -1;
+#endif
+//- gujiayin.wt modify 20240918 disable battery temperature protect
 
 	if (is_basic == true && pdata->input_current_limit_by_aicl != -1
 		&& !info->charger_unlimited
@@ -392,10 +458,22 @@ static bool select_charging_current_limit(struct mtk_charger *info,
 			pdata->input_current_limit =
 					pdata->input_current_limit_by_aicl;
 	}
+//+ gujiayin.wt modify 20240918 disable battery temperature protect
+#ifdef CONFIG_MTK_DISABLE_TEMP_PROTECT
+	info->setting.input_current_limit_dvchg1 = -1;
+#else
+	if (pdata->thermal_charging_current_limit != -1) {
+		pdata_dvchg->thermal_input_current_limit = pdata->thermal_charging_current_limit / 2;
+	} else {
+		pdata_dvchg->thermal_input_current_limit = -1;
+	}
 	info->setting.input_current_limit_dvchg1 =
 		pdata_dvchg->thermal_input_current_limit;
+#endif
+//- gujiayin.wt modify 20240918 disable battery temperature protect
 
 done:
+
 	ret = charger_dev_get_min_charging_current(info->chg1_dev, &ichg1_min);
 	if (ret != -EOPNOTSUPP && pdata->charging_current_limit < ichg1_min) {
 		pdata->charging_current_limit = 0;
@@ -414,7 +492,7 @@ done:
 		is_basic = true;
 	}
 	/* For TC_018, pleasae don't modify the format */
-	chr_err("m:%d chg1:%d,%d,%d,%d chg2:%d,%d,%d,%d dvchg1:%d sc:%d %d %d type:%d:%d usb_unlimited:%d usbif:%d usbsm:%d ii:%d,%d aicl:%d atm:%d bm:%d b:%d\n",
+	chr_err("m:%d chg1:%d,%d,%d,%d chg2:%d,%d,%d,%d dvchg1:%d sc:%d %d %d type:%d:%d usb_unlimited:%d usbif:%d usbsm:%d aicl:%d atm:%d bm:%d b:%d\n",
 		info->config,
 		_uA_to_mA(pdata->thermal_input_current_limit),
 		_uA_to_mA(pdata->thermal_charging_current_limit),
@@ -431,8 +509,6 @@ done:
 		info->chr_type, info->ta_status[info->select_adapter_idx],
 		info->usb_unlimited,
 		IS_ENABLED(CONFIG_USBIF_COMPLIANCE), info->usb_state,
-		_uA_to_mA(pdata->usb_input_current_limit),
-		_uA_to_mA(pdata->pd_input_current_limit),
 		pdata->input_current_limit_by_aicl, info->atm_enabled,
 		info->bootmode, is_basic);
 
@@ -453,10 +529,29 @@ static int do_algorithm(struct mtk_charger *info)
 	int lst_rnd_alg_idx = info->lst_rnd_alg_idx;
 	int vbat = 0, vbat_cs = 0, ibat_cs = 0;
 	int cs_ir_cmp = 0;
+#if defined (ONEUI_6P1_CHG_PROTECION_ENABLE)
+	int uisoc = 0;
+#endif
 
 	pdata = &info->chg_data[CHG1_SETTING];
 	charger_dev_is_charging_done(info->chg1_dev, &chg_done);
 	is_basic = select_charging_current_limit(info, &info->setting);
+#if defined (ONEUI_6P1_CHG_PROTECION_ENABLE)
+	chr_err("%s batt_soc_rechg:%d,batt_full_capacity:%d,chg_done:%d\n", __func__, info->batt_soc_rechg,info->batt_full_capacity,chg_done);
+	if ((info->batt_soc_rechg == 1) && (info->batt_full_capacity == 1)) {
+		charger_dev_set_recharge(info->chg1_dev, 200000);
+		uisoc = get_uisoc(info);
+		if (uisoc > 95 && chg_done) {
+			info->is_chg_done = chg_done;
+			//chr_err("It's basic mode. Soc is greater than 95,  then it does not rechg!\n");
+			return 0;
+		}
+		else if (uisoc <= 95 && chg_done)
+			chg_done = 0;
+	} else {
+		charger_dev_set_recharge(info->chg1_dev, 100000);
+	}
+#endif
 
 	if (info->cschg1_dev && info->cs_with_gauge
 		&& !info->cs_hw_disable) {
@@ -651,19 +746,8 @@ static int do_algorithm(struct mtk_charger *info)
 			pdata->input_current_limit);
 		charger_dev_set_charging_current(info->chg1_dev,
 			pdata->charging_current_limit);
-
-		if (info->en_cts_mode) {
-			// close power path
-			if (info->power_path_en && !info->en_power_path) {
-				mtk_charger_force_disable_power_path(info, true);
-				info->power_path_en = false;
-			// open power path
-			} else if (!info->power_path_en && info->en_power_path) {
-				mtk_charger_force_disable_power_path(info, false);
-				info->power_path_en = true;
-			}
-		}
 		info->lst_rnd_alg_idx = -1;
+
 		/* CS */
 		if (info->cschg1_dev && !info->cs_hw_disable) {
 			ret = charger_dev_set_charging_current(info->cschg1_dev, info->cs_cc_now);
@@ -736,6 +820,14 @@ static int enable_charging(struct mtk_charger *info,
 	chr_err("%s %d\n", __func__, en);
 
 	if (en == false) {
+#ifdef CONFIG_AFC_CHARGER
+		/*yuanjian.wt ad for AFC*/
+		if (afc_get_is_enable(info)) {
+			afc_set_is_enable(info, false);
+			if (afc_get_is_connect(info))
+				afc_leave(info);
+		}
+#endif
 		for (i = 0; i < MAX_ALG_NO; i++) {
 			alg = info->alg[i];
 			if (alg == NULL)
@@ -745,6 +837,12 @@ static int enable_charging(struct mtk_charger *info,
 		charger_dev_enable(info->chg1_dev, false);
 		charger_dev_do_event(info->chg1_dev, EVENT_DISCHARGE, 0);
 	} else {
+#ifdef CONFIG_AFC_CHARGER
+		if (!afc_get_is_enable(info)) {
+			afc_set_is_enable(info, true);
+			afc_set_to_check_chr_type(info, true);
+		}
+#endif
 		charger_dev_enable(info->chg1_dev, true);
 		charger_dev_do_event(info->chg1_dev, EVENT_RECHARGE, 0);
 	}

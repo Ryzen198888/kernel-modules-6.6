@@ -12,6 +12,12 @@
 #include <linux/compat.h>
 #endif
 
+//+bugS96901AA5-742,litao.wt,ADD,2024/08/28,add for decoupling code.
+#if defined(__CONFIG_WING_CAM_CAL__)
+#include "eeprom_wing_kal_define.h"
+#endif
+//-bugS96901AA5-742,litao.wt,ADD,2024/08/28,add for decoupling code.
+
 struct CAM_CAL_SENSOR_INFO {
 	u32 sensor_id;
 };

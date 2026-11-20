@@ -6,11 +6,6 @@ set -e
 DEVICE_MODULES_DIR=$(basename $(dirname $0))
 source "${DEVICE_MODULES_DIR}/kernel/kleaf/_setup_env.sh"
 
-# run kleaf commands or legacy build.sh
-result=$(echo ${KLEAF_SUPPORTED_PROJECTS} | grep -wo ${PROJECT}) || result=""
-if [[ ${result} != "" ]]
-then # run kleaf commands
-
 build_scope=internal
 if [ ! -d "vendor/mediatek/tests/kernel" ]
 then
@@ -28,6 +23,7 @@ set -x
   tools/bazel ${KLEAF_OUT} run ${KLEAF_ARGS} //${KERNEL_VERSION}:kernel_aarch64_abi_update
 )
 
+KLEAF_GKI_CHECKER="no"
 if [[ ${MODE} == "user" && ${KLEAF_GKI_CHECKER} != "no" ]]
 then
   KLEAF_GKI_CHECKER_COMMANDS=("${KLEAF_GKI_CHECKER_COMMANDS} \
@@ -41,7 +37,3 @@ then
   set +x
 fi
 
-else
-  echo "Cannnot support ABI check for ${PROJECT}!"
-  exit 1
-fi

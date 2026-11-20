@@ -756,7 +756,18 @@ void check_for_migration(struct task_struct *p)
 {
 	int new_cpu = -1, better_idle_cpu = -1;
 	int cpu = task_cpu(p);
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+	bool is_low_prio_task = false;
+	bool is_high_prio_task = false;
+#endif
 	struct rq *rq = cpu_rq(cpu);
+
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+	if (sysctl_prio_control_low && (p->prio >= sysctl_prio_control_low))
+		is_low_prio_task = true;
+	if (sysctl_prio_control_high && (p->prio <= sysctl_prio_control_high) && !rt_task(p))
+		is_high_prio_task = true;
+#endif
 
 	irq_log_store();
 
@@ -801,7 +812,11 @@ void check_for_migration(struct task_struct *p)
 		raw_spin_unlock(&p->pi_lock);
 
 		if ((new_cpu < 0) || new_cpu >= MAX_NR_CPUS ||
-			(cpu_cap_ceiling(new_cpu) <= cpu_cap_ceiling(cpu)))
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+			((cpu_cap_ceiling(new_cpu) <= cpu_cap_ceiling(cpu)) && !is_low_prio_task))
+#else
+			(cpu_cap_ceiling(new_cpu) <= cpu_cap_ceiling(cpu))))
+#endif
 			better_idle_cpu = select_bigger_idle_cpu(p);
 
 		if (better_idle_cpu >= 0)
@@ -816,7 +831,12 @@ void check_for_migration(struct task_struct *p)
 		irq_log_store();
 		if ((better_idle_cpu >= 0) ||
 			(new_cpu < MAX_NR_CPUS && new_cpu >= 0 &&
-			(cpu_cap_ceiling(new_cpu) > cpu_cap_ceiling(cpu)))) {
+#if IS_ENABLED(CONFIG_MTK_PRIO_TASK_CONTROL)
+			((is_low_prio_task && (cpu_cap_ceiling(new_cpu) <= cpu_cap_ceiling(cpu))) ||
+			(is_high_prio_task && (cpu_cap_ceiling(new_cpu) >= cpu_cap_ceiling(cpu)))))) {
+#else
+			(cpu_cap_ceiling(new_cpu) <= cpu_cap_ceiling(cpu)))
+#endif
 			raw_spin_unlock(&migration_lock);
 
 			migrate_running_task(new_cpu, p, rq, MIGR_TICK_PULL_MISFIT_RUNNING);

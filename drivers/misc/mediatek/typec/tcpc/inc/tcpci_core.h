@@ -111,7 +111,13 @@ struct tcpc_desc {
 #endif	/* CONFIG_TCPC_FORCE_DISCHARGE_EXT */
 /*---------------------------------------------------------------------------*/
 
+/* TCPC Power Register Define */
+#define TCPC_REG_POWER_STATUS_EXT_VSAFE0V	(1<<15)	/* extend */
+#define TCPC_REG_POWER_STATUS_VBUS_PRES		(1<<2)
+
 /* TCPC Alert Register Define */
+#define TCPC_REG_ALERT_EXT_RA_DETACH		(1<<(16+5))
+#define TCPC_REG_ALERT_EXT_WATCHDOG		(1<<(16+2))
 #define TCPC_REG_ALERT_EXT_VBUS_80		(1<<(16+1))
 #define TCPC_REG_ALERT_EXT_WAKEUP		(1<<(16+0))
 
@@ -198,6 +204,7 @@ struct tcpc_ops {
 	int (*fault_status_clear)(struct tcpc_device *tcpc, uint8_t status);
 	int (*set_alert_mask)(struct tcpc_device *tcpc, uint32_t mask);
 	int (*get_alert_mask)(struct tcpc_device *tcpc, uint32_t *mask);
+	int (*get_alert_status)(struct tcpc_device *tcpc, uint32_t *alert);
 	int (*get_alert_status_and_mask)(struct tcpc_device *tcpc, uint32_t *alert, uint32_t *mask);
 	int (*get_power_status)(struct tcpc_device *tcpc);
 	int (*get_fault_status)(struct tcpc_device *tcpc, uint8_t *status);
@@ -315,6 +322,7 @@ struct tcpc_device {
 	bool typec_drp_try_timeout;
 	bool typec_lpm;
 	bool typec_power_ctrl;
+	bool typec_is_attached_src;
 
 	int typec_usb_sink_curr;
 

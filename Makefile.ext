@@ -8,6 +8,10 @@ subdir-ccflags-y += -Werror \
 		-I$(srctree)/$(src)/include \
 		-I$(srctree)/$(src)/include/uapi \
 
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/mm/
+
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/block/zram/
+
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/memory/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/iio/adc/
@@ -50,6 +54,8 @@ obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/rpmsg/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/input/keyboard/
 
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/input/fingerprint/
+
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/phy/mediatek/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/thermal/mediatek/
@@ -72,6 +78,10 @@ obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/pwm/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/spi/
 
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/sensors/
+
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/input/SAR/
+
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/iommu/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/mmc/host/
@@ -81,6 +91,10 @@ obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/tee/
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/gpu/drm/mediatek/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/input/touchscreen/
+
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/sensors/
+
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/input/SAR/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/gpu/drm/panel/
 
@@ -92,6 +106,8 @@ obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/media/platform/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/usb/
 
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/nfc/
+
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/net/ethernet/stmicro/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/net/phy/
@@ -100,6 +116,8 @@ obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/devfreq/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/misc/mediatek/
 
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/misc/drb/
+
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/sound/soc/codecs/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/sound/soc/mediatek/
@@ -107,5 +125,11 @@ obj-y += ../$(DEVICE_MODULES_REL_DIR)/sound/soc/mediatek/
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/sound/virtio/
 
 obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/pci/controller/
+
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/media/virtio/
+
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/wt_security/
+
+obj-y += ../$(DEVICE_MODULES_REL_DIR)/drivers/input/input_booster/
 
 endif

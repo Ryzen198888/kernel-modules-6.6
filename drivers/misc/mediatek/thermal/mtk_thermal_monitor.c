@@ -234,6 +234,8 @@ static int mtk_thermal_get_tz_idx(char *type)
 		return MTK_THERMAL_SENSOR_DCTM;
 	else if (strncmp(type, "mtktscharger", 12) == 0)
 		return MTK_THERMAL_SENSOR_CHARGER;
+	else if (strncmp(type, "mtktsflash", 10) == 0)  //S96818AA3-712,liuzhaofei@wingtech.com,modify,20240924,add the thermal NTC;
+		return MTK_THERMAL_SENSOR_FLASH;
 
 	return -1;
 }
@@ -2077,11 +2079,15 @@ static int __init thermal_monitor_init(void)
 		mtkts_btsmdpa_init();
 		mtktspa_init();
 		mtk_mdm_txpwr_init();
-		mtktscharger_init();
+		//mtktscharger_init();
 		mtk_imgs_init();
 		mtkts_dctm_init();
 		wmt_tm_init();
 		tsallts_init();
+        //+ S96818AA3-712,liuzhaofei@wingtech.com,modify,20240924,add the thermal NTC;
+		mtkts_charger_init();
+		mtkts_flash_init();
+        //- S96818AA3-712,liuzhaofei@wingtech.com,modify,20240924,add the thermal NTC;
 		return 0;
 }
 
@@ -2112,11 +2118,15 @@ static void __exit thermal_monitor_exit(void)
 	mtkts_bts_exit();
 	mtkts_btsmdpa_exit();
 	mtk_mdm_txpwr_exit();
-	mtktscharger_exit();
+	//mtktscharger_exit();
 	mtk_imgs_exit();
 	mtkts_dctm_exit();
 	wmt_tm_deinit();
 	tsallts_exit();
+	//+ S96818AA3-712,liuzhaofei@wingtech.com,modify,20240920,add the thermal NTC;
+	mtkts_charger_exit();
+	mtkts_flash_exit();
+	//- S96818AA3-712,liuzhaofei@wingtech.com,modify,20240920,add the thermal NTC;
 }
 
 

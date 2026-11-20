@@ -1,7 +1,7 @@
 #
 # Makefile for the kernel flashlight device drivers.
 #
-
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/
 flashlight-y := flashlight-core.o
 flashlight-y += flashlight-device.o
 
@@ -19,6 +19,7 @@ obj-$(CONFIG_MTK_FLASHLIGHT_MT6360)      += flashlights-mt6360.o
 obj-$(CONFIG_MTK_FLASHLIGHT_AW3644)      += flashlights-aw3644.o
 obj-$(CONFIG_MTK_FLASHLIGHT_DUMMY)       += flashlights-dummy.o
 obj-$(CONFIG_MTK_FLASHLIGHT_DUMMY_GPIO)  += flashlights-dummy-gpio.o
+obj-$(CONFIG_MTK_FLASHLIGHT_OCP8111)     += flashlights-ocp8111.o
 
 ccflags-$(CONFIG_MTK_FLASHLIGHT_DEBUG)     := -DDEBUG
 ccflags-$(CONFIG_MTK_FLASHLIGHT_PT)        += -DCONFIG_MTK_FLASHLIGHT_PT
@@ -36,3 +37,5 @@ subdir-ccflags-y += \
 	-I$(MTK_CUSTOM_PATH)/power_throttling
 subdir-ccflags-y += \
     -I$(MTK_CUSTOM_PATH)/pbm
+subdir-ccflags-y += \
+	-I$(MTK_CUSTOM_PATH)/include

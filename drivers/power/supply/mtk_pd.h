@@ -203,4 +203,7 @@ extern int pd_hal_charger_enable_chip(struct chg_alg_device *alg,
 	enum chg_idx chgidx, bool enable);
 extern int pd_hal_get_uisoc(struct chg_alg_device *alg);
 extern int pd_hal_get_log_level(struct chg_alg_device *alg);
+#if defined (CONFIG_N28_CHARGER_PRIVATE) || defined (CONFIG_W2_CHARGER_PRIVATE)
+extern int pd_hal_get_pd_adapter_type(struct chg_alg_device *alg);
+#endif
 #endif /* __MTK_PD_H */

@@ -175,3 +175,12 @@ config MTK_ORIGIN_CHANGE
 	  Such as wait for ACK merge or debug purpose.
 	  When original code backport to MTK branch,
 	  than the config is not need.
+
+config MTK_PRIO_TASK_CONTROL
+	bool "Priority based MTK Latency Sensitive task selection"
+	default y
+	help
+	  This config add new node "sched_prio_control_low" and "sched_prio_control_high"
+	  When target priority value is wrriten into the node,
+	  soft_cpumask without big cluster is applied to the task
+	  with a higher priority than the value

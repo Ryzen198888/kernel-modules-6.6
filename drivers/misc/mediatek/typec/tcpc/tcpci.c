@@ -164,6 +164,15 @@ int tcpci_get_alert_mask(
 }
 EXPORT_SYMBOL(tcpci_get_alert_mask);
 
+int tcpci_get_alert_status(
+	struct tcpc_device *tcpc, uint32_t *alert)
+{
+	PD_BUG_ON(tcpc->ops->get_alert_status == NULL);
+
+	return tcpc->ops->get_alert_status(tcpc, alert);
+}
+EXPORT_SYMBOL(tcpci_get_alert_status);
+
 int tcpci_get_alert_status_and_mask(
 	struct tcpc_device *tcpc, uint32_t *alert, uint32_t *mask)
 {

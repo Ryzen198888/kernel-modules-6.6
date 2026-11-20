@@ -17,8 +17,6 @@ for fragment in ${BUILD_CONFIG_FRAGMENTS}; do
 done
 set +a
 
-KLEAF_SUPPORTED_PROJECTS="mgk_64_k66"
-
 if [ -z ${PROJECT} ]
 then
   echo "ERROR: PROJECT must be set!"

@@ -424,7 +424,7 @@
 		};
 		mt_pmic_vmch_ldo_reg: ldo_vmch {
 			regulator-name = "vmch";
-			regulator-min-microvolt = <2900000>;
+			regulator-min-microvolt = <3000000>;
 			regulator-max-microvolt = <3300000>;
 			regulator-enable-ramp-delay = <60>;
 		};
@@ -448,7 +448,7 @@
 		};
 		mt_pmic_vemc_ldo_reg: ldo_vemc {
 			regulator-name = "vemc";
-			regulator-min-microvolt = <2900000>;
+			regulator-min-microvolt = <3000000>;
 			regulator-max-microvolt = <3300000>;
 			regulator-enable-ramp-delay = <60>;
 		};

@@ -336,7 +336,7 @@ config DRM_PANEL_TIANMA_NT36672E_VDO_120HZ_VFP_6382
            resolution and uses 24-bits RGB per pixel. It provides a
            MIPI DSI interface to host.
 
-config DRM_PANEL_TIANMA_TL1270100
+config DRM_PANEL_TIANMA_TL1270100_120HZ
 	tristate "TIANMA wqxga2944 vdo mode panel"
 	depends on OF
 	depends on DRM_MIPI_DSI
@@ -813,24 +813,188 @@ config DRM_PANEL_RM692J0_TM_FHDPLUS_CMD_LTPO
 	  resolution and uses 24-bits RGB per pixel. It provides a
 	  MIPI DSI interface to host.
 
-config DRM_PANEL_NT51021H_WUXGA_VDO_BOE
-tristate "nt51021h wuxga vdo boe panel"
-	depends on OF
-	depends on DRM_MIPI_DSI
-	depends on BACKLIGHT_CLASS_DEVICE
-	help
-	  Say Y here if you want to enable support for nt51021h wuxga vdo boe.
-	  This panel is a 1200x1920 resolution and uses 24-bits RGB per pixel
-	  resolution and uses 24-bits RGB per pixel. It provides a
-	  MIPI DSI interface to host.
+config DRM_PANEL_WT_TXD_FT8722_CPHY_VDO_90HZ
+    tristate "wt txd module ft8722 fhdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt txd ft8722
+      fhdp vdo panel. The panel has a 1080x2408 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
 
-config DRM_PANEL_N11A_42_02_0A_DSC_VDO
-	tristate "n11a 42 02 0a dsc vdo mode spr panel"
+config DRM_PANEL_WT_TIANMA_ILI7807S_CPHY_VDO_90HZ
+    tristate "wt tianma module ili7807s fhdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt tianma ili7807s
+      fhdp vdo panel. The panel has a 1080x2408 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_DSBJ_HX83112F_CPHY_VDO_90HZ
+    tristate "wt dsbj module hx83112f fhdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt dsbj hx83112f
+      fhdp vdo panel. The panel has a 1080x2408 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_DJN_HX83112F_CPHY_VDO_90HZ
+    tristate "wt djn module hx83112f fhdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt djn hx83112f
+      fhdp vdo panel. The panel has a 1080x2408 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_CHUANGWEI_ILI7807S_CPHY_VDO_90HZ
+    tristate "wt chuangwei module ili7807s fhdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt chuangwei ili7807s
+      fhdp vdo panel. The panel has a 1080x2408 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_TXD_SHARP_FT8722_CPHY_VDO_90HZ
+    tristate "wt txd sharp module ft8722 fhdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt txd sharp ft8722
+      fhdp vdo panel. The panel has a 1080x2408 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_VIRTUAL_DSI_VDO_DEFAULT
+    tristate "wt virtual_dsi_vdo_default panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt virtual_dsi_vdo_default.
+      The panel has a 1080x2408 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_N28_TRULY_NT36528_HDP_VDO
+    tristate "wt n28 truly module nt36528 hdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt n28 truly nt36528
+      hdp vdo panel. The panel has a 720x1600 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_N28_DSBJ_FT8057S_HDP_VDO
+    tristate "wt n28 dsbj module ft8057s hdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt n28 dsbj ft8057s
+      hdp vdo panel. The panel has a 720x1600 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_N28_XINXIAN_TD4160_HDP_VDO
+    tristate "wt n28 xinxian module td4160 hdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt n28 xinxian td4160
+      hdp vdo panel. The panel has a 720x1600 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_N28_TXD_GC7272_HDP_VDO
+    tristate "wt n28 txd module gc7272 hdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt n28 txd gc7272
+      hdp vdo panel. The panel has a 720x1600 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_N28_BOE_TD4160_HDP_VDO
+    tristate "wt n28 boe module td4160 hdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt n28 boe td4160
+      hdp vdo panel. The panel has a 720x1600 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_N28_XINXIAN_ICNL9916C_HDP_VDO
+    tristate "wt n28 xinxian module icnl9916c hdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt n28 xinxian icnl9916c
+      hdp vdo panel. The panel has a 720x1600 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_WT_N28_DSBJ_ICNL9916C_HDP_VDO
+    tristate "wt n28 dsbj module icnl9916c hdp vdo panel"
+    depends on OF
+    depends on DRM_MIPI_DSI
+    depends on BACKLIGHT_CLASS_DEVICE
+    help
+      Say Y here if you want to enable support for wt n28 dsbj icnl9916c
+      hdp vdo panel. The panel has a 720x1600 resolution
+      and uses 24-bits RGB per pixel. It provides a MIPI DSI
+      interface to host.
+
+config DRM_PANEL_S6E8FC5_CMD
+	tristate "S6E8FC5 panel"
 	depends on OF
 	depends on DRM_MIPI_DSI
 	depends on BACKLIGHT_CLASS_DEVICE
 	help
-	  Say Y here if you want to enable support for the
-	  n11a 42 02 0a panel with DSC and VDO mode. The panel has a
-	  1220x2772 resolution and uses 24-bits RGB per pixel.
+	  Say Y here if you want to enable support for S6E8FC5 panel.
+	  The panel has a 1080x2340 resolution.
 	  It provides a MIPI DSI interface to host.
+
+config DRM_PANEL_BOE_SW83109_CMD
+	tristate "SW83109 panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here if you want to enable support for SW83109 panel.
+	  The panel has a 1080x2400 resolution and uses 24-bits RGB per pixel.
+	  It provides a MIPI DSI interface to host.
+
+config DRM_PANEL_ANA38407_WQXGA_PLUS_DPHY_CMD
+	tristate "ANAPASS WQXGA DPHY CMD mode "
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here if you want to enable support for ANA38407
+	  DPHY vdo mode Full HD Plus 120HZ panel. The panel has a 2800x1752
+	  resolution and uses 24-bits RGB per pixel, vblank period of 156us.
+	  It provides aMIPI DSI interface to host.
+

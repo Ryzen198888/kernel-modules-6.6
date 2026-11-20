@@ -270,6 +270,7 @@
 #define S5K3M5SX_SENSOR_ID                      0x30D5
 #define S5K3M5SXO_SENSOR_ID                     0x30D5
 #define S5K2X8_SENSOR_ID                        0x2188
+#define S5K2P6_SENSOR_ID                        0x2106
 #define S5K2P7_SENSOR_ID                        0x2107
 #define S5K2P8_SENSOR_ID                        0x2108
 #define S5K3P3_SENSOR_ID                        0x3103
@@ -291,6 +292,7 @@
 #define S5K53BEB_SENSOR_ID                      0x87A8
 #define S5K5BAFX_SENSOR_ID                      0x05BA
 #define S5K5E2YA_SENSOR_ID                      0x5e20
+#define S5K4HAYX_SENSOR_ID                      0x48AB
 #define S5K4H5YX_2LANE_SENSOR_ID                0x485B
 #define S5K4H5YC_SENSOR_ID                      0x485B
 #define S5K83AFX_SENSOR_ID                      0x01C4
@@ -303,8 +305,14 @@
 #define S5KHM2SP_SENSOR_ID                      0x1AD2
 #define S5K4H7ALPHA_SENSOR_ID                   0x487B
 #define S5KGD2_SENSOR_ID                        0x0842
+#define S5KGM2_SENSOR_ID                        0x08D2
+#define S5K5E9YX_SENSOR_ID                      0x559B
+#define S5KGW3_SENSOR_ID                        0x7309
 
 /*HI*/
+#define HI1337_SENSOR_ID                        0x1337
+#define HI1337F_SENSOR_ID                       0x1338
+#define HI1337FU_SENSOR_ID                      0x1339
 #define HI841_SENSOR_ID                         0x0841
 #define HI707_SENSOR_ID                         0x00b8
 #define HI704_SENSOR_ID                         0x0096
@@ -322,6 +330,7 @@
 #define HI1339SUBTXD_SENSOR_ID                  0x133A
 #define HI1339SUBOFILM_SENSOR_ID                0x133B
 #define HI847_SENSOR_ID                         0x0847
+#define HI2021Q_SENSOR_ID                       0x2021
 /*MT*/
 #define MT9D011_SENSOR_ID                       0x1511
 #define MT9D111_SENSOR_ID                       0x1511
@@ -363,10 +372,14 @@
 #define GC0310_SENSOR_ID                        0xa310
 #define GC0313MIPI_YUV_SENSOR_ID                0xD0
 #define GC0312_SENSOR_ID                        0xb310
+#define GC5035_MACRO_SENSOR_ID                  0x5036
 #define GC08A3_SENSOR_ID						0x08a3
 #define GC8034_SENSOR_ID                        0x8044
 #define GC8C34_SENSOR_ID                        0x80C4
-#define GC02M1_SENSOR_ID                        0x2E0
+#define GC02M1_SENSOR_ID                        0x02e0
+#define GC02M1_SENSOR_ID1                       0x02d0
+#define GC02M1B_SENSOR_ID                       0x02e0
+#define GC8054_SENSOR_ID                        0x8054
 /*SP*/
 #define SP0A19_YUV_SENSOR_ID                    0xA6
 #define SP2518_YUV_SENSOR_ID                    0x53
@@ -401,6 +414,8 @@
 /*Toshiba*/
 #define T4KA7_SENSOR_ID                         0x2c30
 /*Others*/
+#define SR846_SENSOR_ID                         0x0846
+#define SR846D_SENSOR_ID                        0x0846
 #define SHARP3D_SENSOR_ID                       0x003d
 #define T8EV5_SENSOR_ID                         0x1011
 
@@ -414,7 +429,7 @@
 #define OV13B10LZ_SENSOR_ID                       0x0d42
 #define OV13B10_SENSOR_ID                       0x560d42
 #define OV02B10_SENSOR_ID                       0x002b
-
+#define SR846D_SENSOR_ID                        0x0846
 
 #define OV48B_SENSOR_ID                         0x564842
 #define OV64B_SENSOR_ID                         0x566442
@@ -569,6 +584,7 @@
 #define SENSOR_DRVNAME_S5K3M5SX_MIPI_RAW        "s5k3m5sx_mipi_raw"
 #define SENSOR_DRVNAME_S5K3M5SXO_MIPI_RAW       "s5k3m5sxo_mipi_raw"
 #define SENSOR_DRVNAME_S5K2X8_MIPI_RAW          "s5k2x8_mipi_raw"
+#define SENSOR_DRVNAME_S5K2P6_MIPI_RAW          "s5k2p6_mipi_raw"
 #define SENSOR_DRVNAME_S5K2P7_MIPI_RAW          "s5k2p7_mipi_raw"
 #define SENSOR_DRVNAME_S5K2P8_MIPI_RAW          "s5k2p8_mipi_raw"
 #define SENSOR_DRVNAME_S5K3P3SX_MIPI_RAW        "s5k3p3sx_mipi_raw"
@@ -582,6 +598,7 @@
 #define SENSOR_DRVNAME_S5K4E1GA_MIPI_RAW        "s5k4e1ga_mipi_raw"
 #define SENSOR_DRVNAME_S5K4ECGX_MIPI_YUV        "s5k4ecgx_mipi_yuv"
 #define SENSOR_DRVNAME_S5K5CAGX_YUV             "s5k5cagx_yuv"
+#define SENSOR_DRVNAME_S5K4HAYX_MIPI_RAW        "s5k4hayx_mipi_raw"
 #define SENSOR_DRVNAME_S5K4H5YX_2LANE_MIPI_RAW  "s5k4h5yx_2lane_mipi_raw"
 #define SENSOR_DRVNAME_S5K5E2YA_MIPI_RAW        "s5k5e2ya_mipi_raw"
 #define SENSOR_DRVNAME_S5K8AAYX_MIPI_YUV        "s5k8aayx_mipi_yuv"
@@ -593,8 +610,14 @@
 #define SENSOR_DRVNAME_S5KJN1_MIPI_RAW			"s5kjn1_mipi_raw"
 #define SENSOR_DRVNAME_S5K4H7ALPHA_MIPI_RAW     "s5k4h7alpha_mipi_raw"
 #define SENSOR_DRVNAME_S5KGD2_MIPI_RAW         "s5kgd2_mipi_raw"
+#define SENSOR_DRVNAME_S5KGM2_MIPI_RAW          "s5kgm2_mipi_raw"
+#define SENSOR_DRVNAME_S5K5E9YX_MIPI_RAW        "s5k5e9yx_mipi_raw"
+#define SENSOR_DRVNAME_S5KGW3_MIPI_RAW         "s5kgw3_mipi_raw"
 /*HI*/
 #define SENSOR_DRVNAME_HI841_MIPI_RAW           "hi841_mipi_raw"
+#define SENSOR_DRVNAME_HI1337_MIPI_RAW          "hi1337_mipi_raw"
+#define SENSOR_DRVNAME_HI1337F_MIPI_RAW         "hi1337f_mipi_raw"
+#define SENSOR_DRVNAME_HI1337FU_MIPI_RAW        "hi1337fu_mipi_raw"
 #define SENSOR_DRVNAME_HI707_YUV                "hi707_yuv"
 #define SENSOR_DRVNAME_HI704_YUV                "hi704_yuv"
 #define SENSOR_DRVNAME_HI556_MIPI_RAW           "hi556_mipi_raw"
@@ -607,6 +630,7 @@
 #define SENSOR_DRVNAME_HI253_YUV                "hi253_yuv"
 #define SENSOR_DRVNAME_HI191_MIPI_RAW           "hi191_mipi_raw"
 #define SENSOR_DRVNAME_HI847_MIPI_RAW           "hi847_mipi_raw"
+#define SENSOR_DRVNAME_HI2021Q_MIPI_RAW         "hi2021q_mipi_raw"
 /*MT*/
 #define SENSOR_DRVNAME_MT9P012_RAW              "mt9p012_raw"
 #define SENSOR_DRVNAME_MT9P015_RAW              "mt9p015_raw"
@@ -621,6 +645,8 @@
 /*GC*/
 #define SENSOR_DRVNAME_GC02M0_MIPI_RAW          "gc02m0_mipi_raw"
 #define SENSOR_DRVNAME_GC5035MIPI_RAW           "gc5035_mipi_raw"
+#define SENSOR_DRVNAME_GC5035_MIPI_RAW          "gc5035_mipi_raw"
+#define SENSOR_DRVNAME_GC5035_MACRO_MIPI_RAW    "gc5035_macro_mipi_raw"
 #define SENSOR_DRVNAME_GC2375_MIPI_RAW          "gc2375_mipi_raw"
 #define SENSOR_DRVNAME_GC2375H_MIPI_RAW         "gc2375h_mipi_raw"
 #define SENSOR_DRVNAME_GC2375SUB_MIPI_RAW       "gc2375sub_mipi_raw"
@@ -641,6 +667,8 @@
 #define SENSOR_DRVNAME_GC8C34_MIPI_RAW          "gc8c34_mipi_raw"
 #define SENSOR_DRVNAME_GC8034_MIPI_RAW          "gc8034_mipi_raw"
 #define SENSOR_DRVNAME_GC02M1_MIPI_RAW          "gc02m1_mipi_raw"
+#define SENSOR_DRVNAME_GC02M1B_MIPI_MONO        "gc02m1b_mipi_mono"
+#define SENSOR_DRVNAME_GC8054_MIPI_RAW           "gc8054_mipi_raw"
 /*SP*/
 #define SENSOR_DRVNAME_SP0A19_YUV               "sp0a19_yuv"
 #define SENSOR_DRVNAME_SP2518_YUV               "sp2518_yuv"
@@ -665,6 +693,8 @@
 /*Others*/
 #define SENSOR_DRVNAME_SHARP3D_MIPI_YUV         "sharp3d_mipi_yuv"
 #define SENSOR_DRVNAME_T8EV5_YUV                "t8ev5_yuv"
+#define SENSOR_DRVNAME_SR846_MIPI_RAW           "sr846_mipi_raw"
+#define SENSOR_DRVNAME_SR846D_MIPI_RAW          "sr846d_mipi_raw"
 /*Test*/
 #define SENSOR_DRVNAME_IMX135_MIPI_RAW_5MP      "imx135_mipi_raw_5mp"
 #define SENSOR_DRVNAME_IMX135_MIPI_RAW_8MP      "imx135_mipi_raw_8mp"
@@ -700,6 +730,117 @@
 #define SENSOR_DRVNAME_MAX96712A2_MIPI_YUV        "max96712a2_mipi_yuv"
 #define SENSOR_DRVNAME_MAX96712A3_MIPI_YUV        "max96712a3_mipi_yuv"
 #define SENSOR_DRVNAME_LT7911_MIPI_YUV        "lt7911_mipi_yuv"
+
+/*W2V*/
+#define W2S5KJN1REARTRULY_SENSOR_ID  0x38E1
+#define SENSOR_DRVNAME_W2S5KJN1REARTRULY_MIPI_RAW "w2s5kjn1reartruly_mipi_raw"
+#define W2S5KJN1REARST_SENSOR_ID  0x38E2
+#define SENSOR_DRVNAME_W2S5KJN1REARST_MIPI_RAW "w2s5kjn1rearst_mipi_raw"
+#define W2HI5022QREARTXD_SENSOR_ID  0x5022
+#define SENSOR_DRVNAME_W2HI5022QREARTXD_MIPI_RAW "w2hi5022qreartxd_mipi_raw"
+//+bugS96901AA5-742,daizheng.wt,ADD,2024/08/15,add hi1336/sc1300mcs bringup code.
+#define W2HI1336FRONTTRULY_SENSOR_ID              0x1336
+#define SENSOR_DRVNAME_W2HI1336FRONTTRULY_MIPI_RAW          "w2hi1336fronttruly_mipi_raw"
+#define W2SC1300MCSFRONTTXD_SENSOR_ID              0x9628
+#define SENSOR_DRVNAME_W2SC1300MCSFRONTTXD_MIPI_RAW          "w2sc1300mcsfronttxd_mipi_raw"
+#define W2SC1300MCSFRONTST_SENSOR_ID              0x9629
+#define SENSOR_DRVNAME_W2SC1300MCSFRONTST_MIPI_RAW          "w2sc1300mcsfrontst_mipi_raw"
+//-bugS96901AA5-742,daizheng.wt,ADD,2024/08/15,add hi1336/sc1300mcs bringup code.
+//+s96901aa5-742,huangmiao.wt,ADD,2024/08/26, camera depth/micro sensor bringup
+#define W2SC202CSDEPLH_SENSOR_ID  0xeb52
+#define SENSOR_DRVNAME_W2SC202CSDEPLH_MIPI_MONO "w2sc202csdeplh_mipi_mono"
+#define W2SC202CSDEPLH2_SENSOR_ID  0xeb54
+#define SENSOR_DRVNAME_W2SC202CSDEPLH2_MIPI_MONO "w2sc202csdeplh2_mipi_mono"
+#define W2C2519DEPCXT_SENSOR_ID  0x020f
+#define SENSOR_DRVNAME_W2C2519DEPCXT_MIPI_MONO "w2c2519depcxt_mipi_mono"
+#define W2C2519DEPCXT2_SENSOR_ID  0x0210
+#define SENSOR_DRVNAME_W2C2519DEPCXT2_MIPI_MONO "w2c2519depcxt2_mipi_mono"
+#define W2GC02M1DEPSJ_SENSOR_ID  0x02e0
+#define SENSOR_DRVNAME_W2GC02M1DEPSJ_MIPI_RAW "w2gc02m1depsj_mipi_raw"
+#define W2GC02M1MICROCXT_SENSOR_ID  0x02e1
+#define SENSOR_DRVNAME_W2GC02M1MICROCXT_MIPI_RAW "w2gc02m1microcxt_mipi_raw"
+#define W2BF2253LMICROSJ_SENSOR_ID  0x2253
+#define SENSOR_DRVNAME_W2BF2253LMICROSJ_MIPI_RAW "w2bf2253lmicrosj_mipi_raw"
+#define W2SC202CSMICROLH_SENSOR_ID  0xeb53
+#define SENSOR_DRVNAME_W2SC202CSMICROLH_MIPI_RAW "w2sc202csmicrolh_mipi_raw"
+//-s96901aa5-742,huangmiao.wt,ADD,2024/08/26, camera depth/micro sensor bringup
+
+//+bug767780,changtianshi.wt,ADD,2022/08/21,add for TMO param diff
+#define W2TMOS5KJN1REARTRULY_SENSOR_ID  0x38E3
+#define SENSOR_DRVNAME_W2TMOS5KJN1REARTRULY_MIPI_RAW "w2tmos5kjn1reartruly_mipi_raw"
+#define W2TMOS5KJN1REARST_SENSOR_ID  0x38E4
+#define SENSOR_DRVNAME_W2TMOS5KJN1REARST_MIPI_RAW "w2tmos5kjn1rearst_mipi_raw"
+#define W2TMOHI5022QREARTXD_SENSOR_ID  0x5023
+#define SENSOR_DRVNAME_W2TMOHI5022QREARTXD_MIPI_RAW "w2tmohi5022qreartxd_mipi_raw"
+#define W2TMOHI1336FRONTTRULY_SENSOR_ID              0x1336+1
+#define SENSOR_DRVNAME_W2TMOHI1336FRONTTRULY_MIPI_RAW          "w2tmohi1336fronttruly_mipi_raw"
+#define W2TMOSC1300MCSFRONTTXD_SENSOR_ID              0x9630
+#define SENSOR_DRVNAME_W2TMOSC1300MCSFRONTTXD_MIPI_RAW          "w2tmosc1300mcsfronttxd_mipi_raw"
+#define W2TMOSC1300MCSFRONTST_SENSOR_ID              0x9631
+#define SENSOR_DRVNAME_W2TMOSC1300MCSFRONTST_MIPI_RAW          "w2tmosc1300mcsfrontst_mipi_raw"
+#define W2TMOSC202CSDEPLH_SENSOR_ID  0xeb55
+#define SENSOR_DRVNAME_W2TMOSC202CSDEPLH_MIPI_MONO "w2tmosc202csdeplh_mipi_mono"
+#define W2TMOSC202CSDEPLH2_SENSOR_ID  0xeb57
+#define SENSOR_DRVNAME_W2TMOSC202CSDEPLH2_MIPI_MONO "w2tmosc202csdeplh2_mipi_mono"
+#define W2TMOC2519DEPCXT_SENSOR_ID  0x020e
+#define SENSOR_DRVNAME_W2TMOC2519DEPCXT_MIPI_MONO "w2tmoc2519depcxt_mipi_mono"
+#define W2TMOC2519DEPCXT2_SENSOR_ID  0x0211
+#define SENSOR_DRVNAME_W2TMOC2519DEPCXT2_MIPI_MONO "w2tmoc2519depcxt2_mipi_mono"
+#define W2TMOGC02M1DEPSJ_SENSOR_ID  0x02e3
+#define SENSOR_DRVNAME_W2TMOGC02M1DEPSJ_MIPI_RAW "w2tmogc02m1depsj_mipi_raw"
+#define W2TMOGC02M1MICROCXT_SENSOR_ID  0x02e4
+#define SENSOR_DRVNAME_W2TMOGC02M1MICROCXT_MIPI_RAW "w2tmogc02m1microcxt_mipi_raw"
+#define W2TMOBF2253LMICROSJ_SENSOR_ID  0x2254
+#define SENSOR_DRVNAME_W2TMOBF2253LMICROSJ_MIPI_RAW "w2tmobf2253lmicrosj_mipi_raw"
+#define W2TMOSC202CSMICROLH_SENSOR_ID  0xeb56
+#define SENSOR_DRVNAME_W2TMOSC202CSMICROLH_MIPI_RAW "w2tmosc202csmicrolh_mipi_raw"
+//-bug767780,changtianshi.wt,ADD,2022/08/21,add for TMO param diff
+
+/*N28V*/
+//+S96818AA3-866,chenjiaoyan.wt,ADD,2024/08/22, main sensor bringup
+#define N28HI5021QREARTRULY_SENSOR_ID  0x5021+4
+#define SENSOR_DRVNAME_N28HI5021QREARTRULY_MIPI_RAW "n28hi5021qreartruly_mipi_raw"
+#define N28HI5021QREARDC_SENSOR_ID  0x5021+5
+#define SENSOR_DRVNAME_N28HI5021QREARDC_MIPI_RAW "n28hi5021qreardc_mipi_raw"
+#define N28GC50E0REARTXD_SENSOR_ID  0x50e0
+#define SENSOR_DRVNAME_N28GC50E0REARTXD_MIPI_RAW "n28gc50e0reartxd_mipi_raw"
+#define N28S5KJN1REARTRULY_SENSOR_ID  0x38E1
+#define SENSOR_DRVNAME_N28S5KJN1REARTRULY_MIPI_RAW "n28s5kjn1reartruly_mipi_raw"
+#define N28S5KJN1REARDC_SENSOR_ID  0x38E1+1
+#define SENSOR_DRVNAME_N28S5KJN1REARDC_MIPI_RAW "n28s5kjn1reardc_mipi_raw"
+//-S96818AA3-866,chenjiaoyan.wt,ADD,2024/08/22, main sensor bringup
+#define N28HI846FRONTTRULY_SENSOR_ID              0x0846
+#define SENSOR_DRVNAME_N28HI846FRONTTRULY_MIPI_RAW "n28hi846fronttruly_mipi_raw"
+#define N28GC08A3FRONTCXT_SENSOR_ID               0x08a3
+#define SENSOR_DRVNAME_N28GC08A3FRONTCXT_MIPI_RAW "n28gc08a3frontcxt_mipi_raw"
+#define N28SC800CSFRONTDC_SENSOR_ID               0xd126
+#define SENSOR_DRVNAME_N28SC800CSFRONTDC_MIPI_RAW "n28sc800csfrontdc_mipi_raw"
+#define N28C8496FRONTDC_SENSOR_ID                 0x0803
+#define SENSOR_DRVNAME_N28C8496FRONTDC_MIPI_RAW "n28c8496frontdc_mipi_raw"
+#define N28SC800CSAFRONTDC_SENSOR_ID              0xd154
+#define SENSOR_DRVNAME_N28SC800CSAFRONTDC_MIPI_RAW "n28sc800csafrontdc_mipi_raw"
+//+S96818AA3-866,limeng5.wt,ADD,2024/08/19,C2519,GC2375H, depth sensor bringup
+#define N28C2519DEPCXT_SENSOR_ID  0x020f
+#define SENSOR_DRVNAME_N28C2519DEPCXT_MIPI_MONO "n28c2519depcxt_mipi_mono"
+#define N28C2519DEPCXT2_SENSOR_ID  0x020f+1
+#define SENSOR_DRVNAME_N28C2519DEPCXT2_MIPI_MONO "n28c2519depcxt2_mipi_mono"
+#define N28C2519DEPCXT3_SENSOR_ID  0x020f+2
+#define SENSOR_DRVNAME_N28C2519DEPCXT3_MIPI_MONO "n28c2519depcxt3_mipi_mono"
+#define N28C2519DEPCXT4_SENSOR_ID  0x020f+3
+#define SENSOR_DRVNAME_N28C2519DEPCXT4_MIPI_MONO "n28c2519depcxt4_mipi_mono"
+#define N28C2519DEPCXT5_SENSOR_ID  0x020f+4
+#define SENSOR_DRVNAME_N28C2519DEPCXT5_MIPI_MONO "n28c2519depcxt5_mipi_mono"
+#define N28GC2375HDEPLH_SENSOR_ID  0x2375
+#define SENSOR_DRVNAME_N28GC2375HDEPLH_MIPI_RAW "n28gc2375hdeplh_mipi_raw"
+#define N28GC2375HDEPLH2_SENSOR_ID  0x2375+1
+#define SENSOR_DRVNAME_N28GC2375HDEPLH2_MIPI_RAW "n28gc2375hdeplh2_mipi_raw"
+#define N28GC2375HDEPLH3_SENSOR_ID  0x2375+2
+#define SENSOR_DRVNAME_N28GC2375HDEPLH3_MIPI_RAW "n28gc2375hdeplh3_mipi_raw"
+#define N28GC2375HDEPLH4_SENSOR_ID  0x2375+3
+#define SENSOR_DRVNAME_N28GC2375HDEPLH4_MIPI_RAW "n28gc2375hdeplh4_mipi_raw"
+#define N28GC2375HDEPLH5_SENSOR_ID  0x2375+4
+#define SENSOR_DRVNAME_N28GC2375HDEPLH5_MIPI_RAW "n28gc2375hdeplh5_mipi_raw"
+//-S96818AA3-866,limeng5.wt,ADD,2024/08/19,C2519,GC2375H, depth sensor bringup
 /************************************
  * I3C SENSOR PID (TOTAL 48-BITS)
  ************************************/

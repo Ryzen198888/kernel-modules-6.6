@@ -18,6 +18,9 @@
 #include "mtk_mipi_tx.h"
 #include "platform/mtk_drm_platform.h"
 
+#include <linux/hardware_info.h>
+extern char Lcm_name[HARDWARE_MAX_ITEM_LONGTH];
+
 #define MIPITX_DSI_CON 0x00
 #define RG_DSI_LDOCORE_EN BIT(0)
 #define RG_DSI_CKG_LDOOUT_EN BIT(1)
@@ -2279,16 +2282,13 @@ static int mtk_mipi_tx_pll_dphy_config_mt6991(struct mtk_mipi_tx *mipi_tx)
 {
 	unsigned int txdiv, txdiv0, tmp;
 	u32 rate;
-	u32 rate_khz;
 	unsigned int fbksel;
 
 	DDPINFO("%s+\n", __func__);
 
 	rate = (mipi_tx->data_rate_adpt) ? mipi_tx->data_rate_adpt :
 			mipi_tx->data_rate / 1000000;
-	rate_khz = (mipi_tx->data_rate_khz_adpt) ? mipi_tx->data_rate_khz_adpt : 0;
 	dev_dbg(mipi_tx->dev, "prepare: %u MHz\n", rate);
-	dev_dbg(mipi_tx->dev, "prepare: %u KHz\n", rate_khz);
 
 	if (rate >= 2000) {
 		txdiv = 1;
@@ -2369,10 +2369,7 @@ static int mtk_mipi_tx_pll_dphy_config_mt6991(struct mtk_mipi_tx *mipi_tx)
 	mtk_mipi_tx_update_bits(mipi_tx, MIPITX_PLL_CON1,
 			FLD_RG_DSI_PLL_FBSEL_MT6983, (fbksel - 1) << 13);
 
-	if (rate_khz && mipi_tx->driver_data->dsi_get_pcw_khz)
-		tmp = mipi_tx->driver_data->dsi_get_pcw_khz(rate_khz, txdiv);
-	else
-		tmp = mipi_tx->driver_data->dsi_get_pcw(rate, txdiv);
+	tmp = mipi_tx->driver_data->dsi_get_pcw(rate, txdiv);
 	writel(tmp, mipi_tx->regs + MIPITX_PLL_CON0);
 
 	mtk_mipi_tx_update_bits(mipi_tx, MIPITX_PLL_CON1,
@@ -2953,8 +2950,8 @@ static unsigned int _dsi_get_pcw_khz_mt6989(unsigned long data_rate_khz,
 	 * PCW bit 0~7 = (pcw*256*256 - floor(pcw)*256*256)*256
 	 * div3_en=0,so div3 always 1
 	 */
-	pcw = DO_COMMON_DIV(data_rate_khz * pcw_ratio, clk_26m);
-	pcw_floor = DO_COMMMON_MOD(data_rate_khz * pcw_ratio * div3 / fbksel, clk_26m);
+	pcw = DO_COMMON_DIV(data_rate_khz * pcw_ratio, 26);
+	pcw_floor = DO_COMMMON_MOD(data_rate_khz * pcw_ratio * div3 / fbksel, 26);
 	tmp = ((pcw & 0xFF) << 24) | (((256 * pcw_floor / clk_26m) & 0xFF) << 16) |
 		(((256 * (256 * pcw_floor % clk_26m) / clk_26m) & 0xFF) << 8) |
 		((256 * (256 * (256 * pcw_floor % clk_26m) % clk_26m) / clk_26m) & 0xFF);
@@ -3006,27 +3003,6 @@ unsigned int _dsi_get_pcw(unsigned long data_rate,
 	tmp = ((pcw & 0xFF) << 24) | (((256 * pcw_floor / 26) & 0xFF) << 16) |
 		(((256 * (256 * pcw_floor % 26) / 26) & 0xFF) << 8) |
 		((256 * (256 * (256 * pcw_floor % 26) % 26) / 26) & 0xFF);
-
-	return tmp;
-}
-
-unsigned int _dsi_get_pcw_khz(unsigned long data_rate_khz,
-	unsigned int pcw_ratio)
-{
-	unsigned int pcw, tmp, pcw_floor;
-	u32 clk_26m = 26000;
-
-	/**
-	 * PCW bit 24~30 = floor(pcw)
-	 * PCW bit 16~23 = (pcw - floor(pcw))*256
-	 * PCW bit 8~15 = (pcw*256 - floor(pcw)*256)*256
-	 * PCW bit 0~7 = (pcw*256*256 - floor(pcw)*256*256)*256
-	 */
-	pcw = DO_COMMON_DIV(data_rate_khz * pcw_ratio, clk_26m);
-	pcw_floor = DO_COMMMON_MOD(data_rate_khz * pcw_ratio, clk_26m);
-	tmp = ((pcw & 0xFF) << 24) | (((256 * pcw_floor / clk_26m) & 0xFF) << 16) |
-		(((256 * (256 * pcw_floor % clk_26m) / clk_26m) & 0xFF) << 8) |
-		((256 * (256 * (256 * pcw_floor % clk_26m) % clk_26m) / clk_26m) & 0xFF);
 
 	return tmp;
 }
@@ -4274,7 +4250,17 @@ static int mtk_mipi_tx_pll_cphy_prepare_mt6873(struct clk_hw *hw)
 		return -EINVAL;
 	}
 	/*set volate*/
-	writel(0x4444236A, mipi_tx->regs + MIPITX_VOLTAGE_SEL);
+	//writel(0x444421AA, mipi_tx->regs + MIPITX_VOLTAGE_SEL);//0x4444236A
+	if(strstr(Lcm_name, "ft8722_fhdp_wt_dsi_vdo_cphy_90hz_txd"))
+	{
+#if defined(CONFIG_WT_PROJECT_S96902AA1)
+		writel(0x4444222A, mipi_tx->regs + MIPITX_VOLTAGE_SEL);
+#else
+		writel(0x4444236A, mipi_tx->regs + MIPITX_VOLTAGE_SEL);
+#endif
+	} else {
+		writel(0x4444236A, mipi_tx->regs + MIPITX_VOLTAGE_SEL);
+	}
 
 	/* change the mipi_volt */
 	if (mipi_volt) {
@@ -5361,7 +5347,6 @@ static int mtk_mipi_tx_pll_prepare_mt6768(struct clk_hw *hw)
 	struct mtk_mipi_tx *mipi_tx = mtk_mipi_tx_from_clk_hw(hw);
 	unsigned int txdiv, txdiv0, txdiv1, tmp;
 	u32 rate;
-	u32 rate_khz;
 
 	DDPDBG("%s+\n", __func__);
 
@@ -5373,9 +5358,6 @@ static int mtk_mipi_tx_pll_prepare_mt6768(struct clk_hw *hw)
 
 	rate = (mipi_tx->data_rate_adpt) ? mipi_tx->data_rate_adpt :
 			mipi_tx->data_rate / 1000000;
-	rate_khz = (mipi_tx->data_rate_khz_adpt) ? mipi_tx->data_rate_khz_adpt : 0;
-	dev_dbg(mipi_tx->dev, "prepare: %u MHz\n", rate);
-	dev_dbg(mipi_tx->dev, "prepare: %u KHz\n", rate_khz);
 
 	DDPINFO(
 		"prepare: %u MHz, mipi_tx->data_rate_adpt: %d MHz, mipi_tx->data_rate : %d MHz\n",
@@ -5432,11 +5414,7 @@ static int mtk_mipi_tx_pll_prepare_mt6768(struct clk_hw *hw)
 	mtk_mipi_tx_update_bits(mipi_tx, MIPITX_PLL_PWR,
 				FLD_AD_DSI_PLL_SDM_ISO_EN, 0);
 
-	if (rate_khz && mipi_tx->driver_data->dsi_get_pcw_khz)
-		tmp = mipi_tx->driver_data->dsi_get_pcw_khz(rate_khz, txdiv);
-	else
-		tmp = mipi_tx->driver_data->dsi_get_pcw(rate, txdiv);
-
+	tmp = _dsi_get_pcw(rate, txdiv);
 	writel(tmp, mipi_tx->regs + MIPITX_PLL_CON0);
 
 	mtk_mipi_tx_update_bits(mipi_tx, MIPITX_PLL_CON1,
@@ -7406,7 +7384,6 @@ const struct mtk_mipitx_data mt6768_mipitx_data = {
 	.pll_prepare = mtk_mipi_tx_pll_prepare_mt6768,
 	.pll_unprepare = mtk_mipi_tx_pll_unprepare_mt6768,
 	.dsi_get_pcw = _dsi_get_pcw,
-	.dsi_get_pcw_khz = _dsi_get_pcw_khz,
 	.dsi_get_data_rate = _dsi_get_data_rate,
 	.backup_mipitx_impedance = backup_mipitx_impedance,
 	.refill_mipitx_impedance = refill_mipitx_impedance,

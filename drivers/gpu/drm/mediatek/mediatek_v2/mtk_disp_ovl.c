@@ -970,9 +970,7 @@ static void mtk_ovl_update_hrt_usage(struct mtk_drm_crtc *mtk_crtc,
 			mtk_crtc->usage_ovl_fmt[(phy_id + lye_id)] = mtk_get_format_bpp(fmt);
 			mtk_crtc->usage_ovl_compr[(phy_id + lye_id)] =
 					plane_state->prop_val[PLANE_PROP_COMPRESS];
-		} else
-			mtk_crtc->usage_ovl_ext_compr[((phy_id + lye_id) * OVL_EXT_LYE_NUM + ext_lye_id - 1)] =
-					plane_state->prop_val[PLANE_PROP_COMPRESS];
+		}
 	}
 }
 
@@ -4661,10 +4659,7 @@ static int mtk_ovl_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 					port_bw, ~0);
 			}
 			comp->last_hrt_bw = port_bw;
-			if (port_bw && (mtk_crtc->usage_ovl_compr[phy_id]
-						|| mtk_crtc->usage_ovl_ext_compr[phy_id * OVL_EXT_LYE_NUM]
-						|| mtk_crtc->usage_ovl_ext_compr[phy_id * OVL_EXT_LYE_NUM + 1]
-						|| mtk_crtc->usage_ovl_ext_compr[phy_id * OVL_EXT_LYE_NUM + 2]))
+			if (port_bw && mtk_crtc->usage_ovl_compr[phy_id])
 				total_bw += port_bw;
 		}
 
@@ -4693,10 +4688,7 @@ static int mtk_ovl_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 					port_bw, ~0);
 			}
 			comp->last_hrt_bw_other = port_bw;
-			if (port_bw && (mtk_crtc->usage_ovl_compr[phy_id + 1]
-						|| mtk_crtc->usage_ovl_ext_compr[(phy_id + 1) * OVL_EXT_LYE_NUM]
-						|| mtk_crtc->usage_ovl_ext_compr[(phy_id + 1) * OVL_EXT_LYE_NUM + 1]
-						|| mtk_crtc->usage_ovl_ext_compr[(phy_id + 1) * OVL_EXT_LYE_NUM + 2]))
+			if (port_bw && mtk_crtc->usage_ovl_compr[phy_id + 1])
 				total_bw += port_bw;
 		}
 
@@ -4752,11 +4744,11 @@ static int mtk_ovl_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 		if (!IS_ERR_OR_NULL(comp->hrt_qos_req)) {
 			port_bw = *(unsigned int *)mtk_get_gce_backup_slot_va(mtk_crtc,
 				DISP_SLOT_CUR_BW_VAL(phy_id));
-			if (port_bw != NO_PENDING_HRT && port_bw >= comp->last_hrt_bw) {
-				DDPQOS("%s/%u,layer:%u final down, last:%u slot:%u\n",
+			if (port_bw != NO_PENDING_HRT && port_bw <= comp->last_hrt_bw) {
+				DDPQOS("%s/%u,layer:%u final down:%u slot:%u\n",
 					mtk_dump_comp_str_id(comp->id), comp->id, phy_id,
 					comp->last_hrt_bw, port_bw);
-				__mtk_disp_set_module_hrt(comp->hrt_qos_req, comp->id, port_bw,
+				__mtk_disp_set_module_hrt(comp->hrt_qos_req, comp->id, comp->last_hrt_bw,
 					priv->data->respective_ostdl);
 				*(unsigned int *)mtk_get_gce_backup_slot_va(mtk_crtc,
 					DISP_SLOT_CUR_BW_VAL(phy_id)) =	NO_PENDING_HRT;
@@ -4770,11 +4762,11 @@ static int mtk_ovl_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 
 			port_bw = *(unsigned int *)mtk_get_gce_backup_slot_va(mtk_crtc,
 				DISP_SLOT_CUR_BW_VAL(phy_id + 1));
-			if (port_bw != NO_PENDING_HRT && port_bw >= comp->last_hrt_bw_other) {
-				DDPQOS("%s/%u,layer:%u final down, last:%u slot:%u\n",
+			if (port_bw != NO_PENDING_HRT && port_bw <= comp->last_hrt_bw_other) {
+				DDPQOS("%s/%u,layer:%u final down:%u slot:%u\n",
 					mtk_dump_comp_str_id(comp->id), comp->id, (unsigned int)(phy_id + 1U),
 					comp->last_hrt_bw_other, port_bw);
-				__mtk_disp_set_module_hrt(comp->hrt_qos_req_other, comp->id, port_bw,
+				__mtk_disp_set_module_hrt(comp->hrt_qos_req_other, comp->id, comp->last_hrt_bw_other,
 					priv->data->respective_ostdl);
 				*(unsigned int *)mtk_get_gce_backup_slot_va(mtk_crtc,
 					DISP_SLOT_CUR_BW_VAL(phy_id + 1)) =	NO_PENDING_HRT;
@@ -4784,11 +4776,11 @@ static int mtk_ovl_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 		if (!IS_ERR_OR_NULL(comp->hdr_qos_req)) {
 			hdr_bw = *(unsigned int *)mtk_get_gce_backup_slot_va(mtk_crtc,
 				DISP_SLOT_CUR_HDR_BW_VAL(phy_id));
-			if (hdr_bw != NO_PENDING_HRT && hdr_bw >= comp->last_hdr_bw) {
-				DDPQOS("%s/%u,layer:%u hdr final down, last:%u slot:%u\n",
+			if (hdr_bw != NO_PENDING_HRT && hdr_bw <= comp->last_hdr_bw) {
+				DDPQOS("%s/%u,layer:%u hdr final down:%u slot:%u\n",
 					mtk_dump_comp_str_id(comp->id), comp->id, phy_id,
 					comp->last_hdr_bw, hdr_bw);
-				__mtk_disp_set_module_hrt(comp->hdr_qos_req, comp->id, hdr_bw,
+				__mtk_disp_set_module_hrt(comp->hdr_qos_req, comp->id, comp->last_hdr_bw,
 					priv->data->respective_ostdl);
 				*(unsigned int *)mtk_get_gce_backup_slot_va(mtk_crtc,
 					DISP_SLOT_CUR_HDR_BW_VAL(phy_id)) = NO_PENDING_HRT;

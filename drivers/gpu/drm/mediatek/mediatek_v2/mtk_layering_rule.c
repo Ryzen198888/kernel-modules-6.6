@@ -53,17 +53,16 @@ static int larb_bound_table[HRT_BOUND_NUM][HRT_LEVEL_NUM] = {
  * represent the layer mapping rule by the number of input layers.
  */
 static uint16_t layer_mapping_table[HRT_TB_NUM] = {
-#if IS_ENABLED(CONFIG_MTK_LCM_DUAL_PORT_SUPPORT)
-	0x0003, 0x007C, 0x007A, 0x0001
-#else
 	0x0003, 0x007E, 0x007A, 0x0001
-#endif
 };
 static uint16_t layer_mapping_table_mt6985[HRT_TB_NUM] = {
 	0x0003, 0x007E, 0x007A, 0x0001
 }; //0x0006:one OVL_2L, 0x007E:three OVL_2L
 static uint16_t layer_mapping_table_vds_switch[HRT_TB_NUM] = {
 	0x0003, 0x0078, 0x0078, 0x0078
+};
+static uint16_t layer_mapping_table_dual_exdma[HRT_TB_NUM] = {
+	0x0003, 0x0078, 0x0070, 0x0001
 };
 
 /**
@@ -88,6 +87,9 @@ static uint16_t ovl_mapping_table_mt6985[HRT_TB_NUM] = {
 }; //0x0005:one OVL_2L, 0x0055:three OVL_2L
 static uint16_t ovl_mapping_tb_vds_switch[HRT_TB_NUM] = {
 	0x0002, 0x0045, 0x0045, 0x0045
+};
+static uint16_t ovl_mapping_table_dual_exdma[HRT_TB_NUM] = {
+	0x0002, 0x0079, 0x0079, 0x0001
 };
 
 #define GET_SYS_STATE(sys_state)                                               \
@@ -564,6 +566,7 @@ static uint16_t get_mapping_table(struct drm_device *dev, int disp_idx, int disp
 	struct drm_crtc *crtc;
 	const struct mtk_addon_scenario_data *addon_data = NULL;
 	struct mtk_drm_private *priv = dev->dev_private;
+	struct mtk_drm_crtc *mtk_crtc;
 
 	drm_for_each_crtc(crtc, dev) {
 		if (drm_crtc_index(crtc) == disp_idx) {
@@ -574,6 +577,8 @@ static uint16_t get_mapping_table(struct drm_device *dev, int disp_idx, int disp
 			break;
 		}
 	}
+
+	mtk_crtc = to_mtk_crtc(crtc);
 
 	if (!addon_data) {
 		DDPPR_ERR("disp_idx:%d cannot get addon data\n", disp_idx);
@@ -596,6 +601,8 @@ static uint16_t get_mapping_table(struct drm_device *dev, int disp_idx, int disp
 			if (get_layering_opt(LYE_OPT_SPDA_OVL_SWITCH))
 				map = get_dynamic_mapping_table(dev, disp_idx,
 						disp_list, DISP_HW_LAYER_TB, addon_data->hrt_type);
+			else if (mtk_crtc->path_data->is_exdma_dual_layer)
+				map = ovl_mapping_table_dual_exdma[addon_data->hrt_type];
 			else
 				map = layer_mapping_table_mt6985[addon_data->hrt_type];
 		else
@@ -623,9 +630,10 @@ static uint16_t get_mapping_table(struct drm_device *dev, int disp_idx, int disp
 				if (get_layering_opt(LYE_OPT_SPDA_OVL_SWITCH))
 					tmp_map = get_dynamic_mapping_table(dev, disp_idx,
 						disp_list, DISP_HW_LAYER_TB, addon_data->hrt_type);
-				else {
-						tmp_map = layer_mapping_table_mt6985[addon_data->hrt_type];
-				}
+				else
+					tmp_map = layer_mapping_table_mt6985[addon_data->hrt_type];
+			else if (mtk_crtc->path_data->is_exdma_dual_layer)
+				tmp_map = layer_mapping_table_dual_exdma[addon_data->hrt_type];
 			else
 				tmp_map = layer_mapping_table[addon_data->hrt_type];
 			if (priv->secure_static_path_switch == true ||
@@ -798,8 +806,10 @@ static int layering_get_valid_hrt(struct drm_crtc *crtc,
 	int mode_idx = disp_info->disp_mode_idx[0];
 
 	if (!mtk_drm_helper_get_opt(priv->helper_opt,
-			MTK_DRM_OPT_MMQOS_SUPPORT))
-		return 600;
+			MTK_DRM_OPT_MMQOS_SUPPORT)){
+		dvfs_bw = 600;
+		goto out_dvfs_bw;
+	}
 
 	if (get_layering_opt(LYE_OPT_SPHRT)) {
 		if (priv->pre_defined_bw[disp_idx] != 0xffffffff) {
@@ -827,7 +837,8 @@ static int layering_get_valid_hrt(struct drm_crtc *crtc,
 	}
 	if (avail_bw == 0xfffffffffffffffe) {
 		DDPPR_ERR("mm_hrt_get_available_hrt_bw=-2\n");
-		return 600;
+		dvfs_bw = 600;
+		goto out_dvfs_bw;
 	}
 	avail_bw -= tmp;
 	dvfs_bw = avail_bw;
@@ -846,10 +857,13 @@ static int layering_get_valid_hrt(struct drm_crtc *crtc,
 		/* for avail_bw == 0 case, which imply this display is not HRT,
 		 *  return this function to 16 overlap
 		 */
-		if (avail_bw == 0)
-			return 1600;
+		if (avail_bw == 0){
+			dvfs_bw = 1600;
+			goto out_dvfs_bw;
+		}
 		DDPPR_ERR("Get frame hrt bw by datarate is zero\n");
-		return 600;
+		dvfs_bw = 600;
+		goto out_dvfs_bw;
 	}
 	dvfs_bw = DO_COMMON_DIV(dvfs_bw, tmp * 100);
 
@@ -866,6 +880,11 @@ static int layering_get_valid_hrt(struct drm_crtc *crtc,
 
 	DDPINFO("disp %u get avail HRT BW:%llu : %llu %llu\n",
 		disp_idx, avail_bw, dvfs_bw, tmp);
+
+out_dvfs_bw:
+
+	if ((priv->data->mmsys_id == MMSYS_MT6991) && (dvfs_bw > 400))
+		dvfs_bw = 400;
 
 	return dvfs_bw;
 }

@@ -331,6 +331,7 @@ static const u32 vcamd_voltages[] = {
 	0,
 	900000,
 	1000000,
+        1050000,
 	1100000,
 	1200000,
 	1300000,
@@ -408,7 +409,7 @@ static const u32 vcama_voltages[] = {
 };
 
 static const u32 vio28_voltages[] __maybe_unused = {
-	2800000,
+	2900000, //modify vio28 voltage to 2.9V
 };
 
 static const u32 va12_voltages[] __maybe_unused = {
@@ -870,6 +871,71 @@ static bool mt6366_bypass_register(struct mt6358_regulator_info *info)
 		info->desc.id == MT6358_ID_VLDO28);
 }
 
+#ifdef CONFIG_MTK_S96818_CAMERA
+static struct mt6397_chip *mt6358_chip;
+struct regmap *mt6358_pmic_nolock_regmap;
+static int pmic_write_device(struct regmap *map,
+			     unsigned int RegNum,
+			     unsigned int val,
+			     unsigned int MASK,
+			     unsigned int SHIFT)
+{
+	int ret = 0;
+#if 1//defined(CONFIG_PMIC_HW_ACCESS_EN)
+	if (!map) {
+		pr_notice("[%s] regmap not ready\n", __func__);
+		return -ENODEV;
+	}
+	ret = regmap_update_bits(map, RegNum, (MASK << SHIFT), (val << SHIFT));
+	if (ret) {
+		dev_notice(mt6358_chip->dev,
+			"[%s]ret=%d Reg=0x%x val=0x%x MASK=0x%x SHIFT=%d\n",
+			__func__, ret, RegNum, val, MASK, SHIFT);
+		return ret;
+	}
+	pr_notice("[%s] (0x%x,0x%x,0x%x,%d)\n",
+		__func__, RegNum, val, MASK, SHIFT);
+#else
+	pr_notice("[%s] Can not access HW PMIC(FPGA?/PWRAP?)\n", __func__);
+#endif	/*defined(CONFIG_PMIC_HW_ACCESS_EN)*/
+
+	return ret;
+}
+
+unsigned int pmic_config_interface_nolock(unsigned int RegNum,
+					  unsigned int val,
+					  unsigned int MASK,
+					  unsigned int SHIFT)
+{
+	int ret = 0;
+
+	ret = pmic_write_device(mt6358_pmic_nolock_regmap, RegNum, val, MASK, SHIFT);
+	return abs(ret);
+}
+
+unsigned int mt6358_pmic_config_interface(unsigned int RegNum,
+				   unsigned int val,
+				   unsigned int MASK,
+				   unsigned int SHIFT)
+{
+	int ret;
+
+	if (preempt_count() > 0 ||
+	    irqs_disabled() ||
+	    system_state != SYSTEM_RUNNING ||
+	    oops_in_progress)
+		return pmic_config_interface_nolock(RegNum, val, MASK, SHIFT);
+
+	if (!mt6358_chip) {
+		pr_notice("[%s] PMIC not ready\n", __func__);
+		return -ENODEV;
+	}
+	ret = pmic_write_device(mt6358_chip->regmap, RegNum, val, MASK, SHIFT);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mt6358_pmic_config_interface);
+#endif
+
 static int mt6358_regulator_probe(struct platform_device *pdev)
 {
 	struct mt6397_chip *mt6397 = dev_get_drvdata(pdev->dev.parent);
@@ -914,6 +980,11 @@ static int mt6358_regulator_probe(struct platform_device *pdev)
 			continue;
 		}
 	}
+
+#ifdef CONFIG_MTK_S96818_CAMERA
+	mt6358_chip = mt6397;
+	mt6358_pmic_nolock_regmap = mt6397->regmap;
+#endif
 
 	return 0;
 }

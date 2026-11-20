@@ -28,6 +28,7 @@ ccflags-y += -DMTK_GED_KPI
 ccflags-y += -DMET_USER_EVENT_SUPPORT -DMTK_GPU_DVFS
 ccflags-y += -DGED_DVFS_DEBUG_BUF
 ccflags-y += -DMTK_GPU_BM_2
+ccflags-y += -DGED_SKI_SUPPORT
 ccflags-y += -DCONFIG_MTK_GPU_FW_IDLE
 ccflags-y += -DCONFIG_MTK_GPU_APO_SUPPORT
 ccflags-y += -DCONFIG_MTK_GPU_POWER_ON_OFF_TEST
@@ -116,7 +117,8 @@ ged-y += \
 	src/ged_eb.o \
 	src/ged_gpu_bm.o \
 	src/ged_gpu_slc.o \
-	src/ged_mali_event.o
+	src/ged_mali_event.o\
+	src/ged_ski.o
 endif
 
 ged-$(CONFIG_SYNC_FILE) += src/ged_sync.o

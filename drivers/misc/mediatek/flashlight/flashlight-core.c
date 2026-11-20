@@ -596,7 +596,7 @@ static int pt_arg_verify(int pt_low_vol, int pt_low_bat, int pt_over_cur)
 
 	return 0;
 }
-
+#ifdef CONFIG_MTK_FLASHLIGHT_PT
 static int pt_is_low(int pt_low_vol, int pt_low_bat, int pt_over_cur)
 {
 	int is_low = 0;
@@ -611,7 +611,7 @@ static int pt_is_low(int pt_low_vol, int pt_low_bat, int pt_over_cur)
 
 	return is_low;
 }
-
+#endif
 static int pt_trigger(void)
 {
 	struct flashlight_dev *fdev;
@@ -972,6 +972,8 @@ static int flashlight_release(struct inode *inode, struct file *file)
 		if (!fdev->ops)
 			continue;
 
+		if (fdev->enable != 0)
+			fl_enable(fdev, 0);
 		fdev->ops->flashlight_release();
 	}
 	mutex_unlock(&fl_mutex);
@@ -1165,6 +1167,9 @@ static ssize_t flashlight_pt_store(struct device *dev,
 	pt_low_vol_callback(low_vol, NULL);
 	pt_low_bat_callback(low_bat);
 	pt_oc_callback(over_cur, NULL);
+#else
+	pr_debug("PT status (%d, %d, %d) with strict(%d)\n",
+			low_vol, low_bat, over_cur, strict);
 #endif
 
 	ret = size;
@@ -1784,7 +1789,8 @@ static int fl_uninit(void)
 		if (fdev->ops) {
 			fdev->ops->flashlight_open();
 			fdev->ops->flashlight_set_driver(1);
-			fl_enable(fdev, 0);
+			if (fdev->enable != 0)
+				fl_enable(fdev, 0);
 			fdev->ops->flashlight_set_driver(0);
 			fdev->ops->flashlight_release();
 		}
@@ -1797,7 +1803,7 @@ static int fl_uninit(void)
 
 	return 0;
 }
-
+#ifdef CONFIG_MTK_FLASHLIGHT_PT
 static int fl_parse_dt(struct device *dev)
 {
 	struct device_node *np;
@@ -1819,7 +1825,7 @@ static int fl_parse_dt(struct device *dev)
 
 	return 0;
 }
-
+#endif
 static int flashlight_probe(struct platform_device *pdev)
 {
 #if IS_ENABLED(CONFIG_MTK_FLASHLIGHT_THERMAL)
@@ -1923,9 +1929,9 @@ static int flashlight_probe(struct platform_device *pdev)
 		pr_info("Failed to create device file(torch)\n");
 		goto err_create_torch_device_file;
 	}
-
+#ifdef CONFIG_MTK_FLASHLIGHT_PT
 	fl_parse_dt(&pdev->dev);
-
+#endif
 	/* init flashlight */
 	fl_init();
 

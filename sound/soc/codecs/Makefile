@@ -33,6 +33,7 @@ obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MT6359_ACCDET) += mt6359-accdet.o
 obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MT6660)	+= snd-soc-mt6660.o
 obj-$(CONFIG_SND_SOC_MT6357_ACCDET) += mt6357-accdet.o
 obj-$(CONFIG_SND_SOC_MT6358_ACCDET) += mt6358-accdet.o
+obj-$(CONFIG_WT_PROJECT_HEADPHONE_NODE) += accdet-node.o
 obj-$(CONFIG_SND_SOC_MT6359P_ACCDET) += mt6359p-accdet.o
 obj-$(CONFIG_SND_SOC_MT6368)	+= snd-soc-mt6368.o
 obj-$(CONFIG_SND_SOC_MT6368_ACCDET) += mt6368-accdet.o
@@ -46,3 +47,12 @@ obj-$(CONFIG_SND_SOC_AK7709)	+= ak7709/
 obj-$(CONFIG_SND_SOC_HFDA80X)	+= hfda80x/
 obj-$(CONFIG_DEVICE_MODULES_SND_SOC_MT6366)	+= snd-soc-mt6366.o
 obj-$(CONFIG_SND_SOC_FS16XX)    += fs18xx/
+obj-$(CONFIG_SND_SOC_MEDIATEK_CS35L45)	+= cirrus/
+obj-$(CONFIG_SND_SOC_FS1815N)    += fs1815/
+obj-$(CONFIG_SND_SOC_SIA8159)    += sia8159/
+
+# +S96901AA5-445, shenwenlei.wt, 20240911, add open the receiver and press ANFR
+ifeq ($(WT_COMPILE_FACTORY_VERSION),y)
+	ccflags-y += -DWT_COMPILE_FACTORY_VERSION
+endif
+# -S96901AA5-445, shenwenlei.wt, 20240911, add open the receiver and press ANFR
