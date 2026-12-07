@@ -20,6 +20,8 @@
 #include <linux/regmap.h>
 #include <linux/workqueue.h>
 #include "ktd3136.h"
+#include "mtk_disp_notify.h"
+#include "../../oem/misc.h"
 
 #define KTD3137_REG_MODE		0x02
 #define KTD3137_REG_CONTROL		0x03
@@ -70,6 +72,10 @@ struct ktd3137 {
 
 	unsigned int brightness;
 	unsigned int max_brightness;
+	/* Level to restore when the panel unblanks the backlight device */
+	unsigned int blank_saved;
+	bool blanked;
+	struct notifier_block disp_nb;
 	bool using_lsb;
 	bool pwm_mode;
 
@@ -312,6 +318,16 @@ int ktd3137_brightness_set(int brightness, int div)
 	if (brightness < 0)
 		brightness = 0;
 
+	/* While the panel is off, apply the level when it is turned back on */
+	mutex_lock(&ktd->lock);
+	if (ktd->blanked) {
+		ktd->blank_saved = min_t(unsigned int, brightness,
+					 ktd->max_brightness);
+		mutex_unlock(&ktd->lock);
+		return 0;
+	}
+	mutex_unlock(&ktd->lock);
+
 	return ktd3137_set_brightness(ktd, brightness);
 }
 EXPORT_SYMBOL_GPL(ktd3137_brightness_set);
@@ -363,6 +379,49 @@ static int ktd3137_update_status(struct backlight_device *bl)
 	return ktd3137_set_brightness(ktd, backlight_get_brightness(bl));
 }
 
+/*
+ * The level is set through ktd3137_brightness_set() by leds-mtk-disp, which
+ * stops calling it once the display is off (charger mode never sets it to 0).
+ * Turn the backlight off with the display and restore the level when it is
+ * turned back on.
+ */
+static int ktd3137_disp_notify(struct notifier_block *nb, unsigned long event,
+			       void *data)
+{
+	struct ktd3137 *ktd = container_of(nb, struct ktd3137, disp_nb);
+	int *blank = data;
+	unsigned int level;
+
+	if (!blank)
+		return NOTIFY_DONE;
+
+	if (event == MTK_DISP_EARLY_EVENT_BLANK &&
+	    *blank == MTK_DISP_BLANK_POWERDOWN) {
+		mutex_lock(&ktd->lock);
+		if (ktd->blanked) {
+			mutex_unlock(&ktd->lock);
+			return NOTIFY_DONE;
+		}
+		ktd->blank_saved = ktd->brightness;
+		ktd->blanked = true;
+		mutex_unlock(&ktd->lock);
+		ktd3137_set_brightness(ktd, 0);
+	} else if (event == MTK_DISP_EVENT_BLANK &&
+		   *blank == MTK_DISP_BLANK_UNBLANK) {
+		mutex_lock(&ktd->lock);
+		if (!ktd->blanked) {
+			mutex_unlock(&ktd->lock);
+			return NOTIFY_DONE;
+		}
+		ktd->blanked = false;
+		level = ktd->blank_saved;
+		mutex_unlock(&ktd->lock);
+		ktd3137_set_brightness(ktd, level);
+	}
+
+	return NOTIFY_DONE;
+}
+
 static const struct backlight_ops ktd3137_bl_ops = {
 	.options = BL_CORE_SUSPENDRESUME,
 	.update_status = ktd3137_update_status,
@@ -374,6 +433,15 @@ static int ktd3137_probe(struct i2c_client *client)
 	struct ktd3137 *ktd;
 	int ret;
 
+
+#if IS_ENABLED(CONFIG_MATCH_XIAOMI)
+	/*
+	 * Both the LM3697 and the KTD3137 nodes end up at 0x36, so only drive
+	 * the chip when the bootloader says this unit has a KTD3137.
+	 */
+	if (get_bklic() != 24)
+		return -ENODEV;
+#endif
 
 	ktd = devm_kzalloc(dev, sizeof(*ktd), GFP_KERNEL);
 	if (!ktd)
@@ -439,6 +507,12 @@ static int ktd3137_probe(struct i2c_client *client)
 
 	i2c_set_clientdata(client, ktd);
 	WRITE_ONCE(ktd3137_chip, ktd);
+
+	ktd->disp_nb.notifier_call = ktd3137_disp_notify;
+	ret = mtk_disp_notifier_register("ktd3137", &ktd->disp_nb);
+	if (ret)
+		dev_warn(dev, "failed to register display notifier: %d\n", ret);
+
 	return 0;
 }
 
@@ -446,6 +520,7 @@ static void ktd3137_remove(struct i2c_client *client)
 {
 	struct ktd3137 *ktd = i2c_get_clientdata(client);
 
+	mtk_disp_notifier_unregister(&ktd->disp_nb);
 	cancel_delayed_work_sync(&ktd->status_work);
 	cancel_delayed_work_sync(&ktd->flash_off_work);
 	ktd3137_set_brightness(ktd, 0);
