@@ -720,8 +720,8 @@ static int ree_service_threads(uint32_t cmd, uint32_t ree_cpu)
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_TEE)
-/* teec weak functions are used when teec function are unavailable. */
+#if IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT)
+/* Trustonic lowercase API fallbacks; Microtrust provides the TEEC API directly. */
 __weak u32 teec_initialize_context(const char *name, struct teec_context *context)
 {
 	(void)name;
