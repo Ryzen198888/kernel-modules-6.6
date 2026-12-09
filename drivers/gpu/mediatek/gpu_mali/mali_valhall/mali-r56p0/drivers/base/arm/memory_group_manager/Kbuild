@@ -18,7 +18,7 @@
 #
 #
 
-ccflags-y += -I$(src)/../../../gpu/arm/midgard/include
+ccflags-y += -I$(src)/../../gpu/arm/midgard/include
 
 ifeq ($(CONFIG_MALI_MEMORY_GROUP_MANAGER), y)
 obj-m := memory_group_manager.o
