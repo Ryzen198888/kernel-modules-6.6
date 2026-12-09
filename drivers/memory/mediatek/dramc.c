@@ -21,6 +21,7 @@
 static struct platform_device *dramc_pdev;
 static struct platform_driver dramc_drv;
 static struct regulator *reg_vdram2;
+static unsigned int fmeter_v0(struct dramc_dev_t *dramc_dev_ptr);
 
 static int mr4_v1_init(struct platform_device *pdev,
 	struct mr4_dev_t *mr4_dev_ptr)
@@ -377,6 +378,11 @@ static int dramc_probe(struct platform_device *pdev)
 
 	ret = of_property_read_u32(dramc_node,
 		"freq_cnt", &(dramc_dev_ptr->freq_cnt));
+	if (ret && of_machine_is_compatible("xiaomi,lancelot")) {
+		/* MT6768 legacy driver has exactly three DDR shuffles. */
+		dramc_dev_ptr->freq_cnt = 3;
+		ret = 0;
+	}
 	if (ret) {
 		pr_info("%s: get freq_cnt fail\n", __func__);
 		return -EINVAL;
@@ -435,16 +441,6 @@ static int dramc_probe(struct platform_device *pdev)
 			dramc_dev_ptr->mr_info_ptr[i].mr_index,
 			dramc_dev_ptr->mr_info_ptr[i].mr_value);
 
-	size = sizeof(unsigned int) * dramc_dev_ptr->freq_cnt;
-	dramc_dev_ptr->freq_step = devm_kmalloc(&pdev->dev, size, GFP_KERNEL);
-	if (!(dramc_dev_ptr->freq_step))
-		return -ENOMEM;
-	ret = of_property_read_u32_array(dramc_node, "freq_step",
-		dramc_dev_ptr->freq_step, dramc_dev_ptr->freq_cnt);
-	if (ret) {
-		pr_info("%s: get freq_step fail\n", __func__);
-		return -EINVAL;
-	}
 
 	dramc_dev_ptr->sleep_base = of_iomap(dramc_node,
 		dramc_dev_ptr->support_ch_cnt * 4);
@@ -552,6 +548,42 @@ static int dramc_probe(struct platform_device *pdev)
 		}
 	} else
 		dramc_dev_ptr->fmeter_dev_ptr = NULL;
+
+	size = sizeof(unsigned int) * dramc_dev_ptr->freq_cnt;
+	dramc_dev_ptr->freq_step = devm_kmalloc(&pdev->dev, size, GFP_KERNEL);
+	if (!(dramc_dev_ptr->freq_step))
+		return -ENOMEM;
+	ret = of_property_read_u32_array(dramc_node, "freq_step",
+		dramc_dev_ptr->freq_step, dramc_dev_ptr->freq_cnt);
+	if (ret && of_machine_is_compatible("xiaomi,lancelot") &&
+	    dramc_dev_ptr->freq_cnt == 3) {
+		/* Mirror Lancelot 4.19 mt6768 dram_steps_freq(), not Selene's
+		 * fixed LPDDR4X table. LPDDR4's top rate is measured by the
+		 * existing MT6768 fmeter after its registers are mapped.
+		 */
+		switch (dramc_dev_ptr->dram_type) {
+		case TYPE_LPDDR3:
+			dramc_dev_ptr->freq_step[0] = 1866;
+			dramc_dev_ptr->freq_step[1] = 1534;
+			dramc_dev_ptr->freq_step[2] = 1200;
+			ret = 0;
+			break;
+		case TYPE_LPDDR4:
+		case TYPE_LPDDR4X:
+			dramc_dev_ptr->freq_step[0] =
+				dramc_dev_ptr->dram_type == TYPE_LPDDR4X ? 3600 :
+				fmeter_v0(dramc_dev_ptr);
+			dramc_dev_ptr->freq_step[1] = 2400;
+			dramc_dev_ptr->freq_step[2] = 1534;
+			if (dramc_dev_ptr->freq_step[0])
+				ret = 0;
+			break;
+		}
+	}
+	if (ret) {
+		pr_info("%s: get freq_step fail\n", __func__);
+		return -EINVAL;
+	}
 
 	ret = driver_create_file(
 		pdev->dev.driver, &driver_attr_binning_test);

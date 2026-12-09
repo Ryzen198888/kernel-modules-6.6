@@ -53,6 +53,16 @@
 	};
 };
 
+/* MT6768 has two physical DRAMC/DDRPHY register channels. Actual
+ * channels, ranks, sizes and type remain LK data. The legacy MT6768
+ * frequency table is selected by the driver from that type, not fixed here.
+ * Keep Lancelot's VDRAM2 supplier: it is loaded in the early closure before
+ * DRAMC/DVFSRC; unlike Selene we have no always-on board declaration.
+ */
+&{/dramc@1022a000} {
+	support_ch_cnt = <2>;
+};
+
 &gpufreq {
 	vgpu-supply = <&mt_pmic_vgpu_buck_reg>;
 	vsram_gpu-supply = <&mt_pmic_vsram_gpu_ldo_reg>;
