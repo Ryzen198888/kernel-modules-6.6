@@ -164,6 +164,9 @@
 };
 
 &i2c7 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
 	fusb303@21 {
 		status = "okay";
 		compatible = "on,fusb303";
@@ -181,6 +184,9 @@
 };
 
 &i2c7 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
 	lancelot_charger: smb1351-charger@55 {
 		compatible = "qcom,smb1351-charger";
 		reg = <0x55>;
