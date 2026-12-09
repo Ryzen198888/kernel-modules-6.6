@@ -1801,14 +1801,22 @@ static int cmdq_test_probe(struct platform_device *pdev)
 		return ret;
 	test->gce.pa = res.start;
 
-	test->gce.clk = devm_clk_get(&np_pdev->dev, "gce");
+	/*
+	 * Take the GCE clocks from the GCE node but manage them on the test
+	 * device. devm_clk_get() on np_pdev would attach devres to a device
+	 * whose driver may not be bound yet, and the core then refuses to
+	 * probe it ("Resources present before probing", -EBUSY).
+	 */
+	test->gce.clk = devm_get_clk_from_child(&pdev->dev,
+		np_pdev->dev.of_node, "gce");
 	if (IS_ERR(test->gce.clk)) {
 		cmdq_err("devm_clk_get gce clk failed:%ld",
 			PTR_ERR(test->gce.clk));
 		test->gce.clk = NULL;
 	}
 
-	test->gce.clk_timer = devm_clk_get(&np_pdev->dev, "gce-timer");
+	test->gce.clk_timer = devm_get_clk_from_child(&pdev->dev,
+		np_pdev->dev.of_node, "gce-timer");
 	if (IS_ERR(test->gce.clk_timer)) {
 		cmdq_err("devm_clk_get gce clk_timer failed:%ld",
 			PTR_ERR(test->gce.clk_timer));
