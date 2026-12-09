@@ -11,6 +11,13 @@ config MATCH_XIAOMI_SELENE
 	help
 	  Enable kernel patches specific to selene (K19A).
 
+config MATCH_XIAOMI_LANCELOT
+	bool "Xiaomi Redmi 9 (lancelot) board support"
+	default n
+	help
+	  Select the Lancelot J19 board overlay and board-specific hardware data.
+	  This target is under bring-up; compilation does not imply boot support.
+
 endif # MATCH_XIAOMI
 
 config HQ_SYSFS_SUPPORT
