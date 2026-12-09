@@ -2678,6 +2678,8 @@ static int32_t __init nvt_driver_init(void)
 	int32_t ret = 0;
 
 	NVT_LOG("start\n");
+	/* Also retain the bootloader lockdown metadata for both boards. */
+	nvt_detect_lcm_from_chosen();
 	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)) {
 		char lcm[128];
 
@@ -2692,8 +2694,6 @@ static int32_t __init nvt_driver_init(void)
 			is_ft_lcm = 3;
 		else
 			return -ENODEV;
-	} else {
-		nvt_detect_lcm_from_chosen();
 	}
 
 	if (is_ft_lcm == 6) {

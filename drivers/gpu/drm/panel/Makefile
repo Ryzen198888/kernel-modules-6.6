@@ -122,3 +122,5 @@ obj-$(CONFIG_DRM_MEDIATEK_PANEL) += mediatek-drm-panel-drv.o
 obj-$(CONFIG_DRM_MEDIATEK_PANEL) += mediatek-cust-panel-sample.o
 
 ccflags-$(CONFIG_DRM_MEDIATEK_PANEL) += -I$(DEVICE_MODULES_PATH)/drivers/leds/
+
+obj-$(CONFIG_DRM_PANEL_XIAOMI_LANCELOT_J19) += panel-xiaomi-lancelot-j19.o

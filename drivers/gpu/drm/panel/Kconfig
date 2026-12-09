@@ -864,3 +864,11 @@ config DRM_PANEL_K19A_36_03_0C_DSC_VDO
 	  Say Y or M here to enable support for the k19a_36_03_0c_dsc_vdo
 	  1080x2400 90Hz MT6382 DSC VDO panel (Tianma FT8720M) used on
 	  Xiaomi Redmi 10 / Redmi Note 11 4G (selene/selenes/eos).
+
+config DRM_PANEL_XIAOMI_LANCELOT_J19
+	tristate "Xiaomi Lancelot J19 panel variants"
+	depends on OF && DRM_MIPI_DSI
+	help
+	  DRM translation of the four Redmi 9 J19 LCM implementations.
+	  The exact bootloader LCM name selects Tianma NT36672A, Dijing
+	  NT36672A/NT36672D or Huaxing FT8719. Unknown panels do not bind.
