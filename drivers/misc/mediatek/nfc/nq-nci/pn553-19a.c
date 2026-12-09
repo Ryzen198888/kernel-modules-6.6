@@ -149,28 +149,28 @@ MODULE_PARM_DESC(nfcc_hw_check_en, "Check that the NFCC answers on I2C before pr
 
 static void print_send_buffer(struct nqx_dev *nqx_dev, unsigned char *buf, int len)
 {
-	unsigned char output[MAX_I2C_DUMP_SIZE * 2 + 1];
+	unsigned char output[MAX_I2C_DUMP_SIZE * 2 + 1] = { 0 };
 	int i;
     debug(" Entry\n");
 	if (len > MAX_I2C_DUMP_SIZE)
 		len = MAX_I2C_DUMP_SIZE - 1;
 
 	for (i = 0; i < len; i++) {
-		snprintf(output + i * 2, 3, "%02x ", buf[i]);
+		snprintf(output + i * 2, 3, "%02x", buf[i]);
 	}
 	dev_warn(&nqx_dev->client->dev, "%3d > %s\n", len, output);
 }
 
 static void print_recv_buffer(struct nqx_dev *nqx_dev, unsigned char *buf, int len)
 {
-	unsigned char output[MAX_I2C_DUMP_SIZE * 2 + 1];
+	unsigned char output[MAX_I2C_DUMP_SIZE * 2 + 1] = { 0 };
 	int i;
     debug(" Entry\n");
 	if (len > MAX_I2C_DUMP_SIZE)
 		len = MAX_I2C_DUMP_SIZE - 1;
 
 	for (i = 0; i < len; i++) {
-		snprintf(output + i * 2, 3, "%02x ", buf[i]);
+		snprintf(output + i * 2, 3, "%02x", buf[i]);
 	}
 	dev_warn(&nqx_dev->client->dev, "%3d < %s\n", len, output);
 }
