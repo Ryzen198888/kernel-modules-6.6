@@ -118,6 +118,54 @@ void mtk_emidbg_dump(void)
 }
 EXPORT_SYMBOL(mtk_emidbg_dump);
 
+/*
+ * LKs older than this driver (selene's, for one) do not fill in ch_cnt,
+ * rk_cnt and rk_size here. They publish the DRAM layout only as the legacy
+ * emi_info,* properties of the "mediatek,emi" node, which is what the 4.19
+ * emi_ctrl driver read. emi_info,rank_size counts 128 MB units.
+ */
+static int emicen_legacy_info_init(struct platform_device *pdev,
+	struct emicen_dev_t *emicen_dev_ptr)
+{
+	struct device_node *emi_node;
+	unsigned int i, size;
+	int ret;
+
+	emi_node = of_find_compatible_node(NULL, NULL, "mediatek,emi");
+	if (!emi_node)
+		return -ENODEV;
+
+	ret = of_property_read_u32(emi_node,
+		"emi_info,ch_num", &(emicen_dev_ptr->ch_cnt));
+	if (!ret)
+		ret = of_property_read_u32(emi_node,
+			"emi_info,rk_num", &(emicen_dev_ptr->rk_cnt));
+	if (!ret && (!emicen_dev_ptr->ch_cnt || !emicen_dev_ptr->rk_cnt))
+		ret = -EINVAL;
+	if (ret)
+		goto out;
+
+	emicen_dev_ptr->rk_size = devm_kcalloc(&pdev->dev,
+		emicen_dev_ptr->rk_cnt, sizeof(unsigned long long),
+		GFP_KERNEL);
+	if (!(emicen_dev_ptr->rk_size)) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	for (i = 0; i < emicen_dev_ptr->rk_cnt; i++) {
+		ret = of_property_read_u32_index(emi_node,
+			"emi_info,rank_size", i, &size);
+		if (ret)
+			goto out;
+		emicen_dev_ptr->rk_size[i] = (unsigned long long)size << 27;
+	}
+
+	pr_info("%s: using the legacy emi_info from the LK\n", __func__);
+out:
+	of_node_put(emi_node);
+	return ret;
+}
+
 static int emicen_probe(struct platform_device *pdev)
 {
 	struct device_node *emicen_node = pdev->dev.of_node;
@@ -136,28 +184,32 @@ static int emicen_probe(struct platform_device *pdev)
 	ret = of_property_read_u32(emicen_node,
 		"ch_cnt", &(emicen_dev_ptr->ch_cnt));
 	if (ret) {
-		pr_info("%s: get ch_cnt fail\n", __func__);
-		return -EINVAL;
-	}
+		ret = emicen_legacy_info_init(pdev, emicen_dev_ptr);
+		if (ret) {
+			pr_info("%s: get ch_cnt fail\n", __func__);
+			return ret == -ENOMEM ? ret : -EINVAL;
+		}
+	} else {
+		ret = of_property_read_u32(emicen_node,
+			"rk_cnt", &(emicen_dev_ptr->rk_cnt));
+		if (ret) {
+			pr_info("%s: get rk_cnt fail\n", __func__);
+			return -EINVAL;
+		}
 
-	ret = of_property_read_u32(emicen_node,
-		"rk_cnt", &(emicen_dev_ptr->rk_cnt));
-	if (ret) {
-		pr_info("%s: get rk_cnt fail\n", __func__);
-		return -EINVAL;
+		emicen_dev_ptr->rk_size = devm_kmalloc_array(&pdev->dev,
+			emicen_dev_ptr->rk_cnt, sizeof(unsigned long long),
+			GFP_KERNEL);
+		if (!(emicen_dev_ptr->rk_size))
+			return -ENOMEM;
+		ret = of_property_read_u64_array(emicen_node,
+			"rk_size", emicen_dev_ptr->rk_size,
+			emicen_dev_ptr->rk_cnt);
 	}
 
 	pr_info("%s: %s(%d), %s(%d)\n", __func__,
 		"ch_cnt", emicen_dev_ptr->ch_cnt,
 		"rk_cnt", emicen_dev_ptr->rk_cnt);
-
-	emicen_dev_ptr->rk_size = devm_kmalloc_array(&pdev->dev,
-		emicen_dev_ptr->rk_cnt, sizeof(unsigned long long),
-		GFP_KERNEL);
-	if (!(emicen_dev_ptr->rk_size))
-		return -ENOMEM;
-	ret = of_property_read_u64_array(emicen_node,
-		"rk_size", emicen_dev_ptr->rk_size, emicen_dev_ptr->rk_cnt);
 
 	for (i = 0; i < emicen_dev_ptr->rk_cnt; i++)
 		pr_info("%s: rk_size%d(0x%llx)\n", __func__,

@@ -21,6 +21,28 @@
 	regulator-always-on;
 };
 
+&{/dramc@1022a000} {
+	/*
+	 * selene's LK leaves this node alone; the dram type, channels, ranks
+	 * and MR5 come from its legacy emi_info,* properties in /emi instead.
+	 * What a newer LK would add here and is fixed for the SoC and this
+	 * LPDDR4X: two channels, and the DDR shuffles of the 4.19 mt6768
+	 * driver (dram_steps_freq) for LPDDR4X.
+	 */
+	support_ch_cnt = <2>;
+	freq_cnt = <3>;
+	freq_step = <3600 2400 1534>;
+	/*
+	 * VDRAM2 is always on (above), so the driver need not take it. As a
+	 * consumer, fw_devlink held the dramc probe until mt6358-regulator
+	 * loaded, long after dvfsrc-opp-mt6768 had read the DRAM type and
+	 * rate once at its init: it then picked no SPM firmware. An empty
+	 * vdram2-supply drops that link, an overlay cannot delete it.
+	 */
+	vdram2-enable = <0>;
+	vdram2-supply;
+};
+
 &gpufreq {
 	vgpu-supply = <&mt_pmic_vgpu_buck_reg>;
 	vsram_gpu-supply = <&mt_pmic_vsram_gpu_ldo_reg>;

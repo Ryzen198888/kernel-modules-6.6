@@ -893,6 +893,40 @@ static struct platform_driver emimpu_drv = {
 	},
 };
 
+/*
+ * LKs older than this driver (selene's, for one) do not fill in dram_start
+ * and dram_end here. Take the DRAM span from the memory nodes, which they do
+ * fix up, as the 4.19 mpu driver took it from memblock for its AP region.
+ */
+static int emimpu_dram_range_from_memory(struct emimpu_dev_t *emimpu_dev_ptr)
+{
+	unsigned long long start = ULLONG_MAX, end = 0;
+	unsigned long long align_mask;
+	struct device_node *np;
+	struct resource res;
+	int i;
+
+	for_each_node_by_type(np, "memory") {
+		if (!of_device_is_available(np))
+			continue;
+		for (i = 0; !of_address_to_resource(np, i, &res); i++) {
+			if (!resource_size(&res))
+				continue;
+			start = min_t(unsigned long long, start, res.start);
+			end = max_t(unsigned long long, end, res.end);
+		}
+	}
+	if (start >= end)
+		return -ENODEV;
+
+	align_mask = (1ULL << emimpu_dev_ptr->addr_align) - 1;
+	emimpu_dev_ptr->dram_start = start & ~align_mask;
+	emimpu_dev_ptr->dram_end = end | align_mask;
+	pr_info("%s: dram_start/dram_end from the memory nodes\n", __func__);
+
+	return 0;
+}
+
 static int emimpu_probe(struct platform_device *pdev)
 {
 	struct device_node *emimpu_node = pdev->dev.of_node;
@@ -948,22 +982,13 @@ static int emimpu_probe(struct platform_device *pdev)
 
 	ret = of_property_read_u64(emimpu_node,
 		"dram_start", &(emimpu_dev_ptr->dram_start));
+	if (!ret)
+		ret = of_property_read_u64(emimpu_node,
+			"dram_end", &(emimpu_dev_ptr->dram_end));
+	if (ret)
+		ret = emimpu_dram_range_from_memory(emimpu_dev_ptr);
 	if (ret) {
 		pr_info("%s: get dram_start fail\n", __func__);
-		return -EINVAL;
-	}
-
-	ret = of_property_read_u64(emimpu_node,
-		"dram_start", &(emimpu_dev_ptr->dram_start));
-	if (ret) {
-		pr_info("%s: get dram_start fail\n", __func__);
-		return -EINVAL;
-	}
-
-	ret = of_property_read_u64(emimpu_node,
-		"dram_end", &(emimpu_dev_ptr->dram_end));
-	if (ret) {
-		pr_info("%s: get dram_end fail\n", __func__);
 		return -EINVAL;
 	}
 

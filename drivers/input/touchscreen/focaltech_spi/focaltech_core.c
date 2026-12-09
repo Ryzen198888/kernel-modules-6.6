@@ -2000,7 +2000,7 @@ static const struct dev_pm_ops fts_dev_pm_ops = {
 /*****************************************************************************
 * TP Driver
 *****************************************************************************/
-extern int is_nvt;
+extern int is_nvt; /* tp_common.ko */
 /* Set by fts_ts_init() when the panel comes with a FocalTech controller */
 static bool fts_panel;
 
