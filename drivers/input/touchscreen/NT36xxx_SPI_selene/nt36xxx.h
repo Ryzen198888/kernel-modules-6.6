@@ -85,7 +85,11 @@ void nvt_lockdown_proc_deinit(void);
 #define NVT_IRQ_SWITCH 1
 //---Touch info.---
 #define TOUCH_DEFAULT_MAX_WIDTH 1080
+#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+#define TOUCH_DEFAULT_MAX_HEIGHT 2340
+#else
 #define TOUCH_DEFAULT_MAX_HEIGHT 2400
+#endif
 #define TOUCH_MAX_FINGER_NUM 10
 #define TOUCH_KEY_NUM 0
 #define	WAKEUP_OFF		0x04

@@ -15,6 +15,9 @@
 #include <linux/regmap.h>
 #include "lm3697.h"
 #include "mtk_disp_notify.h"
+#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+#include "../../oem/misc.h"
+#endif
 
 #define LM3697_REG_ENABLE		0x10
 #define LM3697_REG_HVLED_CFG		0x13
@@ -28,7 +31,12 @@
 #define LM3697_REG_BRIGHTNESS_CFG	0x24
 
 /* Former vendor HBM level 2, now Selene's fixed full-scale current. */
-#define LM3697_CURRENT_27_4MA		0x1c
+#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+/* J19 ti-lmu-backlight-core.c normal default; HBM is not selected here. */
+#define LM3697_CURRENT_DEFAULT		0x15
+#else
+#define LM3697_CURRENT_DEFAULT		0x1c
+#endif
 
 struct lm3697 {
 	struct device *dev;
@@ -54,7 +62,7 @@ static const struct reg_sequence lm3697_init_seq[] = {
 	{ .reg = LM3697_REG_HVLED_CFG, .def = LM3697_HVLED_CFG_VAL },
 	{ .reg = LM3697_REG_BOOST_CTRL, .def = 0x00 },
 	{ .reg = LM3697_REG_PWM_CFG, .def = 0x03 },
-	{ .reg = LM3697_REG_CURRENT, .def = LM3697_CURRENT_27_4MA },
+	{ .reg = LM3697_REG_CURRENT, .def = LM3697_CURRENT_DEFAULT },
 	{ .reg = LM3697_REG_RAMP, .def = 0x0c },
 	{ .reg = LM3697_REG_BOOST_CFG, .def = 0x0e },
 	{ .reg = LM3697_REG_BRIGHTNESS_LSB, .def = 0x07 },
@@ -151,6 +159,11 @@ static int lm3697_probe(struct i2c_client *client)
 	struct lm3697 *lm3697;
 	int ret;
 
+#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+	/* KTD3137 also responds at 0x36: never initialise it as an LM3697. */
+	if (get_bklic() != 1)
+		return -ENODEV;
+#endif
 	lm3697 = devm_kzalloc(dev, sizeof(*lm3697), GFP_KERNEL);
 	if (!lm3697)
 		return -ENOMEM;
@@ -185,7 +198,8 @@ static int lm3697_probe(struct i2c_client *client)
 	ret = mtk_disp_notifier_register("lm3697", &lm3697->disp_nb);
 	if (ret)
 		dev_warn(dev, "failed to register display notifier: %d\n", ret);
-	dev_info(dev, "LM3697 backlight ready (fixed current 27.4 mA)\n");
+	dev_info(dev, "LM3697 backlight ready (current register 0x%x)\n",
+		 LM3697_CURRENT_DEFAULT);
 
 	return 0;
 }

@@ -19,6 +19,7 @@
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
+#include <linux/xiaomi_lcm.h>
 #include <linux/gpio.h>
 #include <linux/proc_fs.h>
 #include <linux/input/mt.h>
@@ -1962,8 +1963,15 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	}
 
 	//---set int-pin & request irq---
-	client->irq = gpio_to_irq(ts->irq_gpio);
-	if (client->irq) {
+	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)) {
+		if (client->irq <= 0)
+			client->irq = gpio_to_irq(ts->irq_gpio);
+		if (client->irq > 0 && irq_get_trigger_type(client->irq))
+			ts->int_trigger_type = irq_get_trigger_type(client->irq);
+	} else {
+		client->irq = gpio_to_irq(ts->irq_gpio);
+	}
+	if (client->irq > 0) {
 		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
 		ts->irq_enabled = true;
 		ret = request_threaded_irq(client->irq, NULL, nvt_ts_work_func,
@@ -2670,7 +2678,23 @@ static int32_t __init nvt_driver_init(void)
 	int32_t ret = 0;
 
 	NVT_LOG("start\n");
-	nvt_detect_lcm_from_chosen();
+	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)) {
+		char lcm[128];
+
+		/* The J19 firmware must never be chosen by a Selene fallback. */
+		if (xiaomi_lcm_name(lcm, sizeof(lcm)))
+			return -ENODEV;
+		if (!strcmp(lcm, "nt36672A_fhdp_dsi_vdo_tianma_j19_lcm_drv"))
+			is_ft_lcm = 0;
+		else if (!strcmp(lcm, "nt36672A_fhdp_dsi_vdo_dijing_j19_lcm_drv"))
+			is_ft_lcm = 1;
+		else if (!strcmp(lcm, "nt36672D_fhdp_dsi_vdo_dijing_j19_lcm_drv"))
+			is_ft_lcm = 3;
+		else
+			return -ENODEV;
+	} else {
+		nvt_detect_lcm_from_chosen();
+	}
 
 	if (is_ft_lcm == 6) {
 		NVT_LOG("FocalTech panel detected (is_ft_lcm=%d), skipping NT36xxx SPI\n",
@@ -2678,7 +2702,8 @@ static int32_t __init nvt_driver_init(void)
 		return -ENODEV;
 	}
 
-	if (is_ft_lcm != 4 && is_ft_lcm != 5)
+	if (!IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) &&
+	    is_ft_lcm != 4 && is_ft_lcm != 5)
 		is_ft_lcm = 4;
 
 	ret = spi_register_driver(&nvt_spi_driver);

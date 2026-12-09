@@ -39,7 +39,11 @@
 
 #define KTD3137_MODE_FLASH		0x02
 /* Former vendor HBM level 2, now Selene's fixed full-scale current. */
+#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+#define KTD3137_MODE_ON			0xa9	/* J19 normal default, 21.8 mA */
+#else
 #define KTD3137_MODE_ON			0xe1	/* 27.4 mA full scale */
+#endif
 #define KTD3137_MODE_OFF		0x98
 #define KTD3137_RAMP_DOWN_SEQ		0x44	/* vendor sequence before disable */
 

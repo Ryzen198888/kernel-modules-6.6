@@ -4,10 +4,11 @@
 #
 
 config TOUCHSCREEN_NT36XXX_SPI_SELENE
-	tristate "Novatek NT36xxx SPI touchscreen driver (selene, 4.19 behaviour)"
+	tristate "Novatek NT36xxx SPI touchscreen driver (selene/lancelot)"
 	depends on SPI
 	select TOUCHSCREEN_TP_COMMON
 	help
 	  Say Y or M here for the Novatek NT36672C SPI touchscreen on the
-	  Redmi 10 (selene), ported from the 4.19 l24 driver. Uses the same
+	  Redmi 10 (selene) or J19 Novatek panels on Redmi 9 (lancelot),
+	  ported from the 4.19 l24 driver. Uses the same
 	  compatible as NT36672C_SPI: enable only one of the two.
