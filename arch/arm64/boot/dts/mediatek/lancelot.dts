@@ -18,6 +18,19 @@
 &{/} {
 	model = "Xiaomi Redmi 9 (Lancelot)";
 	compatible = "xiaomi,lancelot", "mediatek,MT6768";
+
+	xiaomi_touch {
+		compatible = "xiaomi-touch";
+		touch,name = "xiaomi-touch";
+		status = "okay";
+	};
+
+	blk_thermal {
+		compatible = "mediatek,blk_thermal_ntc";
+		io-channels = <&auxadc 4>;
+		io-channel-names = "blk_thermal-channel";
+		status = "okay";
+	};
 };
 
 &reserved_memory {
@@ -51,6 +64,16 @@
 };
 
 &odm {
+	board_id: board_id {
+		compatible = "xiaomi,lancelot";
+		io-channels = <&auxadc 3>;
+		io-channel-names = "board_id-channel";
+		hw_id-gpios = <&pio 158 0>;
+		board_id2-gpios = <&pio 5 0>;
+		board_id3-gpios = <&pio 6 0>;
+		status = "okay";
+	};
+
 	lancelot_battery: battery {
 		compatible = "simple-battery";
 		constant-charge-current-max-microamp = <1800000>;
