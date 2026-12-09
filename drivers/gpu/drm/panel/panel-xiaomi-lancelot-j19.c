@@ -17,8 +17,8 @@
 #include <drm/drm_panel.h>
 #include "../mediatek/mediatek_v2/mtk_panel_ext.h"
 #include "../../../oem/misc.h"
-#include "lm3697.h"
-#include "ktd3136.h"
+#include "../../../video/backlight/lm3697.h"
+#include "../../../video/backlight/ktd3136.h"
 
 #define REGFLAG_DELAY 0xfffc
 struct j19_cmd {
@@ -146,8 +146,8 @@ static const struct j19_cmd j19_3_sleep[] = {
 };
 
 #define J19_MODE(hfp, hsa, hbp, vfp, vsa, vbp) { \
-	.clock = DIV_ROUND_CLOSEST(60 * (1080 + hfp + hsa + hbp) * \
-				  (2340 + vfp + vsa + vbp), 1000), \
+	.clock = (60 * (1080 + hfp + hsa + hbp) * \
+		  (2340 + vfp + vsa + vbp) + 500) / 1000, \
 	.hdisplay = 1080, .hsync_start = 1080 + hfp, \
 	.hsync_end = 1080 + hfp + hsa, .htotal = 1080 + hfp + hsa + hbp, \
 	.vdisplay = 2340, .vsync_start = 2340 + vfp, \
