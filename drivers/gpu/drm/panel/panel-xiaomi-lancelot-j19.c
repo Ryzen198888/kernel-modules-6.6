@@ -237,8 +237,8 @@ static int j19_unprepare(struct drm_panel *panel)
 		return 0;
 	ctx->error = 0;
 	j19_commands(ctx, ctx->variant->sleep, ctx->variant->sleep_count);
-	ret = ctx->error;
 	j19_power_off(ctx);
+	ret = ctx->error;
 	ctx->prepared = false;
 	ctx->error = 0;
 	return ret;
@@ -254,22 +254,31 @@ static int j19_prepare(struct drm_panel *panel)
 	ctx->error = 0;
 	/* Original resume_power + resume sequence; LK supplied the first frame. */
 	j19_gpio(ctx, ctx->positive, 1);
+	if (ctx->error)
+		goto fail;
 	msleep(ctx->variant->focaltech ? 5 : 3);
 	j19_gpio(ctx, ctx->negative, 1);
+	if (ctx->error)
+		goto fail;
 	msleep(5);
 	j19_gpio(ctx, ctx->reset, 0);
+	if (ctx->error)
+		goto fail;
 	msleep(ctx->variant->focaltech ? 1 : 10);
 	j19_gpio(ctx, ctx->reset, 1);
+	if (ctx->error)
+		goto fail;
 	msleep(15);
 	j19_commands(ctx, ctx->variant->init, ctx->variant->init_count);
-	ret = ctx->error;
-	if (ret) {
-		j19_power_off(ctx);
-		ctx->error = 0;
-		return ret;
-	}
+	if (ctx->error)
+		goto fail;
 	ctx->prepared = true;
 	return 0;
+fail:
+	ret = ctx->error;
+	j19_power_off(ctx);
+	ctx->error = 0;
+	return ret;
 }
 
 static int j19_get_modes(struct drm_panel *panel, struct drm_connector *connector)
