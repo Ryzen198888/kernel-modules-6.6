@@ -2409,9 +2409,7 @@ static irqreturn_t msdc_irq(int irq, void *dev_id)
 		kfifo_in(&host->err_info_bag_ring, &host->err_bag, 1);
 		spin_unlock_irqrestore(&host->err_info_lock, flags);
 
-		dev_info(&pdev->dev, "MMC host %s registered, irq=%d\n",
-		 mmc_hostname(mmc), host->irq);
-	bitmap_zero(host->err_bag.err_bitmap, ERR_BIT_SIZE);
+		bitmap_zero(host->err_bag.err_bitmap, ERR_BIT_SIZE);
 		return IRQ_WAKE_THREAD;
 	}
 	return IRQ_HANDLED;
