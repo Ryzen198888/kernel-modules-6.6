@@ -24,7 +24,7 @@ static inline int xiaomi_lcm_name(char *name, size_t capacity)
 	if (tag && size > 20) {
 		value = tag + 20;
 		length = strnlen(value, size - 20);
-		if (length == size - 20)
+		if (length == (size_t)(size - 20))
 			value = NULL;
 	}
 	if (!value || !length) {
