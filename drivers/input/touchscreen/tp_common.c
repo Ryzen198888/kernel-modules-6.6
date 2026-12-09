@@ -14,6 +14,9 @@ bool capacitive_keys_enabled;
 EXPORT_SYMBOL_GPL(capacitive_keys_enabled);
 struct kobject *touchpanel_kobj;
 EXPORT_SYMBOL_GPL(touchpanel_kobj);
+/* Set by the NT36xxx driver once it bound; read by the FocalTech driver. */
+int is_nvt;
+EXPORT_SYMBOL_GPL(is_nvt);
 
 #define TS_ENABLE_FOPS(type)                                                   \
 	int tp_common_set_##type##_ops(struct tp_common_ops *ops)              \
