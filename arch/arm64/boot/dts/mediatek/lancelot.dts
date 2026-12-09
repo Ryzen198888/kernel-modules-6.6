@@ -58,6 +58,11 @@
 	vsram_gpu-supply = <&mt_pmic_vsram_gpu_ldo_reg>;
 };
 
+&utos {
+	/* Lancelot 4.19 enables Microtrust400 without this newer probe gate. */
+	microtrust,real-drv = <1>;
+};
+
 &mgm {
 	/* The selected r56p0 implementation has no memory-group-manager device. */
 	status = "disabled";
