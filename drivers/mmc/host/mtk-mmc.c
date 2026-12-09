@@ -13,6 +13,8 @@
 #include <linux/irq.h>
 #include <linux/of_address.h>
 #include <linux/of_device.h>
+#include <linux/of_platform.h>
+#include <linux/workqueue.h>
 #include <linux/of_irq.h>
 #include <linux/of_gpio.h>
 #include <linux/pinctrl/consumer.h>
@@ -2407,7 +2409,9 @@ static irqreturn_t msdc_irq(int irq, void *dev_id)
 		kfifo_in(&host->err_info_bag_ring, &host->err_bag, 1);
 		spin_unlock_irqrestore(&host->err_info_lock, flags);
 
-		bitmap_zero(host->err_bag.err_bitmap, ERR_BIT_SIZE);
+		dev_info(&pdev->dev, "MMC host %s registered, irq=%d\n",
+		 mmc_hostname(mmc), host->irq);
+	bitmap_zero(host->err_bag.err_bitmap, ERR_BIT_SIZE);
 		return IRQ_WAKE_THREAD;
 	}
 	return IRQ_HANDLED;
@@ -4489,7 +4493,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
 
 	host->irq = platform_get_irq(pdev, 0);
 	if (host->irq < 0) {
-		ret = -EINVAL;
+		ret = host->irq;
 		goto host_free;
 	}
 
@@ -4702,6 +4706,8 @@ skip_hwcq:
 
 	if (ret)
 		goto end;
+	dev_info(&pdev->dev, "MMC host %s registered, irq=%d\n",
+		 mmc_hostname(mmc), host->irq);
 	bitmap_zero(host->err_bag.err_bitmap, ERR_BIT_SIZE);
 	INIT_KFIFO(host->err_info_bag_ring);
 
@@ -4732,9 +4738,10 @@ release_mem:
 			MAX_BD_NUM * sizeof(struct mt_bdma_desc),
 			host->dma.bd, host->dma.bd_addr);
 host_free:
+	dev_err_probe(&pdev->dev, ret, "MMC probe failed\n");
 	if (!IS_ERR_OR_NULL(host->pinctrl))
 		devm_pinctrl_put(host->pinctrl);
-	if (host->dev_comp->infra_check.enable &&
+	if (host->dev_comp && host->dev_comp->infra_check.enable &&
 		host->infra_ack_vaddr != NULL)
 		iounmap(host->infra_ack_vaddr);
 	mmc_free_host(mmc);
@@ -4765,7 +4772,7 @@ static int msdc_drv_remove(struct platform_device *pdev)
 			host->dma.gpd, host->dma.gpd_addr);
 	dma_free_coherent(&pdev->dev, MAX_BD_NUM * sizeof(struct mt_bdma_desc),
 			host->dma.bd, host->dma.bd_addr);
-	if (host->dev_comp->infra_check.enable &&
+	if (host->dev_comp && host->dev_comp->infra_check.enable &&
 		host->infra_ack_vaddr != NULL)
 		iounmap(host->infra_ack_vaddr);
 
@@ -5125,6 +5132,60 @@ static struct platform_driver mt_msdc_driver = {
 	},
 };
 
-module_platform_driver(mt_msdc_driver);
+/* Bounded first-boot diagnostics: no register access or probe forcing. */
+static void msdc_log_binding(struct device_node *np)
+{
+	struct platform_device *pdev = of_find_device_by_node(np);
+
+	if (!pdev) {
+		pr_info("msdc-diag: %pOF available=%d platform-device=absent\n",
+			np, of_device_is_available(np));
+		return;
+	}
+	device_lock(&pdev->dev);
+	dev_info(&pdev->dev, "msdc-diag: %pOF driver=%s\n", np,
+		 pdev->dev.driver ? pdev->dev.driver->name : "unbound");
+	device_unlock(&pdev->dev);
+	put_device(&pdev->dev);
+}
+
+static void msdc_binding_diagnostic(struct work_struct *work)
+{
+	struct device_node *np, *supply, *parent;
+
+	for_each_matching_node(np, msdc_of_ids) {
+		if (!of_device_is_available(np))
+			continue;
+		msdc_log_binding(np);
+		supply = of_parse_phandle(np, "dvfsrc-vcore-supply", 0);
+		if (supply) {
+			parent = of_get_parent(supply);
+			if (parent) {
+				msdc_log_binding(parent);
+				of_node_put(parent);
+			}
+			of_node_put(supply);
+		}
+	}
+}
+static DECLARE_DELAYED_WORK(msdc_binding_work, msdc_binding_diagnostic);
+
+static int __init msdc_driver_init(void)
+{
+	int ret = platform_driver_register(&mt_msdc_driver);
+
+	pr_info("msdc-diag: platform_driver_register returned %d\n", ret);
+	if (!ret)
+		schedule_delayed_work(&msdc_binding_work, msecs_to_jiffies(2000));
+	return ret;
+}
+module_init(msdc_driver_init);
+
+static void __exit msdc_driver_exit(void)
+{
+	cancel_delayed_work_sync(&msdc_binding_work);
+	platform_driver_unregister(&mt_msdc_driver);
+}
+module_exit(msdc_driver_exit);
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("MediaTek SD/MMC Card Driver");
