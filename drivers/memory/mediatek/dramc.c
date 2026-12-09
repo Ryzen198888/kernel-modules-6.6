@@ -205,6 +205,141 @@ static DRIVER_ATTR_RO(dram_data_rate);
 static DRIVER_ATTR_RO(binning_test);
 static DRIVER_ATTR_RO(dram_type);
 
+/* DRAM info the LK fills in to the dramc node */
+static int dramc_dt_info_init(struct platform_device *pdev,
+	struct dramc_dev_t *dramc_dev_ptr)
+{
+	struct device_node *dramc_node = pdev->dev.of_node;
+	unsigned int size;
+	int ret;
+
+	ret = of_property_read_u32(dramc_node,
+		"ch_cnt", &(dramc_dev_ptr->ch_cnt));
+	if (ret) {
+		pr_info("%s: get ch_cnt fail\n", __func__);
+		return -EINVAL;
+	}
+
+	ret = of_property_read_u32(dramc_node,
+		"rk_cnt", &(dramc_dev_ptr->rk_cnt));
+	if (ret) {
+		pr_info("%s: get rk_cnt fail\n", __func__);
+		return -EINVAL;
+	}
+
+	ret = of_property_read_u32(dramc_node,
+		"mr_cnt", &(dramc_dev_ptr->mr_cnt));
+	if (ret) {
+		pr_info("%s: get mr_cnt fail\n", __func__);
+		return -EINVAL;
+	}
+
+	size = sizeof(unsigned int) * dramc_dev_ptr->rk_cnt;
+	dramc_dev_ptr->rk_size = devm_kmalloc(&pdev->dev, size, GFP_KERNEL);
+	if (!(dramc_dev_ptr->rk_size))
+		return -ENOMEM;
+	ret = of_property_read_u32_array(dramc_node,
+		"rk_size", dramc_dev_ptr->rk_size, dramc_dev_ptr->rk_cnt);
+	if (ret) {
+		pr_info("%s: get rk_size fail\n", __func__);
+		return -EINVAL;
+	}
+
+	size = sizeof(struct mr_info_t) * dramc_dev_ptr->mr_cnt;
+	dramc_dev_ptr->mr_info_ptr = devm_kmalloc(&pdev->dev,
+		size, GFP_KERNEL);
+	if (!(dramc_dev_ptr->mr_info_ptr))
+		return -ENOMEM;
+	ret = of_property_read_u32_array(dramc_node, "mr",
+		(unsigned int *)dramc_dev_ptr->mr_info_ptr, size >> 2);
+	if (ret) {
+		pr_info("%s: get mr_info fail\n", __func__);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+/*
+ * LKs older than this driver (selene's, for one) leave the dramc node alone.
+ * They publish the DRAM info only as the legacy emi_info,* properties of the
+ * "mediatek,emi" node, which is what the 4.19 emi_ctrl driver read:
+ *   emi_info,dram_type  bits [3:0] type (1 LPDDR3, 2 LPDDR4, 3 LPDDR4X),
+ *                       bits [31:24] MR5, the vendor ID
+ *   emi_info,ch_num, emi_info,rk_num
+ *   emi_info,rank_size  per rank, in 128 MB units (kept as is in rk_size,
+ *                       which nothing reads back)
+ * What is fixed for the SoC and the board (support_ch_cnt, freq_cnt,
+ * freq_step) still comes from the dramc node itself.
+ */
+static int dramc_legacy_info_init(struct platform_device *pdev,
+	struct dramc_dev_t *dramc_dev_ptr)
+{
+	static const unsigned int legacy_type[] = {
+		[1] = TYPE_LPDDR3,
+		[2] = TYPE_LPDDR4,
+		[3] = TYPE_LPDDR4X,
+	};
+	struct device_node *emi_node;
+	unsigned int emi_type;
+	int ret;
+
+	emi_node = of_find_compatible_node(NULL, NULL, "mediatek,emi");
+	if (!emi_node) {
+		pr_info("%s: get dram_type fail\n", __func__);
+		return -EINVAL;
+	}
+
+	ret = of_property_read_u32(emi_node, "emi_info,dram_type", &emi_type);
+	if (ret || (emi_type & 0xF) >= ARRAY_SIZE(legacy_type) ||
+		!legacy_type[emi_type & 0xF]) {
+		pr_info("%s: get dram_type fail\n", __func__);
+		ret = -EINVAL;
+		goto out;
+	}
+	dramc_dev_ptr->dram_type = legacy_type[emi_type & 0xF];
+
+	ret = of_property_read_u32(emi_node,
+		"emi_info,ch_num", &(dramc_dev_ptr->ch_cnt));
+	if (!ret)
+		ret = of_property_read_u32(emi_node,
+			"emi_info,rk_num", &(dramc_dev_ptr->rk_cnt));
+	if (ret || !dramc_dev_ptr->rk_cnt) {
+		pr_info("%s: get ch_cnt/rk_cnt fail\n", __func__);
+		ret = -EINVAL;
+		goto out;
+	}
+
+	dramc_dev_ptr->rk_size = devm_kcalloc(&pdev->dev,
+		dramc_dev_ptr->rk_cnt, sizeof(unsigned int), GFP_KERNEL);
+	if (!(dramc_dev_ptr->rk_size)) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	ret = of_property_read_u32_array(emi_node, "emi_info,rank_size",
+		dramc_dev_ptr->rk_size, dramc_dev_ptr->rk_cnt);
+	if (ret) {
+		pr_info("%s: get rk_size fail\n", __func__);
+		ret = -EINVAL;
+		goto out;
+	}
+
+	dramc_dev_ptr->mr_cnt = 1;
+	dramc_dev_ptr->mr_info_ptr = devm_kmalloc(&pdev->dev,
+		sizeof(struct mr_info_t), GFP_KERNEL);
+	if (!(dramc_dev_ptr->mr_info_ptr)) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	dramc_dev_ptr->mr_info_ptr[0].mr_index = 5;
+	dramc_dev_ptr->mr_info_ptr[0].mr_value = (emi_type >> 24) & 0xFF;
+
+	pr_info("%s: using the legacy emi_info from the LK\n", __func__);
+out:
+	of_node_put(emi_node);
+	return ret;
+}
+
 static int dramc_probe(struct platform_device *pdev)
 {
 	struct device_node *dramc_node = pdev->dev.of_node;
@@ -226,36 +361,17 @@ static int dramc_probe(struct platform_device *pdev)
 
 	ret = of_property_read_u32(dramc_node,
 		"dram_type", &(dramc_dev_ptr->dram_type));
-	if (ret) {
-		pr_info("%s: get dram_type fail\n", __func__);
-		return -EINVAL;
-	}
+	if (!ret)
+		ret = dramc_dt_info_init(pdev, dramc_dev_ptr);
+	else
+		ret = dramc_legacy_info_init(pdev, dramc_dev_ptr);
+	if (ret)
+		return ret;
 
 	ret = of_property_read_u32(dramc_node,
 		"support_ch_cnt", &(dramc_dev_ptr->support_ch_cnt));
 	if (ret) {
 		pr_info("%s: get support_ch_cnt fail\n", __func__);
-		return -EINVAL;
-	}
-
-	ret = of_property_read_u32(dramc_node,
-		"ch_cnt", &(dramc_dev_ptr->ch_cnt));
-	if (ret) {
-		pr_info("%s: get ch_cnt fail\n", __func__);
-		return -EINVAL;
-	}
-
-	ret = of_property_read_u32(dramc_node,
-		"rk_cnt", &(dramc_dev_ptr->rk_cnt));
-	if (ret) {
-		pr_info("%s: get rk_cnt fail\n", __func__);
-		return -EINVAL;
-	}
-
-	ret = of_property_read_u32(dramc_node,
-		"mr_cnt", &(dramc_dev_ptr->mr_cnt));
-	if (ret) {
-		pr_info("%s: get mr_cnt fail\n", __func__);
 		return -EINVAL;
 	}
 
@@ -314,28 +430,6 @@ static int dramc_probe(struct platform_device *pdev)
 		pr_info("regulator_enable vdram2 success: %d\n", retval);
 	}
 
-	size = sizeof(unsigned int) * dramc_dev_ptr->rk_cnt;
-	dramc_dev_ptr->rk_size = devm_kmalloc(&pdev->dev, size, GFP_KERNEL);
-	if (!(dramc_dev_ptr->rk_size))
-		return -ENOMEM;
-	ret = of_property_read_u32_array(dramc_node,
-		"rk_size", dramc_dev_ptr->rk_size, dramc_dev_ptr->rk_cnt);
-	if (ret) {
-		pr_info("%s: get rk_size fail\n", __func__);
-		return -EINVAL;
-	}
-
-	size = sizeof(struct mr_info_t) * dramc_dev_ptr->mr_cnt;
-	dramc_dev_ptr->mr_info_ptr = devm_kmalloc(&pdev->dev,
-		size, GFP_KERNEL);
-	if (!(dramc_dev_ptr->mr_info_ptr))
-		return -ENOMEM;
-	ret = of_property_read_u32_array(dramc_node, "mr",
-		(unsigned int *)dramc_dev_ptr->mr_info_ptr, size >> 2);
-	if (ret) {
-		pr_info("%s: get mr_info fail\n", __func__);
-		return -EINVAL;
-	}
 	for (i = 0; i < dramc_dev_ptr->mr_cnt; i++)
 		pr_info("%s: mr%d(%x)\n", __func__,
 			dramc_dev_ptr->mr_info_ptr[i].mr_index,
