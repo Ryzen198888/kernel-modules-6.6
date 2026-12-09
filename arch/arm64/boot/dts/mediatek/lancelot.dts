@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2019 MediaTek Inc.
+ * Copyright (c) 2021 Xiaomi Corporation
+ * Redmi 9 (Lancelot/J19) board overlay for the MT6768 6.6 implementation.
+ * Wiring and battery limits from the retained Lancelot 4.19 tree. Keep the
+ * platform's modern storage, PMIC, IOMMU, PHY and clock bindings intact.
+ */
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/pinctrl/mt6768-pinfunc.h>
+#include <dt-bindings/pinctrl/mt65xx.h>
+#include <dt-bindings/iio/mt635x-auxadc.h>
+
+&{/} {
+	model = "Xiaomi Redmi 9 (Lancelot)";
+	compatible = "xiaomi,lancelot", "mediatek,MT6768";
+};
+
+&reserved_memory {
+	reserve-memory-scp_share {
+		compatible = "mediatek,reserve-memory-scp_share";
+		no-map;
+		size = <0 0x00d00000>;
+		alignment = <0 0x1000000>;
+		alloc-ranges = <0 0x40000000 0 0x50000000>;
+	};
+};
+
+/* The loader supplies the actual panel/DRAM/secure-memory ATAG values. */
+&mtk_leds {
+	compatible = "mediatek,disp-leds";
+	backlight {
+		led_mode = <4>;
+		max-brightness = <2047>;
+		max-hw-brightness = <2047>;
+	};
+};
+
+&gpufreq {
+	vgpu-supply = <&mt_pmic_vgpu_buck_reg>;
+	vsram_gpu-supply = <&mt_pmic_vsram_gpu_ldo_reg>;
+};
+
+&mgm {
+	/* The selected r56p0 implementation has no memory-group-manager device. */
+	status = "disabled";
+};
+
+&odm {
+	lancelot_battery: battery {
+		compatible = "simple-battery";
+		constant-charge-current-max-microamp = <1800000>;
+		constant-charge-voltage-max-microvolt = <4396000>;
+		precharge-current-microamp = <200000>;
+		charge-term-current-microamp = <230000>;
+	};
+};
+
+&mt6370 {
+	/* Lancelot uses the external SMB1351/Type-C implementation below. */
+	status = "disabled";
+};
+
+&flashlights_mt6370 {
+	status = "disabled";
+};
+
+&i2c0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+};
+
+&i2c7 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	clock-frequency = <400000>;
+};
+
+&i2c0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	lm3697@36 {
+		compatible = "ti,lm3697";
+		reg = <0x36>;
+		status = "okay";
+		enable-gpios = <&pio 160 0>;
+
+		backlight {
+			compatible = "ti,lm3697-backlight";
+
+			lcd {
+				led-sources = <0 1 2>;
+				ramp-up-msec = <200>;
+				ramp-down-msec = <200>;
+				pwm-period = <0>;
+				default-brightness-level = <255>;
+			};
+		};
+
+		fault-monitor {
+			compatible = "ti,lm3697-fault-monitor";
+		};
+	};
+
+	ktd@37 {
+		compatible = "ktd,ktd3137";
+		reg = <0x37>;
+		status = "okay";
+		/* ktd,pwm-mode; */
+		ktd,using-lsb = <1>;
+		ktd,pwm-frequency = <100>;
+		ktd,bl-fscal-led = <0x98>; /* default 20.2mA */
+		ktd,turn-on-ramp = <0>;
+		ktd,turn-off-ramp = <0>;
+		ktd,pwm-trans-dim = <0>;
+		ktd,i2c-trans-dim = <0>;
+		ktd,bl-channel = <2>;
+		ktd,ovp-level = <32>; /* default 32V */
+		ktd,switching-frequency = <1000>; /* default 1000kHz */
+		ktd,inductor-current = <2600>; /* default 2600mA */
+		ktd,linear_ramp = <1>;
+		ktd,linear_backlight = <1>;
+	};
+
+	lcd_bias@3e {
+		compatible = "mediatek,lcd_bias";
+		reg = <0x3e>;
+		status = "okay";
+	};
+};
+
+&i2c7 {
+	fusb303@21 {
+		status = "okay";
+		compatible = "on,fusb303";
+		reg = <0x21>;
+		interrupt-parent = <&pio>;
+		interrupts = <41 IRQ_TYPE_EDGE_FALLING 41 0>;
+		fusb303,int-gpio = <&pio 41 0>;
+		fusb303,init-mode = <20>;			/* trysnk, DRP */
+		fusb303,host-current = <2>;			/* 180uA host current */
+		fusb303,drp-toggle-time =  <1>;			/* 70ms */
+		fusb303,drp-duty-time = <0>;			/* 60 duty time */
+		fusb303,autosink-threshold = <1>;		/* 3P1V */
+		fusb303,cc-debounce-time = <3>;			/* 150ms */
+	};
+};
+
+&i2c7 {
+	lancelot_charger: smb1351-charger@55 {
+		compatible = "qcom,smb1351-charger";
+		reg = <0x55>;
+		interrupt-parent = <&pio>;
+		interrupts = <20 IRQ_TYPE_EDGE_FALLING 20 0>;
+		monitored-battery = <&lancelot_battery>;
+		/* Legacy USB input limit before charger-type negotiation. */
+		input-current-limit-microamp = <500000>;
+
+		lancelot_vbus: usb-vbus {
+			regulator-name = "usb-otg-vbus";
+			regulator-min-microvolt = <5000000>;
+			regulator-max-microvolt = <5000000>;
+		};
+	};
+};
+
+&mtk_gauge {
+	charger = <&lancelot_charger>;
+};
+
+&battery_manager {
+	charger = <&lancelot_charger>;
+};
+
+&mtk_ctd {
+	bc12-psy-port0 = <&lancelot_charger>;
+};
+
+&extcon_usb {
+	charger = <&lancelot_charger>;
+	vbus-supply = <&lancelot_vbus>;
+};
+
+&lk_charger  {
+	/* charging current */
+	ac_charger_current = <1000000>;
+	non_std_ac_charger_current = <1000000>;
+
+	/* battery temperature protection */
+	temp_t4_threshold = <55>;
+	temp_t3_threshold = <45>;
+	temp_t1_threshold = <0>;
+};
+
+&charger {
+	algorithm_name = "Basic";
+	charger = <&lancelot_charger>;
+
+	set_cap_delay = <10>;
+	enable_sw_jeita;
+	battery_cv = <4460000>;
+	usb_charger_current_suspend = <0>;
+	usb_charger_current_unconfigured = <70000>;
+	usb_charger_current_configured = <500000>;
+	usb_charger_current = <500000>;
+	ac_charger_current = <2050000>;
+	ac_charger_input_current = <2050000>;
+	non_std_ac_charger_current = <1000000>;
+	charging_host_charger_current = <1500000>;
+	apple_1_0a_charger_current = <650000>;
+	apple_2_1a_charger_current = <800000>;
+	ta_ac_charger_current = <2050000>;
+	hvdcp_charger_current = <3000000>;
+
+	pd_vbus_upper_bound = <9000000>;
+
+
+	/* sw jeita */
+	jeita_temp_above_t4_cv = <4100000>;
+	jeita_temp_t3_to_t4_cv = <4100000>;
+	jeita_temp_t2_to_t3_cv = <4460000>;
+	jeita_temp_t1_to_t2_cv = <4460000>;
+	jeita_temp_t0_to_t1_cv = <4460000>;
+	jeita_temp_below_t0_cv = <4460000>;
+
+
+	jeita_temp_t3_to_t4_cc = <2400000>;
+	jeita_temp_t2_to_t3_cc = <3000000>;
+	jeita_temp_t1_to_t2_cc = <2400000>;
+	jeita_temp_t0_to_t1_cc = <1000000>;
+
+	temp_t4_thres = <55>;
+	temp_t4_thres_minus_x_degree = <53>;
+	temp_t3_thres = <45>;
+	temp_t3_thres_minus_x_degree = <43>;
+	temp_t2_thres = <15>;
+	temp_t2_thres_plus_x_degree = <13>;
+	temp_t1_thres = <5>;
+	temp_t1_thres_plus_x_degree = <4>;
+	temp_t0_thres = <0>;
+	temp_t0_thres_plus_x_degree = <0>;
+	temp_neg_10_thres = <0>;
+
+	/* battery temperature protection */
+	enable_min_charge_temp;
+	min_charge_temp = <0>;
+	min_charge_temp_plus_x_degree = <2>;
+	max_charge_temp = <55>;
+	max_charge_temp_minus_x_degree = <53>;
+
+	qcom,thermal-mitigation-dcp
+		= <1800000 1800000 1800000 1800000 1800000 1800000 1800000
+		1800000 1800000 1800000 1800000 1800000 1600000 1400000
+		1200000 1000000>;
+	qcom,thermal-mitigation-qc3
+		= <2700000 2570000 2400000 2270000 2120000 1965000 1820000
+		1650000 1500000 1375000 1225000 1100000 975000 825000
+		675000 475000>;
+	qcom,thermal-mitigation-qc2
+		= <1625000 1625000 1625000 1625000 1625000 1525000 1425000
+		1325000 1225000 1125000 1025500 925000 825000 725000
+		625000 525000>;
+	qcom,thermal-mitigation-pd-base
+		= <3000000 2800000 2600000 2400000 2200000 2000000 1800000
+		1600000 1600000 1400000 1200000 1100000 1000000 900000
+		752500 525000>;
+};
+
+&dsi0 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	panel@0 {
+		compatible = "xiaomi,lancelot-j19-panel";
+		reg = <0>;
+		reset-gpios = <&pio 45 0>;
+		/* Lancelot LCM source: ENP169, ENN165 (not Selene array order). */
+		bias-gpios = <&pio 169 0>, <&pio 165 0>;
+		port {
+			lancelot_panel_in: endpoint {
+				remote-endpoint = <&lancelot_dsi_out>;
+			};
+		};
+	};
+
+	ports {
+		port {
+			lancelot_dsi_out: endpoint {
+				remote-endpoint = <&lancelot_panel_in>;
+			};
+		};
+	};
+};
+
+&dispsys_config {
+	pinctrl-names = "lcm_rst_out1_gpio", "lcm_rst_out0_gpio", "mode_te_te";
+	pinctrl-0 = <&mtkfb_pins_lcm_rst_out1_gpio>;
+	pinctrl-1 = <&mtkfb_pins_lcm_rst_out0_gpio>;
+	pinctrl-2 = <&mtkfb_pins_lcm_dsi_te>;
+};
+
+&pio {
+	kpd_pins_default: kpdgpiodefault {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO93__FUNC_KPCOL0>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+			input-enable;
+			input-schmitt-enable;
+		};
+	};
+};
+
+&pio {
+	consys_pins_default: consys_default {
+	};
+	gpslna_pins_init: gpslna@0 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO94__FUNC_GPIO94>;
+			slew-rate = <0>;
+			bias-disable;
+			output-low;
+		};
+	};
+	gpslna_pins_oh: gpslna@1 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO94__FUNC_GPIO94>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+	gpslna_pins_ol: gpslna@2 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO94__FUNC_GPIO94>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+};
+
+&pio {
+	mtkfb_pins_lcm_rst_out1_gpio: lcm_rst_out1_gpio {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO45__FUNC_GPIO45>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	mtkfb_pins_lcm_rst_out0_gpio: lcm_rst_out0_gpio {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO45__FUNC_GPIO45>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	mtkfb_pins_lcm_dsi_te: lcm_dsi_te {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO44__FUNC_DSI_TE>;
+		};
+	};
+};
+
+&consys {
+	pinctrl-names = "default", "gps_lna_state_init",
+		"gps_lna_state_oh", "gps_lna_state_ol";
+	pinctrl-0 = <&consys_pins_default>;
+	pinctrl-1 = <&gpslna_pins_init>;
+	pinctrl-2 = <&gpslna_pins_oh>;
+	pinctrl-3 = <&gpslna_pins_ol>;
+	status = "okay";
+};
+
+&keypad {
+	pinctrl-names = "default";
+	pinctrl-0 = <&kpd_pins_default>;
+};
+
+&main_pmic {
+	interrupt-parent = <&pio>;
+	interrupts = <144 IRQ_TYPE_LEVEL_HIGH 180 0>;
+	status = "okay";
+};
+
+&dsi_te {
+	interrupt-parent = <&pio>;
+	interrupts = <44 IRQ_TYPE_EDGE_RISING 44 1>;
+	status = "okay";
+};
+
+#include "mediatek/lancelot/touch.dtsi"
+#include "mediatek/lancelot/sysirq.dtsi"
+#include "mediatek/lancelot/battery.dtsi"

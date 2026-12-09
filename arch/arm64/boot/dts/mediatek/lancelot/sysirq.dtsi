@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Lancelot's retained 4.19 MT6768 tree routes these essential platform IRQs
+ * through sysirq. Each tuple below is matched by register unit address and
+ * interrupt cells against that tree, not inferred from Selene board wiring.
+ * GPIO EINT trigger settings remain board-specific in lancelot.dts.
+ */
+
+&{/ap_dma@11000000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 102 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/consys@18002000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 284 IRQ_TYPE_LEVEL_LOW>,
+		     <GIC_SPI 78 IRQ_TYPE_LEVEL_LOW>,
+		     <GIC_SPI 287 IRQ_TYPE_EDGE_RISING>;
+};
+
+&{/gce@10238000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 170 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/gce_mbox@10238000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 170 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/i2c@11004000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 110 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/i2c@11005000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 111 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/i2c@11007000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 105 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/i2c@11008000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 106 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/i2c@11009000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 107 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/i2c@1100d000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 148 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/i2c@1100f000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 108 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/i2c@11011000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 109 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/i2c@11016000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 147 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/kp@10010000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 73 IRQ_TYPE_EDGE_FALLING>;
+};
+
+&{/m4u@10205000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 174 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/mali@13040000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 274 IRQ_TYPE_LEVEL_LOW>,
+		     <GIC_SPI 275 IRQ_TYPE_LEVEL_LOW>,
+		     <GIC_SPI 276 IRQ_TYPE_LEVEL_LOW>,
+		     <GIC_SPI 277 IRQ_TYPE_LEVEL_LOW>,
+		     <GIC_SPI 278 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/mmc@11230000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 100 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/mmc@11240000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 101 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/pwm@11006000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 98 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/serial@11002000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 112 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/serial@11003000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 113 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/sleep@10006000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 195 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_aal0@14011000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 235 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_ccorr0@14010000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 234 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_color0@1400f000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 233 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_dither0@14013000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 237 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_gamma0@14012000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 236 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_mutex0@14001000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 223 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_ovl0@1400b000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 230 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_ovl0_2l@1400c000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 242 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_rdma0@1400d000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 231 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_rsz0@14015000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 293 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/disp_wdma0@1400e000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 232 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/soc/dsi@14014000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 238 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/spi0@1100a000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 138 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/sys_cirq@10204000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 295 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/thermal_ctrl@1100b000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 99 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/usb0@11200000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 97 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/wifi@18000000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 285 IRQ_TYPE_LEVEL_LOW>;
+};
