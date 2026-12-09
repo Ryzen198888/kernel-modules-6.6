@@ -72,7 +72,12 @@ static struct mmc_host *mtk_mmc_host[] = {NULL};
 
 /* #define __RPMB_MTK_DEBUG_MSG */
 /* #define __RPMB_MTK_DEBUG_HMAC_VERIFY */
+#if IS_ENABLED(CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK)
+/* Only the UFS requests below use the userspace netlink proxy.
+ * eMMC, including Microtrust whole-frame requests, uses the MMC host directly.
+ */
 #define __RPMB_KERNEL_NL_SUPPORT
+#endif
 #define __RPMB_IOCTL_SUPPORT
 
 /* TEE usage */
@@ -85,6 +90,13 @@ static struct mc_uuid_t rpmb_gp_uuid = RPMB_GP_UUID;
 static struct mc_session_handle rpmb_gp_session = {0};
 static u32 rpmb_gp_devid = MC_DEVICE_ID_DEFAULT;
 static struct dciMessage_t *rpmb_gp_dci;
+#endif
+
+/* Keep the UFS proxy wire limit independent of optional Trustonic headers.
+ * This does not enable Trustonic's batching policy for the eMMC ioctl path.
+ */
+#if defined(__RPMB_KERNEL_NL_SUPPORT) && !defined(MAX_RPMB_REQUEST_SIZE)
+#define MAX_RPMB_REQUEST_SIZE (512U * 16U)
 #endif
 
 /* For nl socket */
@@ -1857,6 +1869,7 @@ free:
 	return ret;
 }
 
+#if IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT)
 static int rpmb_gp_execute_emmc(u32 cmdId)
 {
 	int ret;
@@ -1939,6 +1952,8 @@ static int rpmb_gp_execute_emmc(u32 cmdId)
 
 	return 0;
 }
+
+#endif /* CONFIG_TRUSTONIC_TEE_SUPPORT */
 
 int rpmb_req_get_wc_emmc(struct mmc_card *card, u8 *key, u32 *wc)
 {
@@ -2193,7 +2208,7 @@ int rpmb_req_ioctl_write_data_emmc(struct mmc_card *card,
 
 	for (iCnt = 0; iCnt < total_blkcnt; iCnt++) {
 
-		ret = rpmb_req_get_wc_emmc(card, param->key, &wc);
+		ret = rpmb_req_get_wc_emmc(card, param->keybytes, &wc);
 		if (ret)
 			break;
 
@@ -2221,9 +2236,9 @@ int rpmb_req_ioctl_write_data_emmc(struct mmc_card *card,
 			tran_size = left_size;
 
 		memcpy(rpmb_frame->data,
-			param->data + iCnt * RPMB_SZ_DATA, tran_size);
+			param->databytes + iCnt * RPMB_SZ_DATA, tran_size);
 
-		hmac_sha256(param->key, 32, rpmb_frame->data, 284,
+		hmac_sha256(param->keybytes, 32, rpmb_frame->data, 284,
 			rpmb_frame->mac);
 
 		ret = emmc_rpmb_req_handle(card, &rpmb_req);
@@ -2236,7 +2251,7 @@ int rpmb_req_ioctl_write_data_emmc(struct mmc_card *card,
 		/*
 		 * Authenticate response write data frame.
 		 */
-		hmac_sha256(param->key, 32, rpmb_frame->data, 284, hmac);
+		hmac_sha256(param->keybytes, 32, rpmb_frame->data, 284, hmac);
 
 		if (memcmp(hmac, rpmb_frame->mac, RPMB_SZ_MAC) != 0) {
 			MSG(ERR, "%s, hmac compare error!!!\n", __func__);
@@ -2465,7 +2480,7 @@ int rpmb_req_ioctl_read_data_emmc(struct mmc_card *card,
 		/*
 		 * Authenticate response read data frame.
 		 */
-		hmac_sha256(param->key, 32, rpmb_frame->data, 284, hmac);
+		hmac_sha256(param->keybytes, 32, rpmb_frame->data, 284, hmac);
 
 		if (memcmp(hmac, rpmb_frame->mac, RPMB_SZ_MAC) != 0) {
 			MSG(ERR, "%s, hmac compare error!!!\n", __func__);
@@ -2491,7 +2506,7 @@ int rpmb_req_ioctl_read_data_emmc(struct mmc_card *card,
 		else
 			tran_size = left_size;
 
-		memcpy(param->data + RPMB_SZ_DATA * iCnt,
+		memcpy(param->databytes + RPMB_SZ_DATA * iCnt,
 			rpmb_frame->data, tran_size);
 
 		left_size -= tran_size;
@@ -3347,6 +3362,15 @@ static int __init rpmb_init(void)
 	}
 #endif
 
+#ifdef __RPMB_KERNEL_NL_SUPPORT
+	init_waitqueue_head(&wait_rpmb);
+	mutex_init(&rpmb_lock);
+
+	if (rpmb_create_netlink()) {
+		MSG(ERR, "%s, init netlink failed!\n", __func__);
+	}
+#endif
+
 #if IS_ENABLED(CONFIG_TRUSTONIC_TEE_SUPPORT)
 	mobicore_node = of_find_compatible_node(NULL, NULL,
 					     "trustonic,mobicore");
@@ -3367,14 +3391,6 @@ static int __init rpmb_init(void)
 	if (IS_ERR(open_th))
 		MSG(ERR, "%s, init kthread_run failed!\n", __func__);
 
-#ifdef __RPMB_KERNEL_NL_SUPPORT
-	init_waitqueue_head(&wait_rpmb);
-	mutex_init(&rpmb_lock);
-
-	if (rpmb_create_netlink()) {
-		MSG(ERR, "%s, init netlink failed!\n", __func__);
-	}
-#endif
 
 fake_out:
 #endif
