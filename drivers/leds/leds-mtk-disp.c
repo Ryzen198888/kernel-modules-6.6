@@ -79,6 +79,16 @@ static int led_disp_probe(struct platform_device *pdev)
 
 	pr_info("probe begain +++");
 
+	/*
+	 * The connector id and the first brightness write need the DRM
+	 * device. A negative id means DRM has not bound yet: retry later
+	 * instead of registering a backlight that cannot reach the panel.
+	 */
+	if (mtk_drm_get_conn_obj_id_from_idx(0, 0) < 0) {
+		pr_info("drm device not ready, defer\n");
+		return -EPROBE_DEFER;
+	}
+
 	count = device_get_child_node_count(&pdev->dev);
 
 	if (!count) {
