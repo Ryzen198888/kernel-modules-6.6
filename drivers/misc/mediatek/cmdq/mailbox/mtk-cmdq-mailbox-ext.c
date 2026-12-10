@@ -77,7 +77,11 @@ static void lc7_diag_stage(const char *stage)
 static void lc7_diag_sample(struct work_struct *work)
 {
 	unsigned int cpu, irq, vec;
-	pr_notice("cmdq-diag round=%u stage=%s\n", lc7_diag_round, READ_ONCE(lc7_diag_last_stage));
+	/* nr_irqs grows as later platform probes map IRQs. Storage/stride stay
+	 * fixed so a newly allocated (e.g. GCE) IRQ cannot escape the next sample. */
+	lc7_diag_irqs = min_t(unsigned int, READ_ONCE(nr_irqs), CMDQ_DIAG_IRQ_CAP);
+	pr_notice("cmdq-diag round=%u stage=%s irq-scan=%u cap=%u\n",
+		lc7_diag_round, READ_ONCE(lc7_diag_last_stage), lc7_diag_irqs, CMDQ_DIAG_IRQ_CAP);
 	for_each_possible_cpu(cpu) {
 		unsigned int top_irq[2] = {0}, top_delta[2] = {0};
 		unsigned int soft[NR_SOFTIRQS];
@@ -86,7 +90,7 @@ static void lc7_diag_sample(struct work_struct *work)
 			continue;
 		for (irq = 0; irq < lc7_diag_irqs; irq++) {
 			unsigned int now = kstat_irqs_cpu(irq, cpu);
-			unsigned int *prev = &lc7_diag_prev[cpu * lc7_diag_irqs + irq];
+			unsigned int *prev = &lc7_diag_prev[cpu * CMDQ_DIAG_IRQ_CAP + irq];
 			unsigned int delta = now - *prev;
 			*prev = now;
 			if (delta > top_delta[0]) {
@@ -156,7 +160,7 @@ static void lc7_diag_start(void)
 	if (lc7_diag_cpu >= nr_cpu_ids)
 		return;
 	lc7_diag_irqs = min_t(unsigned int, nr_irqs, CMDQ_DIAG_IRQ_CAP);
-	lc7_diag_prev = kcalloc(CMDQ_DIAG_CPUS * lc7_diag_irqs,
+	lc7_diag_prev = kcalloc(CMDQ_DIAG_CPUS * CMDQ_DIAG_IRQ_CAP,
 				 sizeof(*lc7_diag_prev), GFP_KERNEL);
 	if (!lc7_diag_prev)
 		return;
@@ -169,7 +173,7 @@ static void lc7_diag_start(void)
 		if (cpu >= CMDQ_DIAG_CPUS)
 			continue;
 		for (irq = 0; irq < lc7_diag_irqs; irq++)
-			lc7_diag_prev[cpu * lc7_diag_irqs + irq] = kstat_irqs_cpu(irq, cpu);
+			lc7_diag_prev[cpu * CMDQ_DIAG_IRQ_CAP + irq] = kstat_irqs_cpu(irq, cpu);
 		for (vec = 0; vec < NR_SOFTIRQS; vec++)
 			lc7_diag_soft[cpu][vec] = READ_ONCE(kstat_cpu(cpu).softirqs[vec]);
 	}
