@@ -23,7 +23,7 @@
 struct mtk_devapc_context {
 	struct clk *devapc_infra_clk;
 	uint32_t devapc_irq;
-	void __iomem *lc9_intpol_word;
+	void __iomem *lc10_intpol_word;
 
 	/* HW reg mapped addr */
 	void __iomem *devapc_pd_base;
@@ -657,7 +657,7 @@ void handle_sramrom_vio(void)
 }
 
 /* Bounded bring-up evidence only: no protection, IRQ or acknowledgement writes. */
-static void devapc_lc9_snapshot(const char *stage)
+static void devapc_lc10_snapshot(const char *stage)
 {
  struct irq_data *d = irq_get_irq_data(mtk_devapc_ctx->devapc_irq);
  const struct mtk_devapc_pd_desc *pd = mtk_devapc_ctx->soc->devapc_pds;
@@ -668,30 +668,30 @@ static void devapc_lc9_snapshot(const char *stage)
  rp = irq_get_irqchip_state(mtk_devapc_ctx->devapc_irq, IRQCHIP_STATE_PENDING, &pending);
  ra = irq_get_irqchip_state(mtk_devapc_ctx->devapc_irq, IRQCHIP_STATE_ACTIVE, &active);
  rm = irq_get_irqchip_state(mtk_devapc_ctx->devapc_irq, IRQCHIP_STATE_MASKED, &masked);
- pr_info("LC9 devapc stage=%s pending=%u/%d active=%u/%d masked=%u/%d intpol159=%08x mapped=%u\n",
+ pr_info("LC10 devapc stage=%s pending=%u/%d active=%u/%d masked=%u/%d intpol159=%08x mapped=%u\n",
   stage, pending, rp, active, ra, masked, rm,
-  mtk_devapc_ctx->lc9_intpol_word ? readl(mtk_devapc_ctx->lc9_intpol_word) : 0,
-  !!mtk_devapc_ctx->lc9_intpol_word);
+  mtk_devapc_ctx->lc10_intpol_word ? readl(mtk_devapc_ctx->lc10_intpol_word) : 0,
+  !!mtk_devapc_ctx->lc10_intpol_word);
 
- pr_info("LC9 devapc stage=%s irq=%u type=%u chip=%s hwirq=%lu parent=%s parent_hwirq=%lu cpu=%u\n",
+ pr_info("LC10 devapc stage=%s irq=%u type=%u chip=%s hwirq=%lu parent=%s parent_hwirq=%lu cpu=%u\n",
   stage, mtk_devapc_ctx->devapc_irq,
   irq_get_trigger_type(mtk_devapc_ctx->devapc_irq),
   d && d->chip ? d->chip->name : "none", d ? d->hwirq : 0,
   d && d->parent_data && d->parent_data->chip ? d->parent_data->chip->name : "none",
   d && d->parent_data ? d->parent_data->hwirq : 0, raw_smp_processor_id());
- pr_info("LC9 devapc stage=%s apc_con=%08x shift_sta=%08x words=%u\n",
+ pr_info("LC10 devapc stage=%s apc_con=%08x shift_sta=%08x words=%u\n",
   stage, readl(mtk_devapc_pd_get(APC_CON, pd, 0)),
   readl(mtk_devapc_pd_get(VIO_SHIFT_STA, pd, 0)), n);
  /* MT6768 has nine words. Keep the diagnostic bounded on any future caller. */
  for (i = 0; i < min(n, 9U); i++)
-  pr_info("LC9 devapc stage=%s word=%u mask=%08x sta=%08x\n", stage, i,
+  pr_info("LC10 devapc stage=%s word=%u mask=%08x sta=%08x\n", stage, i,
    readl(mtk_devapc_pd_get(VIO_MASK, pd, i)),
    readl(mtk_devapc_pd_get(VIO_STA, pd, i)));
 }
 
 static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 {
-	static atomic_t lc9_first_irq = ATOMIC_INIT(0);
+	static atomic_t lc10_first_irq = ATOMIC_INIT(0);
 	int i, device_count;
 	uint32_t perm;
 	const char *vio_master;
@@ -711,8 +711,8 @@ static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 		return IRQ_NONE;
 	}
 
-	if (atomic_cmpxchg(&lc9_first_irq, 0, 1) == 0)
-		devapc_lc9_snapshot("first-irq");
+	if (atomic_cmpxchg(&lc10_first_irq, 0, 1) == 0)
+		devapc_lc10_snapshot("first-irq");
 
 	print_vio_mask_sta();
 	if (!shift_group_get)
@@ -988,8 +988,10 @@ int mtk_devapc_probe_v1(struct platform_device *pdev,
 			DT_DEVAPC_AO_IDX);
 	mtk_devapc_ctx->sramrom_base = of_iomap(node,
 			DT_SRAMROM_IDX);
+	pr_info("LC10 devapc map begin\n");
 	mtk_devapc_ctx->devapc_irq = irq_of_parse_and_map(node,
 			DT_DEVAPC_PD_IDX);
+	pr_info("LC10 devapc map end irq=%u\n", mtk_devapc_ctx->devapc_irq);
 
 	DEVAPC_DBG_MSG("devapc_pd_base: %p, IRQ: %d\n",
 			mtk_devapc_ctx->devapc_pd_base,
@@ -1020,23 +1022,28 @@ int mtk_devapc_probe_v1(struct platform_device *pdev,
 		intpol = of_find_compatible_node(NULL, NULL, "mediatek,mt6577-sysirq");
 		if (intpol && !of_address_to_resource(intpol, 0, &res) &&
 		    resource_size(&res) >= 20)
-			mtk_devapc_ctx->lc9_intpol_word =
+			mtk_devapc_ctx->lc10_intpol_word =
 				devm_ioremap(&pdev->dev, res.start + 16, 4);
 		of_node_put(intpol);
 	}
-	devapc_lc9_snapshot("before-start");
-	start_devapc();
-	devapc_lc9_snapshot("after-start");
-
+	/* Configure the DT-selected polarity and install the handler before
+	 * initializing/unmasking DEVAPC sources. Keep delivery disabled only for
+	 * this synchronous setup; every successful probe enables it below.
+	 */
+	devapc_lc10_snapshot("before-request");
 	ret = request_irq(mtk_devapc_ctx->devapc_irq,
-			(irq_handler_t)devapc_violation_irq,
-			IRQF_TRIGGER_NONE, "devapc", NULL);
+			devapc_violation_irq,
+			IRQF_TRIGGER_NONE | IRQF_NO_AUTOEN, "devapc", NULL);
 	if (ret) {
 		pr_err(PFX "Failed to request devapc irq, ret(%d)\n", ret);
 		return ret;
 	}
 
-	devapc_lc9_snapshot("irq-registered");
+	devapc_lc10_snapshot("registered-disabled");
+	start_devapc();
+	devapc_lc10_snapshot("after-start");
+	enable_irq(mtk_devapc_ctx->devapc_irq);
+	devapc_lc10_snapshot("irq-enabled");
 
 #ifdef CONFIG_DEVAPC_SWP_SUPPORT
 	devapc_swp_ctx->devapc_swp_base = of_iomap(node, DT_DEVAPC_SWP_IDX);
