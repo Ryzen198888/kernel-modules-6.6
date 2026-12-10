@@ -118,7 +118,7 @@ static void lc7_diag_sample(struct work_struct *work)
 
 		count = stack_trace_save_tsk(lc7_diag_task, entries,
 					 ARRAY_SIZE(entries), 0);
-		pr_notice("cmdq-diag loader pid=%d state=%lx frames=%u cap=16 approximate-if-running\n",
+		pr_notice("cmdq-diag loader pid=%d state=%x frames=%u cap=16 approximate-if-running\n",
 			  task_pid_nr(lc7_diag_task),
 			  READ_ONCE(lc7_diag_task->__state), count);
 		for (i = 0; i < count; i++)
