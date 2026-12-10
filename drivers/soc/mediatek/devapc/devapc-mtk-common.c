@@ -23,6 +23,7 @@
 struct mtk_devapc_context {
 	struct clk *devapc_infra_clk;
 	uint32_t devapc_irq;
+	void __iomem *lc9_intpol_word;
 
 	/* HW reg mapped addr */
 	void __iomem *devapc_pd_base;
@@ -661,6 +662,16 @@ static void devapc_lc9_snapshot(const char *stage)
  struct irq_data *d = irq_get_irq_data(mtk_devapc_ctx->devapc_irq);
  const struct mtk_devapc_pd_desc *pd = mtk_devapc_ctx->soc->devapc_pds;
  unsigned int i, n = mtk_devapc_ctx->soc->vio_info->vio_mask_sta_num;
+ bool pending = false, active = false, masked = false;
+ int rp, ra, rm;
+
+ rp = irq_get_irqchip_state(mtk_devapc_ctx->devapc_irq, IRQCHIP_STATE_PENDING, &pending);
+ ra = irq_get_irqchip_state(mtk_devapc_ctx->devapc_irq, IRQCHIP_STATE_ACTIVE, &active);
+ rm = irq_get_irqchip_state(mtk_devapc_ctx->devapc_irq, IRQCHIP_STATE_MASKED, &masked);
+ pr_info("LC9 devapc stage=%s pending=%u/%d active=%u/%d masked=%u/%d intpol159=%08x mapped=%u\n",
+  stage, pending, rp, active, ra, masked, rm,
+  mtk_devapc_ctx->lc9_intpol_word ? readl(mtk_devapc_ctx->lc9_intpol_word) : 0,
+  !!mtk_devapc_ctx->lc9_intpol_word);
 
  pr_info("LC9 devapc stage=%s irq=%u type=%u chip=%s hwirq=%lu parent=%s parent_hwirq=%lu cpu=%u\n",
   stage, mtk_devapc_ctx->devapc_irq,
@@ -999,6 +1010,20 @@ int mtk_devapc_probe_v1(struct platform_device *pdev,
 		}
 	}
 
+	/* Read only the shared polarity word for MT6768 SPI159. Never request
+	 * ownership or write it; no mapping is attempted in interrupt context.
+	 */
+	if (of_device_is_compatible(node, "mediatek,mt6768-devapc")) {
+		struct device_node *intpol;
+		struct resource res;
+
+		intpol = of_find_compatible_node(NULL, NULL, "mediatek,mt6577-sysirq");
+		if (intpol && !of_address_to_resource(intpol, 0, &res) &&
+		    resource_size(&res) >= 20)
+			mtk_devapc_ctx->lc9_intpol_word =
+				devm_ioremap(&pdev->dev, res.start + 16, 4);
+		of_node_put(intpol);
+	}
 	devapc_lc9_snapshot("before-start");
 	start_devapc();
 	devapc_lc9_snapshot("after-start");
