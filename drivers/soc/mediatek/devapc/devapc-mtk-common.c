@@ -9,6 +9,8 @@
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/of_irq.h>
+#include <linux/irq.h>
+#include <linux/atomic.h>
 #include <linux/of_address.h>
 #include <linux/proc_fs.h>
 #include <linux/sched/debug.h>
@@ -653,8 +655,32 @@ void handle_sramrom_vio(void)
 	);
 }
 
+/* Bounded bring-up evidence only: no protection, IRQ or acknowledgement writes. */
+static void devapc_lc9_snapshot(const char *stage)
+{
+ struct irq_data *d = irq_get_irq_data(mtk_devapc_ctx->devapc_irq);
+ const struct mtk_devapc_pd_desc *pd = mtk_devapc_ctx->soc->devapc_pds;
+ unsigned int i, n = mtk_devapc_ctx->soc->vio_info->vio_mask_sta_num;
+
+ pr_info("LC9 devapc stage=%s irq=%u type=%u chip=%s hwirq=%lu parent=%s parent_hwirq=%lu cpu=%u\n",
+  stage, mtk_devapc_ctx->devapc_irq,
+  irq_get_trigger_type(mtk_devapc_ctx->devapc_irq),
+  d && d->chip ? d->chip->name : "none", d ? d->hwirq : 0,
+  d && d->parent_data && d->parent_data->chip ? d->parent_data->chip->name : "none",
+  d && d->parent_data ? d->parent_data->hwirq : 0, raw_smp_processor_id());
+ pr_info("LC9 devapc stage=%s apc_con=%08x shift_sta=%08x words=%u\n",
+  stage, readl(mtk_devapc_pd_get(APC_CON, pd, 0)),
+  readl(mtk_devapc_pd_get(VIO_SHIFT_STA, pd, 0)), n);
+ /* MT6768 has nine words. Keep the diagnostic bounded on any future caller. */
+ for (i = 0; i < min(n, 9U); i++)
+  pr_info("LC9 devapc stage=%s word=%u mask=%08x sta=%08x\n", stage, i,
+   readl(mtk_devapc_pd_get(VIO_MASK, pd, i)),
+   readl(mtk_devapc_pd_get(VIO_STA, pd, i)));
+}
+
 static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 {
+	static atomic_t lc9_first_irq = ATOMIC_INIT(0);
 	int i, device_count;
 	uint32_t perm;
 	const char *vio_master;
@@ -673,6 +699,9 @@ static irqreturn_t devapc_violation_irq(int irq_number, void *dev_id)
 
 		return IRQ_NONE;
 	}
+
+	if (atomic_cmpxchg(&lc9_first_irq, 0, 1) == 0)
+		devapc_lc9_snapshot("first-irq");
 
 	print_vio_mask_sta();
 	if (!shift_group_get)
@@ -970,7 +999,9 @@ int mtk_devapc_probe_v1(struct platform_device *pdev,
 		}
 	}
 
+	devapc_lc9_snapshot("before-start");
 	start_devapc();
+	devapc_lc9_snapshot("after-start");
 
 	ret = request_irq(mtk_devapc_ctx->devapc_irq,
 			(irq_handler_t)devapc_violation_irq,
@@ -979,6 +1010,8 @@ int mtk_devapc_probe_v1(struct platform_device *pdev,
 		pr_err(PFX "Failed to request devapc irq, ret(%d)\n", ret);
 		return ret;
 	}
+
+	devapc_lc9_snapshot("irq-registered");
 
 #ifdef CONFIG_DEVAPC_SWP_SUPPORT
 	devapc_swp_ctx->devapc_swp_base = of_iomap(node, DT_DEVAPC_SWP_IDX);

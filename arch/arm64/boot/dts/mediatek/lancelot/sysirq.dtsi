@@ -237,9 +237,3 @@
 	interrupt-parent = <&sysirq>;
 	interrupts = <GIC_SPI 285 IRQ_TYPE_LEVEL_LOW>;
 };
-
-/* Fresh 7b IRQ232/GIC191 storm: DEVAPC is active-low SPI159. */
-&{/devapc@10207000} {
-	interrupt-parent = <&sysirq>;
-	interrupts = <GIC_SPI 159 IRQ_TYPE_LEVEL_LOW>;
-};
