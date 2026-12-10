@@ -14,6 +14,7 @@
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
 #include <linux/printk.h>
+#include <linux/ratelimit.h>
 #include <linux/slab.h>
 #include <linux/io.h>
 #include <linux/arm-smccc.h>
@@ -47,6 +48,8 @@ struct emimpu_dev_t {
 	void __iomem **emi_mpu_base;
 	char *violation_msg;
 	unsigned int in_msg_dump;
+	unsigned long empty_status_irqs;
+	struct ratelimit_state empty_status_rs;
 	unsigned int show_region;
 	unsigned int ctrl_intf;
 	struct emimpu_region_t *ap_rg_info;
@@ -782,7 +785,7 @@ static irqreturn_t emimpu_violation_irq(int irq, void *dev_id)
 	void __iomem *emi_cen_base;
 	unsigned int emi_id;
 	unsigned int i;
-	bool violation, mpu_violation;
+	bool violation, mpu_violation, status_seen = false;
 	char *aee_msg;
 	ssize_t aee_msg_cnt;
 	int ret_temp;
@@ -815,10 +818,12 @@ static irqreturn_t emimpu_violation_irq(int irq, void *dev_id)
 				aee_msg_cnt += (ret_temp < 0) ? 0 : (ssize_t)ret_temp;
 			}
 
-			if (dump_reg[i].value)
+			if (dump_reg[i].value) {
 				violation = true;
+				status_seen = true;
+			}
 		}
-		if ((bypass == 1) && bypass_violation(emi_id, dump_reg,
+		if (violation && (bypass == 1) && bypass_violation(emi_id, dump_reg,
 					emimpu_dev_ptr->dump_cnt) == 1){
 			pr_info("[MPU] bypass flow\n");
 			clear_violation(emimpu_dev_ptr, emi_id);
@@ -860,7 +865,15 @@ static irqreturn_t emimpu_violation_irq(int irq, void *dev_id)
 		}
 	}
 
-	pr_info("%s: %s", __func__, aee_msg);
+	if (status_seen) {
+		pr_info("%s: %s", __func__, aee_msg);
+	} else {
+		/* Preserve early boot evidence if an empty-status IRQ repeats. */
+		emimpu_dev_ptr->empty_status_irqs++;
+		if (__ratelimit(&emimpu_dev_ptr->empty_status_rs))
+			pr_warn("%s: irq=%d empty status, count=%lu; acknowledging\n",
+				__func__, irq, emimpu_dev_ptr->empty_status_irqs);
+	}
 	if (mpu_violation) {
 		emimpu_dev_ptr->in_msg_dump = 1;
 		schedule_work(&emimpu_dump_msg_wq);
@@ -951,6 +964,9 @@ static int emimpu_probe(struct platform_device *pdev)
 	if (!emimpu_dev_ptr)
 		return -ENOMEM;
 	emimpu_dev_ptr->in_msg_dump = 0;
+	emimpu_dev_ptr->empty_status_irqs = 0;
+	ratelimit_state_init(&emimpu_dev_ptr->empty_status_rs,
+		DEFAULT_RATELIMIT_INTERVAL, 1);
 	emimpu_dev_ptr->show_region = 0;
 	emimpu_dev_ptr->dbg_cb_list = NULL;
 
