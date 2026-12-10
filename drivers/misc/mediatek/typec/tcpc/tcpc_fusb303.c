@@ -7,6 +7,8 @@
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/gpio.h>
+#include <linux/gpio/consumer.h>
+#include <linux/ratelimit.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/of_device.h>
@@ -267,7 +269,14 @@ struct fusb303_chip {
 	u32 ccdebtime;
 	bool triedsnk;
 	int try_attcnt;
-	struct work_struct dwork;
+	struct delayed_work dwork;
+	struct gpio_desc *int_gpiod;
+	struct ratelimit_state drain_rs;
+	unsigned int retry_ms;
+	unsigned long drain_retries;
+	bool stopping;
+	bool irq_requested;
+	bool irq_wake_enabled;
 	struct delayed_work twork;
 	struct delayed_work first_check_typec_work;
 	struct mutex mlock;
@@ -645,21 +654,17 @@ static int fusb303_auto_snk_en(struct fusb303_chip *chip,
 	return rc;
 }
 
-bool platform_get_device_irq_state(struct fusb303_chip *chip)
+/* The legacy DT property has flags=0; INT_N is physically active low.
+ * Use raw descriptor semantics, not logical inversion plus another inversion.
+ */
+static int platform_get_device_irq_state(struct fusb303_chip *chip)
 {
-	struct device *cdev = &chip->client->dev;
-	int rc = 0;
+	int level;
 
-	dev_info(cdev, "%s enter\n", __func__);
-
-	if (!chip) {
-		pr_err("%s Error: Chip structure is NULL!\n", __func__);
-		return false;
-	} else {
-		rc = !gpio_get_value_cansleep(chip->pdata->int_gpio);
-		dev_info(cdev, "%s finish, state=%d\n", __func__, rc);
-		return (rc != 0);
-	}
+	if (!chip || IS_ERR_OR_NULL(chip->int_gpiod))
+		return -EINVAL;
+	level = gpiod_get_raw_value_cansleep(chip->int_gpiod);
+	return level < 0 ? level : !level;
 }
 
 static int fusb303_enable(struct fusb303_chip *chip, bool enable)
@@ -1857,25 +1862,33 @@ static void fusb303_attach(struct fusb303_chip *chip)
 static void fusb303_work_handler(struct work_struct *work)
 {
 	struct fusb303_chip *chip =
-			container_of(work, struct fusb303_chip, dwork);
+			container_of(to_delayed_work(work), struct fusb303_chip, dwork);
 	struct device *cdev = &chip->client->dev;
-	int rc;
+	int rc = 0, raw0 = -1, raw1 = -1, ack0 = 0, ack1 = 0, line = -1;
+	unsigned int pass, delay;
+	unsigned long deadline = jiffies + msecs_to_jiffies(50);
 	u8 int_sts = 0;
 	u8 int_sts1 = 0;
 
-	if (first_check == true) {
+	if (READ_ONCE(chip->stopping) || first_check == true) {
 		return;
 	}
-	do {
+	for (pass = 0; pass < 16; pass++) {
+	if (READ_ONCE(chip->stopping))
+		return;
+	int_sts = int_sts1 = 0;
+	raw0 = raw1 = -1;
+	ack0 = ack1 = 0;
 	mutex_lock(&chip->mlock);
 	/* get interrupt */
 	rc = i2c_smbus_read_byte_data(chip->client, FUSB303_REG_INTERRUPT);
 	if (rc < 0) {
-		dev_err(cdev, "%s: failed to read interrupt\n", __func__);
+		dev_dbg(cdev, "%s: failed to read interrupt\n", __func__);
 		goto work_unlock;
 	}
+	raw0 = rc;
 	int_sts = rc & FUSB303_INT_STS_MASK;
-	dev_info(cdev, "%s: int_sts[0x%02x]\n", __func__, int_sts);
+	dev_dbg(cdev, "%s: int_sts[0x%02x]\n", __func__, int_sts);
 	if (int_sts & FUSB303_I_DETACH) {
 		fusb303_detach(chip);
 	} else {
@@ -1901,12 +1914,13 @@ static void fusb303_work_handler(struct work_struct *work)
 
 	rc = i2c_smbus_read_byte_data(chip->client, FUSB303_REG_INTERRUPT1);
 	if (rc < 0) {
-		dev_err(cdev, "%s: failed to read interrupt1\n", __func__);
+		dev_dbg(cdev, "%s: failed to read interrupt1\n", __func__);
 		goto work_unlock;
 	}
 
+	raw1 = rc;
 	int_sts1 = rc & FUSB303_INT1_STS_MASK;
-	dev_info(cdev, "%s: interrupt_1=0x%02x\n", __func__, int_sts1);
+	dev_dbg(cdev, "%s: interrupt_1=0x%02x\n", __func__, int_sts1);
 
 	if (int_sts1 & FUSB303_I_REMEDY) {
 		fusb303_remedy_changed(chip);
@@ -1927,13 +1941,43 @@ static void fusb303_work_handler(struct work_struct *work)
 		fusb303_rem_vboff_changed(chip);
 	}
 
-	i2c_smbus_write_byte_data(chip->client,
+	ack0 = i2c_smbus_write_byte_data(chip->client,
 				FUSB303_REG_INTERRUPT, int_sts);
-	i2c_smbus_write_byte_data(chip->client,
+	ack1 = i2c_smbus_write_byte_data(chip->client,
 				FUSB303_REG_INTERRUPT1, int_sts1);
+	rc = ack0 < 0 ? ack0 : ack1;
 work_unlock:
 	mutex_unlock(&chip->mlock);
-	} while (platform_get_device_irq_state(chip));
+	line = platform_get_device_irq_state(chip);
+	if (rc < 0 || line < 0)
+		break;
+	if (!line) {
+		chip->retry_ms = 100;
+		return;
+	}
+	/* An asserted pin without a serviceable event cannot make progress
+	 * in this invocation. Retry later; keep the IRQ and TCPC active.
+	 */
+	if ((!int_sts && !int_sts1) || time_after_eq(jiffies, deadline))
+		break;
+	cond_resched();
+	}
+	chip->drain_retries++;
+	if (__ratelimit(&chip->drain_rs)) {
+		int mask0 = i2c_smbus_read_byte_data(chip->client, FUSB303_REG_MASK);
+		int mask1 = i2c_smbus_read_byte_data(chip->client, FUSB303_REG_MASK1);
+		int control = i2c_smbus_read_byte_data(chip->client, FUSB303_REG_CONTROL);
+
+		dev_warn(cdev, "drain retry=%lu pass=%u gpio=%d irq=%d asserted=%d raw=%d/%d event=%02x/%02x ack=%d/%d rc=%d mask=%d/%d control=%d\n",
+			chip->drain_retries, pass, chip->pdata->int_gpio, chip->irq_gpio,
+			line, raw0, raw1, int_sts, int_sts1, ack0, ack1, rc,
+			mask0, mask1, control);
+	}
+	delay = chip->retry_ms;
+	chip->retry_ms = min(delay * 2, 1000U);
+	if (!READ_ONCE(chip->stopping))
+		queue_delayed_work(chip->cc_wq, &chip->dwork,
+			msecs_to_jiffies(delay));
 }
 static irqreturn_t fusb303_interrupt(int irq, void *data)
 {
@@ -1947,56 +1991,51 @@ static irqreturn_t fusb303_interrupt(int irq, void *data)
 	 * before charger gets chance to trigger usb core for device
 	 */
 
-	if (!queue_work(chip->cc_wq, &chip->dwork))
-		dev_err(&chip->client->dev, "%s: can't alloc work\n", __func__);
+	if (!READ_ONCE(chip->stopping))
+		mod_delayed_work(chip->cc_wq, &chip->dwork, 0);
 	return IRQ_HANDLED;
 }
 static int fusb303_init_gpio(struct fusb303_chip *chip)
 {
 	struct device *cdev = &chip->client->dev;
-	int ret = 0;
+	int ret, raw;
 
-	chip->pdata->int_gpio = of_get_named_gpio(cdev->of_node,
-			"fusb303,int-gpio", 0);
-	dev_info(cdev, "%s: int_gpio: %d\n",
-			__func__, chip->pdata->int_gpio);
-
-	ret = devm_gpio_request(&chip->client->dev,
-			chip->pdata->int_gpio, "type_c_port0");
-	if (ret < 0) {
-		dev_err(cdev, "Error: failed to request GPIO %d (ret = %d)\n",
-				chip->pdata->int_gpio, ret);
-	}
-
-	ret = gpio_direction_input(chip->pdata->int_gpio);
-	if (ret < 0) {
-		dev_err(cdev,
-				"Error: failed to set GPIO %d as input pin(ret = %d)\n",
-				chip->pdata->int_gpio, ret);
-	}
-
-	chip->irq_gpio = gpio_to_irq(chip->pdata->int_gpio);
-	if (chip->irq_gpio  <= 0) {
-		dev_err(cdev, "gpio to irq fail, chip->irq(%d)\n",
-				chip->irq_gpio);
-	}
-
-	ret = request_irq(chip->irq_gpio, fusb303_interrupt,
-				IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
-				"fusb303_int_gpio", chip);
+	chip->int_gpiod = devm_gpiod_get_from_of_node(cdev, cdev->of_node,
+		"fusb303,int-gpio", 0, GPIOD_IN, "type_c_port0");
+	if (IS_ERR(chip->int_gpiod))
+		return PTR_ERR(chip->int_gpiod);
+	chip->pdata->int_gpio = desc_to_gpio(chip->int_gpiod);
+	chip->irq_gpio = gpiod_to_irq(chip->int_gpiod);
+	if (chip->irq_gpio <= 0)
+		return chip->irq_gpio ? chip->irq_gpio : -EINVAL;
+	raw = gpiod_get_raw_value_cansleep(chip->int_gpiod);
+	if (raw < 0)
+		return raw;
+	ret = devm_request_irq(cdev, chip->irq_gpio, fusb303_interrupt,
+		IRQF_TRIGGER_FALLING, "fusb303_int_gpio", chip);
 	if (ret)
-		dev_err(cdev, "unable to request int_gpio %d\n",
-				chip->pdata->int_gpio);
-
-	dev_info(cdev, "%s: name=%s, gpio=%d, IRQ number=%d\n",
-			__func__, chip->tcpc_desc->name,
-			chip->pdata->int_gpio, chip->irq_gpio);
-	return ret;
+		return ret;
+	chip->irq_requested = true;
+	dev_info(cdev, "INT_N gpio=%d irq=%d trigger=%x raw=%d dt-active-low=%d (physical active-low)\n",
+		chip->pdata->int_gpio, chip->irq_gpio,
+		irq_get_trigger_type(chip->irq_gpio), raw,
+		gpiod_is_active_low(chip->int_gpiod));
+	return 0;
 }
+
 static void fusb303_free_gpio(struct fusb303_chip *chip)
 {
-	if (gpio_is_valid(chip->pdata->int_gpio))
-		gpio_free(chip->pdata->int_gpio);
+	WRITE_ONCE(chip->stopping, true);
+	if (chip->irq_requested) {
+		if (chip->irq_wake_enabled) {
+			disable_irq_wake(chip->irq_gpio);
+			chip->irq_wake_enabled = false;
+		}
+		devm_free_irq(&chip->client->dev, chip->irq_gpio, chip);
+		chip->irq_requested = false;
+	}
+	cancel_delayed_work_sync(&chip->first_check_typec_work);
+	cancel_delayed_work_sync(&chip->dwork);
 }
 static int fusb303_parse_dt(struct fusb303_chip *chip)
 {
@@ -2294,82 +2333,12 @@ static struct tcpc_ops fusb303_tcpc_ops = {
 };
 static void fusb303_first_check_typec_work(struct work_struct *work)
 {
-	struct fusb303_chip *chip = container_of(work,
-			struct fusb303_chip, first_check_typec_work.work);
-	struct device *cdev = &chip->client->dev;
-	int rc;
-	u8 int_sts = 0;
-	u8 int_sts1 = 0;
-
-	do {
-	mutex_lock(&chip->mlock);
-	/* get interrupt */
-	rc = i2c_smbus_read_byte_data(chip->client, FUSB303_REG_INTERRUPT);
-	if (rc < 0) {
-		dev_err(cdev, "%s: failed to read interrupt\n", __func__);
-		goto work_unlock;
-	}
+	struct fusb303_chip *chip = container_of(to_delayed_work(work),
+		struct fusb303_chip, first_check_typec_work);
 
 	first_check = false;
-	int_sts = rc & FUSB303_INT_STS_MASK;
-	dev_info(cdev, "%s: interrupt=0x%02x\n", __func__, int_sts);
-	if (int_sts & FUSB303_I_DETACH) {
-		fusb303_detach(chip);
-	} else {
-		if (int_sts & FUSB303_I_ATTACH) {
-			fusb303_attach(chip);
-		}
-		if (int_sts & FUSB303_I_BC_LVL) {
-			fusb303_bclvl_changed(chip);
-		}
-		if (int_sts & FUSB303_I_AUTOSNK) {
-			fusb303_autosnk_changed(chip);
-		}
-		if (int_sts & FUSB303_I_VBUS_CHG) {
-			fusb303_vbus_changed(chip);
-		}
-		if (int_sts & FUSB303_I_FAULT) {
-			fusb303_fault_changed(chip);
-		}
-		if (int_sts & FUSB303_I_ORIENT) {
-			fusb303_orient_changed(chip);
-		}
-	}
-
-	/* get interrupt1 */
-	rc = i2c_smbus_read_byte_data(chip->client, FUSB303_REG_INTERRUPT1);
-	if (rc < 0) {
-		dev_err(cdev, "%s: failed to read interrupt1\n", __func__);
-		goto work_unlock;
-	}
-	int_sts1 = rc & FUSB303_INT1_STS_MASK;
-	dev_info(cdev, "%s: interrupt_1=0x%02x\n", __func__, int_sts1);
-	if (int_sts1 & FUSB303_I_REMEDY) {
-		fusb303_remedy_changed(chip);
-	}
-	if (int_sts1 & FUSB303_I_FRC_SUCC) {
-		fusb303_frc_succ_changed(chip);
-	}
-	if (int_sts1 & FUSB303_I_FRC_FAIL) {
-		fusb303_frc_fail_changed(chip);
-	}
-	if (int_sts1 & FUSB303_I_REM_FAIL) {
-		fusb303_rem_fail_changed(chip);
-	}
-	if (int_sts1 & FUSB303_I_REM_VBON) {
-		fusb303_rem_vbon_changed(chip);
-	}
-	if (int_sts1 & FUSB303_I_REM_VBOFF) {
-		fusb303_rem_vboff_changed(chip);
-	}
-
-	i2c_smbus_write_byte_data(chip->client,
-				FUSB303_REG_INTERRUPT, int_sts);
-	i2c_smbus_write_byte_data(chip->client,
-				FUSB303_REG_INTERRUPT1, int_sts1);
-work_unlock:
-	mutex_unlock(&chip->mlock);
-	} while (platform_get_device_irq_state(chip));
+	if (!READ_ONCE(chip->stopping))
+		mod_delayed_work(chip->cc_wq, &chip->dwork, 0);
 }
 static int fusb303_probe(struct i2c_client *client)
 {
@@ -2433,7 +2402,9 @@ static int fusb303_probe(struct i2c_client *client)
 		dev_err(cdev, "unable to create workqueue fusb303-wq\n");
 		goto err2;
 	}
-	INIT_WORK(&chip->dwork, fusb303_work_handler);
+	INIT_DELAYED_WORK(&chip->dwork, fusb303_work_handler);
+	chip->retry_ms = 100;
+	ratelimit_state_init(&chip->drain_rs, DEFAULT_RATELIMIT_INTERVAL, 1);
 	sema_init(&chip->suspend_lock, 1);
 	INIT_DELAYED_WORK(&chip->first_check_typec_work,
 			fusb303_first_check_typec_work);
@@ -2446,8 +2417,10 @@ static int fusb303_probe(struct i2c_client *client)
 
 
 	desc = devm_kzalloc(cdev, sizeof(*desc), GFP_KERNEL);
-	if (!desc)
-		return -ENOMEM;
+	if (!desc) {
+		ret = -ENOMEM;
+		goto err4;
+	}
 
 	desc->name = "type_c_port0";
 	desc->role_def = TYPEC_ROLE_TRY_SRC;
@@ -2490,14 +2463,13 @@ static int fusb303_probe(struct i2c_client *client)
 		chip->desc = desc;
 	}
 #endif /* HAVE_DR */
-	schedule_delayed_work(&chip->first_check_typec_work,
-			msecs_to_jiffies(3000));
 	ret = fusb303_reset_device(chip);
 	if (ret) {
 		dev_err(cdev, "failed to initialize\n");
 		goto err5;
 	}
-	enable_irq_wake(chip->irq_gpio);
+	schedule_delayed_work(&chip->first_check_typec_work, msecs_to_jiffies(3000));
+	chip->irq_wake_enabled = !enable_irq_wake(chip->irq_gpio);
 	return 0;
 err5:
 #ifdef HAVE_DR
@@ -2505,12 +2477,17 @@ err5:
 		devm_kfree(cdev, chip->desc);
 #endif /* HAVE_DR */
 err4:
+	fusb303_free_gpio(chip);
+	if (!IS_ERR_OR_NULL(chip->tcpc))
+		tcpc_device_unregister(cdev, chip->tcpc);
 	fusb303_destory_device(cdev);
+	goto free_queue;
 
 err3:
+	fusb303_free_gpio(chip);
+free_queue:
 	destroy_workqueue(chip->cc_wq);
 	mutex_destroy(&chip->mlock);
-	fusb303_free_gpio(chip);
 err2:
 	devm_kfree(cdev, chip->pdata);
 err1:
@@ -2526,8 +2503,7 @@ static void fusb303_remove(struct i2c_client *client)
 		pr_err("%s : chip is null\n", __func__);
 		return;
 	}
-	if (chip->irq_gpio > 0)
-		devm_free_irq(cdev, chip->irq_gpio, chip);
+	fusb303_free_gpio(chip);
 #ifdef HAVE_DR
 	if (IS_ENABLED(CONFIG_DUAL_ROLE_USB_INTF)) {
 		devm_dual_role_instance_unregister(cdev, chip->dual_role);
@@ -2535,7 +2511,6 @@ static void fusb303_remove(struct i2c_client *client)
 	}
 #endif /* HAVE_DR */
 
-	cancel_delayed_work_sync(&chip->first_check_typec_work);
 
 	if (chip->tcpc)
 		tcpc_device_unregister(cdev, chip->tcpc);
@@ -2544,7 +2519,6 @@ static void fusb303_remove(struct i2c_client *client)
 
 	destroy_workqueue(chip->cc_wq);
 	mutex_destroy(&chip->mlock);
-	fusb303_free_gpio(chip);
 	devm_kfree(cdev, chip->pdata);
 	i2c_set_clientdata(client, NULL);
 	devm_kfree(cdev, chip);
@@ -2555,6 +2529,9 @@ static void fusb303_shutdown(struct i2c_client *client)
 	struct device *cdev = &client->dev;
 	int rc = 0;
 
+	if (!chip)
+		return;
+	fusb303_free_gpio(chip);
 	dev_err(cdev, "%s: enter\n", __func__);
 	rc = i2c_smbus_write_byte_data(chip->client,
 			FUSB303_REG_RESET,
