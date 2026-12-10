@@ -48,6 +48,128 @@ struct cmdq_util_controller_fp *cmdq_util_controller;
 #define cmdq_util_err(f, args...) cmdq_dump(f, ##args)
 #endif
 
+/* Temporary bounded bring-up diagnostics; no tracepoint/hot-path hooks. */
+#include <linux/cpu.h>
+#include <linux/irq.h>
+#include <linux/irqnr.h>
+#include <linux/kernel_stat.h>
+#include <linux/sched/debug.h>
+#include <linux/sched/task.h>
+#include <linux/workqueue.h>
+
+#define CMDQ_DIAG_CPUS 8
+#define CMDQ_DIAG_IRQ_CAP 4096
+static struct workqueue_struct *lc7_diag_wq;
+static struct delayed_work lc7_diag_work;
+static struct task_struct *lc7_diag_task;
+static unsigned int *lc7_diag_prev;
+static unsigned int lc7_diag_irqs, lc7_diag_round;
+static unsigned int lc7_diag_soft[CMDQ_DIAG_CPUS][NR_SOFTIRQS];
+static int lc7_diag_cpu;
+static const char *lc7_diag_last_stage = "module-init";
+static void lc7_diag_stage(const char *stage)
+{
+	WRITE_ONCE(lc7_diag_last_stage, stage);
+}
+
+static void lc7_diag_sample(struct work_struct *work)
+{
+	unsigned int cpu, irq, vec;
+	pr_notice("cmdq-diag round=%u stage=%s\n", lc7_diag_round, READ_ONCE(lc7_diag_last_stage));
+	for_each_possible_cpu(cpu) {
+		unsigned int top_irq[2] = {0}, top_delta[2] = {0};
+		unsigned int soft[NR_SOFTIRQS];
+		struct irq_data *d0, *d1;
+		if (cpu >= CMDQ_DIAG_CPUS)
+			continue;
+		for (irq = 0; irq < lc7_diag_irqs; irq++) {
+			unsigned int now = kstat_irqs_cpu(irq, cpu);
+			unsigned int *prev = &lc7_diag_prev[cpu * lc7_diag_irqs + irq];
+			unsigned int delta = now - *prev;
+			*prev = now;
+			if (delta > top_delta[0]) {
+				top_delta[1] = top_delta[0]; top_irq[1] = top_irq[0];
+				top_delta[0] = delta; top_irq[0] = irq;
+			} else if (delta > top_delta[1]) {
+				top_delta[1] = delta; top_irq[1] = irq;
+			}
+		}
+		for (vec = 0; vec < NR_SOFTIRQS; vec++) {
+			unsigned int now = READ_ONCE(kstat_cpu(cpu).softirqs[vec]);
+			soft[vec] = now - lc7_diag_soft[cpu][vec];
+			lc7_diag_soft[cpu][vec] = now;
+		}
+		d0 = irq_get_irq_data(top_irq[0]);
+		d1 = irq_get_irq_data(top_irq[1]);
+		pr_notice("cmdq-diag round=%u cpu=%u irq=%u hwirq=%lu delta=%u irq2=%u hwirq2=%lu delta2=%u\n",
+			lc7_diag_round, cpu, top_irq[0], d0 ? d0->hwirq : 0,
+			top_delta[0], top_irq[1], d1 ? d1->hwirq : 0, top_delta[1]);
+		/* Array order is enum softirq: HI,TIMER,NET_TX,NET_RX,BLOCK,IRQ_POLL,
+		 * TASKLET,SCHED,HRTIMER,RCU (plus OEM additional vector if present). */
+		print_hex_dump(KERN_NOTICE, "cmdq-diag softirq-delta ",
+			DUMP_PREFIX_NONE, 32, sizeof(unsigned int), soft,
+			sizeof(soft), false);
+	}
+	if (lc7_diag_round == 2 && lc7_diag_task)
+		sched_show_task(lc7_diag_task);
+	if (++lc7_diag_round < 3) {
+		queue_delayed_work_on(lc7_diag_cpu, lc7_diag_wq,
+			&lc7_diag_work, msecs_to_jiffies(lc7_diag_round == 1 ? 5000 : 7000));
+	} else {
+		put_task_struct(lc7_diag_task);
+		lc7_diag_task = NULL;
+	}
+}
+
+static void lc7_diag_stop(void)
+{
+	if (lc7_diag_wq) {
+		cancel_delayed_work_sync(&lc7_diag_work);
+		destroy_workqueue(lc7_diag_wq);
+		lc7_diag_wq = NULL;
+	}
+	if (lc7_diag_task) {
+		put_task_struct(lc7_diag_task);
+		lc7_diag_task = NULL;
+	}
+	kfree(lc7_diag_prev);
+	lc7_diag_prev = NULL;
+}
+
+static void lc7_diag_start(void)
+{
+	unsigned int cpu, irq, vec;
+	/* CPU1 avoids relying on progress from the affected CPU0. */
+	lc7_diag_cpu = cpumask_any_but(cpu_online_mask, 0);
+	if (lc7_diag_cpu >= nr_cpu_ids)
+		return;
+	lc7_diag_irqs = min_t(unsigned int, nr_irqs, CMDQ_DIAG_IRQ_CAP);
+	lc7_diag_prev = kcalloc(CMDQ_DIAG_CPUS * lc7_diag_irqs,
+				 sizeof(*lc7_diag_prev), GFP_KERNEL);
+	if (!lc7_diag_prev)
+		return;
+	lc7_diag_wq = alloc_workqueue("cmdq-diag", WQ_MEM_RECLAIM, 1);
+	if (!lc7_diag_wq) {
+		kfree(lc7_diag_prev); lc7_diag_prev = NULL;
+		return;
+	}
+	for_each_possible_cpu(cpu) {
+		if (cpu >= CMDQ_DIAG_CPUS)
+			continue;
+		for (irq = 0; irq < lc7_diag_irqs; irq++)
+			lc7_diag_prev[cpu * lc7_diag_irqs + irq] = kstat_irqs_cpu(irq, cpu);
+		for (vec = 0; vec < NR_SOFTIRQS; vec++)
+			lc7_diag_soft[cpu][vec] = READ_ONCE(kstat_cpu(cpu).softirqs[vec]);
+	}
+	lc7_diag_task = current;
+	get_task_struct(lc7_diag_task);
+	INIT_DELAYED_WORK(&lc7_diag_work, lc7_diag_sample);
+	pr_notice("cmdq-diag cpu=%d irq-scan=%u/%d snapshots=3,8,15s top2-percpu\n",
+		  lc7_diag_cpu, lc7_diag_irqs, nr_irqs);
+	queue_delayed_work_on(lc7_diag_cpu, lc7_diag_wq, &lc7_diag_work,
+			      msecs_to_jiffies(3000));
+}
+
 /* ddp main/sub, mdp path 0/1/2/3, general(misc) */
 #define CMDQ_OP_CODE_MASK		(0xff << CMDQ_OP_CODE_SHIFT)
 #define CMDQ_IRQ_MASK			GENMASK(gce_thread_nr - 1, 0)
@@ -3359,6 +3481,9 @@ static void cmdq_config_init_buf(struct device *dev, struct cmdq *cmdq)
 {
 	u32 i, *va;
 
+	lc7_diag_stage("init-buffer-alloc begin");
+	dev_notice(dev, "LC7 stage=init-buffer-alloc begin bytes=%u cpu=%u\n",
+		CMDQ_INIT_BUF_SIZE, raw_smp_processor_id());
 	cmdq->init_cmds_base = dma_alloc_coherent(dev, CMDQ_INIT_BUF_SIZE,
 		&cmdq->init_cmds, GFP_KERNEL);
 	cmdq_msg("init cmd buffer:%#lx (%#lx)",
@@ -3682,7 +3807,14 @@ static int cmdq_probe(struct platform_device *pdev)
 	cmdq_config_default_token(dev, cmdq);
 	cmdq_config_dma_mask(dev);
 	cmdq_config_hwmboxes(dev, cmdq);
+	lc7_diag_stage("init-buffer begin");
+	dev_notice(dev, "LC7 stage=init-buffer begin\n");
 	cmdq_config_init_buf(mtk_smmu_get_shared_device(dev), cmdq);
+	lc7_diag_stage("init-buffer end");
+	dev_notice(dev, "LC7 stage=init-buffer end allocated=%d\n",
+		!!cmdq->init_cmds_base);
+	lc7_diag_stage("clocks begin");
+	dev_notice(dev, "LC7 stage=clocks begin\n");
 
 	cmdq->clock = devm_clk_get(dev, "gce");
 	if (IS_ERR(cmdq->clock)) {
@@ -3696,7 +3828,12 @@ static int cmdq_probe(struct platform_device *pdev)
 		cmdq->clock_timer = NULL;
 	}
 
+	lc7_diag_stage("clocks end");
+	dev_notice(dev, "LC7 stage=clocks end gce=%d timer=%d\n",
+		!!cmdq->clock, !!cmdq->clock_timer);
 	mutex_init(&cmdq->mbox_mutex);
+	lc7_diag_stage("smi-links begin");
+	dev_notice(dev, "LC7 stage=smi-links begin\n");
 	smi_cnt = of_count_phandle_with_args(dev->of_node, "mediatek,smi", NULL);
 	for (i = 0; i < smi_cnt; i++) {
 		node = of_parse_phandle(dev->of_node, "mediatek,smi", i);
@@ -3715,6 +3852,8 @@ static int cmdq_probe(struct platform_device *pdev)
 		}
 	}
 
+	lc7_diag_stage("smi-links end");
+	dev_notice(dev, "LC7 stage=smi-links end count=%d\n", smi_cnt);
 	g_cmdq[hwid] = cmdq;
 	cmdq->hwid = hwid++;
 	cmdq->prebuilt_enable =
@@ -3726,7 +3865,11 @@ static int cmdq_probe(struct platform_device *pdev)
 	cmdq->sw_ddr_en = of_property_read_bool(dev->of_node, "sw-ddr-en");
 	cmdq->mbox.dev = dev;
 	cmdq->share_dev = mtk_smmu_get_shared_device(dev);
+	lc7_diag_stage("genpd begin");
+	dev_notice(dev, "LC7 stage=genpd begin\n");
 	cmdq_genpd_init(dev, cmdq);
+	lc7_diag_stage("genpd end");
+	dev_notice(dev, "LC7 stage=genpd end\n");
 	cmdq->mbox.chans = devm_kcalloc(dev, CMDQ_THR_MAX_COUNT,
 					sizeof(*cmdq->mbox.chans), GFP_KERNEL);
 	if (!cmdq->mbox.chans)
@@ -3756,7 +3899,11 @@ static int cmdq_probe(struct platform_device *pdev)
 	}
 
 
+	lc7_diag_stage("mailbox-register begin");
+	dev_notice(dev, "LC7 stage=mailbox-register begin\n");
 	err = mbox_controller_register(&cmdq->mbox);
+	lc7_diag_stage("mailbox-register end");
+	dev_notice(dev, "LC7 stage=mailbox-register end rc=%d\n", err);
 	if (err < 0) {
 		cmdq_err("failed to register mailbox:%d", err);
 		return err;
@@ -3892,6 +4039,8 @@ static int cmdq_probe(struct platform_device *pdev)
 	if (cmdq->hwid == 0 && cmdq_print_debug)
 		cmdq_util_reserved_memory_lookup(dev);
 
+	lc7_diag_stage("probe end");
+	dev_notice(dev, "LC7 stage=probe end\n");
 	return 0;
 }
 
@@ -3958,13 +4107,19 @@ static __init int cmdq_drv_init(void)
 
 	cmdq_msg("%s enter", __func__);
 
+	lc7_diag_start();
+	lc7_diag_stage("cmdq-util-init");
 	cmdq_util_init();
+	lc7_diag_stage("platform-driver-register");
 	err = platform_driver_register(&cmdq_drv);
 	if (err) {
 		cmdq_err("platform driver register failed:%d", err);
+		lc7_diag_stop();
 		return err;
 	}
+	lc7_diag_stage("cmdq-helper-init");
 	cmdq_helper_init();
+	lc7_diag_stage("module-init-complete");
 
 	return 0;
 }
