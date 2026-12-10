@@ -55,7 +55,7 @@ struct cmdq_util_controller_fp *cmdq_util_controller;
 #include <linux/jiffies.h>
 #include <linux/slab.h>
 #include <linux/kernel_stat.h>
-#include <linux/sched/debug.h>
+#include <linux/stacktrace.h>
 #include <linux/sched/task.h>
 #include <linux/workqueue.h>
 
@@ -112,8 +112,18 @@ static void lc7_diag_sample(struct work_struct *work)
 			DUMP_PREFIX_NONE, 32, sizeof(unsigned int), soft,
 			sizeof(soft), false);
 	}
-	if (lc7_diag_round == 2 && lc7_diag_task)
-		sched_show_task(lc7_diag_task);
+	if (lc7_diag_round == 2 && lc7_diag_task) {
+		unsigned long entries[16];
+		unsigned int i, count;
+
+		count = stack_trace_save_tsk(lc7_diag_task, entries,
+					 ARRAY_SIZE(entries), 0);
+		pr_notice("cmdq-diag loader pid=%d state=%lx frames=%u cap=16 approximate-if-running\n",
+			  task_pid_nr(lc7_diag_task),
+			  READ_ONCE(lc7_diag_task->__state), count);
+		for (i = 0; i < count; i++)
+			pr_notice("cmdq-diag loader frame=%u %pS\n", i, (void *)entries[i]);
+	}
 	if (++lc7_diag_round < 3) {
 		queue_delayed_work_on(lc7_diag_cpu, lc7_diag_wq,
 			&lc7_diag_work, msecs_to_jiffies(lc7_diag_round == 1 ? 5000 : 7000));
