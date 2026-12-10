@@ -18,6 +18,12 @@
 		     <GIC_SPI 287 IRQ_TYPE_EDGE_RISING>;
 };
 
+/* The 4.19 EMI node owned this IRQ; 6.6 splits out the MPU node. */
+&{/emimpu@10226000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 161 IRQ_TYPE_LEVEL_LOW>;
+};
+
 &{/gce@10238000} {
 	interrupt-parent = <&sysirq>;
 	interrupts = <GIC_SPI 170 IRQ_TYPE_LEVEL_LOW>;
