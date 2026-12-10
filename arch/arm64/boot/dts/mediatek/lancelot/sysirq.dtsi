@@ -193,6 +193,31 @@
 	interrupts = <GIC_SPI 138 IRQ_TYPE_LEVEL_LOW>;
 };
 
+&{/spi1@11010000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 139 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/spi2@11012000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 145 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/spi3@11013000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 146 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/spi4@11014000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 116 IRQ_TYPE_LEVEL_LOW>;
+};
+
+&{/spi5@11015000} {
+	interrupt-parent = <&sysirq>;
+	interrupts = <GIC_SPI 117 IRQ_TYPE_LEVEL_LOW>;
+};
+
 &{/sys_cirq@10204000} {
 	interrupt-parent = <&sysirq>;
 	interrupts = <GIC_SPI 295 IRQ_TYPE_LEVEL_LOW>;
