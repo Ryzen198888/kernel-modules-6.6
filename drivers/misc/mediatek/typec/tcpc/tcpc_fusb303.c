@@ -2000,8 +2000,8 @@ static int fusb303_init_gpio(struct fusb303_chip *chip)
 	struct device *cdev = &chip->client->dev;
 	int ret, raw;
 
-	chip->int_gpiod = devm_gpiod_get_from_of_node(cdev, cdev->of_node,
-		"fusb303,int-gpio", 0, GPIOD_IN, "type_c_port0");
+	chip->int_gpiod = devm_fwnode_gpiod_get_index(cdev, dev_fwnode(cdev),
+		"fusb303,int", 0, GPIOD_IN, "type_c_port0");
 	if (IS_ERR(chip->int_gpiod))
 		return PTR_ERR(chip->int_gpiod);
 	chip->pdata->int_gpio = desc_to_gpio(chip->int_gpiod);
