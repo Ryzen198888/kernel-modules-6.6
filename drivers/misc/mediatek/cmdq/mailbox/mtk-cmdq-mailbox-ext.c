@@ -52,6 +52,8 @@ struct cmdq_util_controller_fp *cmdq_util_controller;
 #include <linux/cpu.h>
 #include <linux/irq.h>
 #include <linux/irqnr.h>
+#include <linux/jiffies.h>
+#include <linux/slab.h>
 #include <linux/kernel_stat.h>
 #include <linux/sched/debug.h>
 #include <linux/sched/task.h>
