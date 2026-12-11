@@ -4,6 +4,8 @@
  */
 
 #include <linux/delay.h>
+#include <linux/cpu.h>
+#include <linux/hrtimer.h>
 #include <linux/of.h>
 #include <linux/io.h>
 #include <linux/kdebug.h>
@@ -37,6 +39,50 @@
 #include <linux/arm-smccc.h>
 
 static struct pt_regs saved_regs;
+
+/* LC13 diagnostic image only: one panic per boot, independent of RCU/workqueues.
+ * Arm only after the existing MRDUMP panic notifier and control block are ready.
+ * Every online CPU gets a hard timer so a CPU0-only stall need not hide evidence.
+ * This is not an NMI watchdog or a guarantee against an all-CPU IRQ-off hang.
+ */
+#define LC13_CAPTURE_NONCE "LCEXP-C13-244866faff7ad0a6a40d678d"
+#define LC13_CAPTURE_SECONDS 60
+static DEFINE_PER_CPU(struct hrtimer, lc13_capture_timer);
+static atomic_t lc13_capture_claimed = ATOMIC_INIT(0);
+
+static enum hrtimer_restart lc13_capture_fire(struct hrtimer *timer)
+{
+	if (atomic_cmpxchg(&lc13_capture_claimed, 0, 1) == 0)
+		panic("LC13 timed diagnostic capture nonce=%s cpu=%u after=%us",
+			LC13_CAPTURE_NONCE, raw_smp_processor_id(),
+			LC13_CAPTURE_SECONDS);
+	return HRTIMER_NORESTART;
+}
+
+static void lc13_capture_arm_cpu(void *unused)
+{
+	struct hrtimer *timer = this_cpu_ptr(&lc13_capture_timer);
+
+	hrtimer_start(timer, ktime_set(LC13_CAPTURE_SECONDS, 0),
+		      HRTIMER_MODE_REL_PINNED_HARD);
+}
+
+static void lc13_capture_arm(void)
+{
+	unsigned int cpu;
+
+	for_each_possible_cpu(cpu) {
+		struct hrtimer *timer = &per_cpu(lc13_capture_timer, cpu);
+
+		hrtimer_init(timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL_HARD);
+		timer->function = lc13_capture_fire;
+	}
+	cpus_read_lock();
+	on_each_cpu(lc13_capture_arm_cpu, NULL, 1);
+	pr_notice("LC13 timed capture armed nonce=%s seconds=%u online=%u hard=1\n",
+		  LC13_CAPTURE_NONCE, LC13_CAPTURE_SECONDS, num_online_cpus());
+	cpus_read_unlock();
+}
 
 static void aee_exception_reboot(int reboot_reason)
 {
@@ -439,6 +485,7 @@ static int __init mrdump_panic_init(void)
 	register_module_notifier(&mrdump_module_nb);
 #endif
 	pr_debug("ipanic: startup\n");
+	lc13_capture_arm();
 	return 0;
 }
 
@@ -447,6 +494,12 @@ arch_initcall(mrdump_panic_init);
 #ifdef MODULE
 static void __exit mrdump_panic_exit(void)
 {
+	unsigned int cpu;
+
+	/* Timers are initialized only after the notifier registration succeeds. */
+	if (mrdump_cblock)
+		for_each_possible_cpu(cpu)
+			hrtimer_cancel(&per_cpu(lc13_capture_timer, cpu));
 	atomic_notifier_chain_unregister(&panic_notifier_list, &panic_blk);
 	unregister_die_notifier(&die_blk);
 #ifdef CONFIG_MODULES
