@@ -196,6 +196,8 @@ static int mtk_usb_extcon_psy_init(struct mtk_extcon_info *extcon)
 	ret = power_supply_reg_notifier(&extcon->psy_nb);
 	if (ret)
 		dev_err(dev, "fail to register notifer\n");
+	else
+		queue_delayed_work(system_power_efficient_wq, &extcon->wq_psy, 0);
 fail:
 	return ret;
 }
