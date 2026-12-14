@@ -2268,6 +2268,15 @@ static int psy_gauge_get_property(struct power_supply *psy,
 		return 0;
 	case POWER_SUPPLY_PROP_TEMP:
 		gm = gauge->gm;
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+		if (!gm || !gm->is_probe_done || gm->disableGM30 || gm->bat_plug_out)
+			return -ENODATA;
+		value = force_get_tbat_internal(gm);
+		if (value == -EHOSTDOWN)
+			return -EIO;
+		gm->battery_temp = value;
+		gm->cur_bat_temp = value;
+#endif
 		if (gm)
 			val->intval = gm->battery_temp * 10;
 		return 0;
@@ -4086,15 +4095,6 @@ static int adc_cali_cdev_init(struct mtk_battery *gm, struct platform_device *pd
 static int mt6358_gauge_probe(struct platform_device *pdev)
 {
 	struct mtk_gauge *gauge;
-	int ret;
-	struct iio_channel *chan_bat_temp;
-
-	chan_bat_temp = devm_iio_channel_get(
-		&pdev->dev, "pmic_battery_temp");
-	if (IS_ERR(chan_bat_temp)) {
-		dev_err(&pdev->dev, "mt6358 requests probe deferral\n");
-		return -EPROBE_DEFER;
-	}
 
 	gauge = devm_kzalloc(&pdev->dev, sizeof(*gauge), GFP_KERNEL);
 	if (!gauge)
@@ -4131,40 +4131,33 @@ static int mt6358_gauge_probe(struct platform_device *pdev)
 
 	gauge->chan_bat_temp = devm_iio_channel_get(
 		&pdev->dev, "pmic_battery_temp");
-	if (IS_ERR(gauge->chan_bat_temp)) {
-		ret = PTR_ERR(gauge->chan_bat_temp);
-		dev_err(&pdev->dev,  "pmic_battery_temp auxadc get fail, ret=%d\n", ret);
-	}
+	if (IS_ERR(gauge->chan_bat_temp))
+		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->chan_bat_temp),
+				     "missing chan_bat_temp\n");
 
 	gauge->chan_bat_voltage = devm_iio_channel_get(
 		&pdev->dev, "pmic_battery_voltage");
-	if (IS_ERR(gauge->chan_bat_voltage)) {
-		ret = PTR_ERR(gauge->chan_bat_voltage);
-		dev_err(&pdev->dev,  "chan_bat_voltage auxadc get fail, ret=%d\n", ret);
-	}
+	if (IS_ERR(gauge->chan_bat_voltage))
+		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->chan_bat_voltage),
+				     "missing chan_bat_voltage\n");
 
 	gauge->chan_bif = devm_iio_channel_get(
 		&pdev->dev, "pmic_bif_voltage");
-	if (IS_ERR(gauge->chan_bif)) {
-		ret = PTR_ERR(gauge->chan_bif);
-		dev_err(&pdev->dev,  "pmic_bif_voltage auxadc get fail, ret=%d\n", ret);
-	}
+	if (IS_ERR(gauge->chan_bif))
+		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->chan_bif),
+				     "missing chan_bif\n");
 
 	gauge->chan_ptim_bat_voltage = devm_iio_channel_get(
 		&pdev->dev, "pmic_ptim_voltage");
-	if (IS_ERR(gauge->chan_ptim_bat_voltage)) {
-		ret = PTR_ERR(gauge->chan_ptim_bat_voltage);
-		dev_err(&pdev->dev,  "chan_ptim_bat_voltage auxadc get fail, ret=%d\n",
-			ret);
-	}
+	if (IS_ERR(gauge->chan_ptim_bat_voltage))
+		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->chan_ptim_bat_voltage),
+				     "missing chan_ptim_bat_voltage\n");
 
 	gauge->chan_ptim_r = devm_iio_channel_get(
 		&pdev->dev, "pmic_ptim_r");
-	if (IS_ERR(gauge->chan_ptim_r)) {
-		ret = PTR_ERR(gauge->chan_ptim_r);
-		dev_err(&pdev->dev,  "chan_ptim_r auxadc get fail, ret=%d\n",
-			ret);
-	}
+	if (IS_ERR(gauge->chan_ptim_r))
+		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->chan_ptim_r),
+				     "missing chan_ptim_r\n");
 
 	gauge->hw_status.car_tune_value = 1000;
 	gauge->hw_status.r_fg_value = 50;
@@ -4185,6 +4178,9 @@ static int mt6358_gauge_probe(struct platform_device *pdev)
 	gauge->psy_cfg.drv_data = gauge;
 	gauge->psy = power_supply_register(&pdev->dev, &gauge->psy_desc,
 			&gauge->psy_cfg);
+	if (IS_ERR(gauge->psy))
+		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->psy),
+				     "gauge registration failed\n");
 	mt6358_sysfs_create_group(gauge);
 	initial_set(gauge, 0, 0);
 	battery_init(pdev);

@@ -786,9 +786,17 @@ static int get_auxadc_out(struct mt635x_auxadc_device *adc_dev,
 	if (auxadc_chan->convert_fn)
 		auxadc_chan->convert_fn(adc_dev, 1);
 #endif
-	regmap_write(adc_dev->regmap,
-		     auxadc_chan->regs->rqst_reg,
-		     BIT(auxadc_chan->regs->rqst_shift));
+	ret = regmap_write(adc_dev->regmap, auxadc_chan->regs->rqst_reg,
+			   BIT(auxadc_chan->regs->rqst_shift));
+	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) && ret &&
+	    (auxadc_chan == &auxadc_chans[AUXADC_BAT_TEMP] ||
+	     auxadc_chan == &auxadc_chans[AUXADC_VBIF])) {
+#if AUXADC_DEBUG
+		if (auxadc_chan->convert_fn)
+			auxadc_chan->convert_fn(adc_dev, 0);
+#endif
+		return ret;
+	}
 	usleep_range(auxadc_chan->avg_num * AUXADC_AVG_TIME_US,
 		     (auxadc_chan->avg_num + 1) * AUXADC_AVG_TIME_US);
 
@@ -850,6 +858,10 @@ static int mt635x_auxadc_read_raw(struct iio_dev *indio_dev,
 
 	pm_relax(adc_dev->dev);
 	mutex_unlock(&adc_dev->lock);
+	/* Never convert stale BAT_TEMP/VBIF data into a successful sample. */
+	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) && ret < 0 &&
+	    (chan->channel == AUXADC_BAT_TEMP || chan->channel == AUXADC_VBIF))
+		return ret;
 	if (ret != -ETIMEDOUT && ret < 0)
 		goto err;
 

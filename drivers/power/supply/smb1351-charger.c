@@ -190,6 +190,14 @@ struct smb1351_charger {
 	unsigned int precharge_current_ua;
 	unsigned int charge_term_current_ua;
 	unsigned int input_current_limit_ua;
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+	unsigned int requested_ua;
+	unsigned int board_limit_ua;
+	unsigned int cooling_state;
+	bool own_suspend;
+	bool fault_suspend;
+	bool ready;
+#endif
 	struct gpio_desc *enable_gpio;
 };
 
@@ -247,6 +255,113 @@ static int smb1351_set_fast_charge_current(struct smb1351_charger *chip,
 				   FIELD_PREP(SMB1351_FAST_CHG_CURRENT_MASK, i));
 }
 
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+/* Cumulative minimum of the six MT6768 4.19 DCP/QC2/QC3 mitigation
+ * curves. No reliable QC classification here. Never raise the board limit
+ * (500 mA), nor round a sub-minimum request up to the first AC step.
+ */
+static const unsigned int lancelot_icl_ua[] = {
+	UINT_MAX, 1400000, 1400000, 1300000, 1200000, 1200000,
+	1100000, 1000000, 900000, 900000, 900000, 900000,
+	500000, 500000, 500000, 500000, 500000, 500000,
+	500000, 500000, 500000, 500000, 500000, 400000, 300000,
+};
+
+static int lancelot_check_input(struct smb1351_charger *chip, bool suspend)
+{
+	unsigned int ctrl, cmd, config;
+	int ret;
+
+	ret = regmap_read(chip->regmap, SMB1351_VARIOUS_FUNC_REG, &config);
+	if (ret)
+		return ret;
+	if (!(config & SMB1351_SUSPEND_MODE_CTRL_BY_I2C))
+		return -EIO;
+	ret = regmap_read(chip->regmap, SMB1351_CMD_INPUT_LIMIT_REG, &cmd);
+	if (ret)
+		return ret;
+	if (cmd & SMB1351_CMD_SUSPEND_MODE_BIT)
+		return suspend ? 0 : -EIO;
+	if (suspend || !(cmd & SMB1351_CMD_INPUT_CURRENT_MODE_BIT) ||
+	    (cmd & SMB1351_CMD_USB_2_3_SEL_BIT) ||
+	    (cmd & SMB1351_CMD_USB_1_5_AC_CTRL_MASK) != SMB1351_CMD_USB_500_MODE)
+		return -EIO;
+	ret = regmap_read(chip->regmap, SMB1351_CHG_CURRENT_CTRL_REG, &ctrl);
+	if (ret)
+		return ret;
+	return (ctrl & SMB1351_AC_INPUT_CURRENT_LIMIT_MASK) ? -EIO : 0;
+}
+
+/* Latch until reprobe so IRQ replay cannot release a failed vote. */
+static int lancelot_fail_safe(struct smb1351_charger *chip, int error)
+{
+	int ret;
+
+	chip->fault_suspend = true;
+	ret = smb1351_masked_write(chip, SMB1351_CMD_INPUT_LIMIT_REG,
+				   SMB1351_CMD_SUSPEND_MODE_BIT, SMB1351_CMD_SUSPEND_MODE_BIT);
+	if (ret || lancelot_check_input(chip, true)) {
+		dev_err_ratelimited(chip->dev, "input suspend unconfirmed after I/O error\n");
+	} else {
+		chip->input_current_limit_ua = 0;
+	}
+	return error;
+}
+
+/* Caller serializes ordinary requests, cooling votes and IRQ replay. */
+static int lancelot_apply_input(struct smb1351_charger *chip, unsigned int request,
+				unsigned int state)
+{
+	unsigned int limit, cmd, mask, value;
+	bool suspend, inherited;
+	int ret;
+
+	if (state >= ARRAY_SIZE(lancelot_icl_ua))
+		return -EINVAL;
+	limit = min3(request, chip->board_limit_ua, lancelot_icl_ua[state]);
+	suspend = chip->fault_suspend || limit < input_current_table[0];
+	ret = regmap_read(chip->regmap, SMB1351_CMD_INPUT_LIMIT_REG, &cmd);
+	if (ret)
+		goto fail;
+	inherited = (cmd & SMB1351_CMD_SUSPEND_MODE_BIT) && !chip->own_suspend;
+	if (suspend) {
+		mask = value = SMB1351_CMD_SUSPEND_MODE_BIT;
+	} else {
+		ret = smb1351_masked_write(chip, SMB1351_CHG_CURRENT_CTRL_REG,
+					   SMB1351_AC_INPUT_CURRENT_LIMIT_MASK, 0);
+		if (ret)
+			goto fail;
+		mask = SMB1351_CMD_INPUT_CURRENT_MODE_BIT | SMB1351_CMD_USB_2_3_SEL_BIT |
+			SMB1351_CMD_USB_1_5_AC_CTRL_MASK;
+		if (chip->own_suspend)
+			mask |= SMB1351_CMD_SUSPEND_MODE_BIT;
+		value = SMB1351_CMD_INPUT_CURRENT_MODE_BIT | SMB1351_CMD_USB_500_MODE;
+	}
+	ret = smb1351_masked_write(chip, SMB1351_CMD_INPUT_LIMIT_REG, mask, value);
+	if (!ret)
+		ret = lancelot_check_input(chip, suspend || inherited);
+	if (ret)
+		goto fail;
+	if (chip->fault_suspend) {
+		chip->input_current_limit_ua = 0;
+		return -EIO;
+	}
+	chip->own_suspend = suspend && !inherited;
+	chip->requested_ua = request;
+	chip->cooling_state = state;
+	chip->input_current_limit_ua = (suspend || inherited) ? 0 : input_current_table[0];
+	return 0;
+
+fail:
+	return lancelot_fail_safe(chip, ret);
+}
+
+static int smb1351_set_input_current_limit(struct smb1351_charger *chip,
+					   unsigned int current_ua)
+{
+	return lancelot_apply_input(chip, current_ua, chip->cooling_state);
+}
+#else
 static int smb1351_set_input_current_limit(struct smb1351_charger *chip,
 					   unsigned int current_ua)
 {
@@ -282,6 +397,8 @@ static int smb1351_set_input_current_limit(struct smb1351_charger *chip,
 				   SMB1351_CMD_USB_1_5_AC_CTRL_MASK,
 				   SMB1351_CMD_INPUT_CURRENT_MODE_BIT | cmd_mode);
 }
+
+#endif
 
 static int smb1351_set_float_voltage(struct smb1351_charger *chip,
 				     unsigned int voltage_uv)
@@ -348,12 +465,14 @@ static int smb1351_hw_init(struct smb1351_charger *chip)
 {
 	int ret;
 
-	/* Disable watchdog timer */
+	/* Preserve the watchdog configuration inherited on Lancelot. */
+#ifndef CONFIG_MATCH_XIAOMI_LANCELOT
 	ret = smb1351_masked_write(chip, SMB1351_WDOG_SAFETY_TIMER_CTRL_REG,
 				   SMB1351_WDOG_TIMER_EN_BIT, 0);
 	if (ret)
 		return ret;
 
+#endif
 	/* Set minimum system voltage to 3.15V */
 	ret = smb1351_masked_write(chip, SMB1351_THERM_A_CTRL_REG,
 				   SMB1351_MIN_SYS_VOLTAGE_MASK, 0);
@@ -536,6 +655,23 @@ static int smb1351_usb_get_property(struct power_supply *psy,
 			val->intval = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 		return 0;
 
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX:
+		val->intval = ARRAY_SIZE(lancelot_icl_ua) - 1;
+		return 0;
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT: {
+		guard(mutex)(&chip->lock);
+		if (!chip->ready)
+			return -ENODATA;
+		ret = lancelot_check_input(chip, !chip->input_current_limit_ua);
+		if (ret)
+			return lancelot_fail_safe(chip, ret);
+		if (chip->fault_suspend)
+			return -EIO;
+		val->intval = chip->cooling_state;
+		return 0;
+	}
+#endif
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 		val->intval = chip->input_current_limit_ua;
@@ -571,6 +707,14 @@ static int smb1351_usb_set_property(struct power_supply *psy,
 
 	guard(mutex)(&chip->lock);
 
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+	if (!chip->ready)
+		return -EAGAIN;
+	if (val->intval < 0)
+		return -EINVAL;
+	if (psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT)
+		return lancelot_apply_input(chip, chip->requested_ua, val->intval);
+#endif
 	switch (psp) {
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
@@ -608,6 +752,10 @@ static enum power_supply_property smb1351_usb_properties[] = {
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_CHARGE_TYPE,
 	POWER_SUPPLY_PROP_USB_TYPE,
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT,
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX,
+#endif
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	POWER_SUPPLY_PROP_CURRENT_MAX,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
@@ -688,7 +836,9 @@ static irqreturn_t smb1351_irq_handler(int irq, void *data)
 {
 	struct smb1351_charger *chip = data;
 	u8 irq_stat[SMB1351_IRQ_NUM_REGS];
+#ifndef CONFIG_MATCH_XIAOMI_LANCELOT
 	unsigned int stat1;
+#endif
 	int ret;
 
 	/* Reading IRQ registers clears them */
@@ -697,6 +847,14 @@ static irqreturn_t smb1351_irq_handler(int irq, void *data)
 	if (ret)
 		dev_err(chip->dev, "Failed to read IRQ status: %d\n", ret);
 
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+	{
+		guard(mutex)(&chip->lock);
+		ret = smb1351_set_input_current_limit(chip, chip->requested_ua);
+		if (ret)
+			dev_err_ratelimited(chip->dev, "input limit replay: %d\n", ret);
+	}
+#else
 	regmap_read(chip->regmap, SMB1351_STATUS_1_REG, &stat1);
 
 	if (stat1 & SMB1351_STATUS_INPUT_USB_BIT) {
@@ -707,6 +865,7 @@ static irqreturn_t smb1351_irq_handler(int irq, void *data)
 				     SMB1351_CMD_CHG_EN_BIT);
 	}
 
+#endif
 	power_supply_changed(chip->usb_psy);
 
 	return IRQ_HANDLED;
@@ -779,6 +938,11 @@ static int smb1351_probe(struct i2c_client *client)
 		/* 500mA safe limit */
 		chip->input_current_limit_ua = 500000;
 
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+	chip->board_limit_ua = min(chip->input_current_limit_ua, input_current_table[0]);
+	chip->requested_ua = chip->input_current_limit_ua;
+	chip->cooling_state = 0;
+#endif
 	chip->enable_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_HIGH);
 	if (IS_ERR(chip->enable_gpio))
 		return dev_err_probe(dev, PTR_ERR(chip->enable_gpio),
@@ -806,6 +970,11 @@ static int smb1351_probe(struct i2c_client *client)
 			return ret;
 	}
 
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+	mutex_lock(&chip->lock);
+	chip->ready = true;
+	mutex_unlock(&chip->lock);
+#endif
 	return 0;
 }
 

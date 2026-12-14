@@ -4661,21 +4661,21 @@ unsigned int TempConverBattThermistor(struct mtk_battery *gm, int temp)
 {
 	int RES1 = 0, RES2 = 0;
 	int TMP1 = 0, TMP2 = 0;
-	int i;
+	int i, last = IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) ? 26 : 20;
 	unsigned int TBatt_R_Value = 0xffff;
 	struct fg_temp *ptable;
 	ptable = gm->tmp_table;
 
 
-	if (temp >= ptable[20].BatteryTemp) {
-		TBatt_R_Value = ptable[20].TemperatureR;
+	if (temp >= ptable[last].BatteryTemp) {
+		TBatt_R_Value = ptable[last].TemperatureR;
 	} else if (temp <= ptable[0].BatteryTemp) {
 		TBatt_R_Value = ptable[0].TemperatureR;
 	} else {
 		RES1 = ptable[0].TemperatureR;
 		TMP1 = ptable[0].BatteryTemp;
 
-		for (i = 0; i <= 20; i++) {
+		for (i = 0; i <= last; i++) {
 			if (temp <= ptable[i].BatteryTemp) {
 				RES2 = ptable[i].TemperatureR;
 				TMP2 = ptable[i].BatteryTemp;

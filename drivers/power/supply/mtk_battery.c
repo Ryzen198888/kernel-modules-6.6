@@ -670,13 +670,13 @@ int adc_battemp(struct mtk_battery *gm, int res)
 	ptable = gm->tmp_table;
 	if (res >= ptable[0].TemperatureR) {
 		tbatt_value = -40;
-	} else if (res <= ptable[20].TemperatureR) {
-		tbatt_value = 60;
+	} else if (res <= ptable[ARRAY_SIZE(fg_temp_table) - 1].TemperatureR) {
+		tbatt_value = ptable[ARRAY_SIZE(fg_temp_table) - 1].BatteryTemp;
 	} else {
 		res1 = ptable[0].TemperatureR;
 		tmp1 = ptable[0].BatteryTemp;
 
-		for (i = 0; i <= 20; i++) {
+		for (i = 0; i < ARRAY_SIZE(fg_temp_table); i++) {
 			if (res >= ptable[i].TemperatureR) {
 				res2 = ptable[i].TemperatureR;
 				tmp2 = ptable[i].BatteryTemp;
@@ -712,6 +712,11 @@ int volttotemp(struct mtk_battery *gm, int dwVolt, int volt_cali)
 	tres_temp = (gm->rbat.rbat_pull_up_r * (long long) dwVolt);
 	ret = gauge_get_property(gm, GAUGE_PROP_BIF_VOLTAGE,
 		&vbif28_raw);
+
+	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) &&
+	    (ret < 0 || vbif28_raw < 2500 || vbif28_raw > 3000 ||
+	     dwVolt <= 0 || dwVolt >= vbif28_raw + volt_cali))
+		return -EHOSTDOWN;
 
 	if (ret != -ENOTSUPP) {
 		vbif28 = vbif28_raw + volt_cali;
@@ -763,6 +768,9 @@ int force_get_tbat_internal(struct mtk_battery *gm)
 	ret = gauge_get_property(gm, GAUGE_PROP_BATTERY_TEMPERATURE_ADC,
 		&bat_temperature_volt);
 
+	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) &&
+	    (ret < 0 || bat_temperature_volt <= 0))
+		return -EHOSTDOWN;
 	if (ret == -EHOSTDOWN)
 		return ret;
 
@@ -776,8 +784,10 @@ int force_get_tbat_internal(struct mtk_battery *gm)
 		else
 			fg_meter_res_value = 0;
 
-		gauge_get_property_control(gm, GAUGE_PROP_BATTERY_CURRENT,
+		ret = gauge_get_property_control(gm, GAUGE_PROP_BATTERY_CURRENT,
 			&fg_current_temp, 0);
+		if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) && ret < 0)
+			return -EHOSTDOWN;
 
 		gm->ibat = fg_current_temp;
 
@@ -815,6 +825,8 @@ int force_get_tbat_internal(struct mtk_battery *gm)
 			volttotemp(gm,
 			bat_temperature_volt,
 			vol_cali);
+		if (bat_temperature_val == -EHOSTDOWN)
+			return -EHOSTDOWN;
 	}
 
 	bm_notice(gm, "[%s] %d,%d,%d,%d,%d,%d r:%d %d %d\n",
@@ -1442,7 +1454,7 @@ void fg_custom_init_from_header(struct mtk_battery *gm)
 	}
 
 	/* init battery temperature table */
-	gm->rbat.type = 10;
+	gm->rbat.type = IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) ? 100 : 10;
 	gm->rbat.rbat_pull_up_r = RBAT_PULL_UP_R;
 	gm->rbat.rbat_pull_up_volt = RBAT_PULL_UP_VOLT;
 	gm->rbat.bif_ntc_r = BIF_NTC_R;

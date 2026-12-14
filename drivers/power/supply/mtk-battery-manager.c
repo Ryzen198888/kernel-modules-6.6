@@ -23,6 +23,7 @@
 #include <linux/sched/clock.h>
 #include <linux/reboot.h>	/*kernel_power_off*/
 #include <linux/suspend.h>
+#include <linux/thermal.h>
 #include <net/sock.h>
 
 #include "mtk_battery.h"
@@ -1214,7 +1215,10 @@ static int bs_psy_get_property(struct power_supply *psy,
 		ret = 0;
 		break;
 	case POWER_SUPPLY_PROP_TEMP:
-
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+		if (bm->gm_no == 1)
+			return power_supply_get_property(bm->gm1->gauge->psy, psp, val);
+#endif
 		count = 0;
 		if (bm->gm1 != NULL)
 			if(!bm->gm1->bat_plug_out) {
@@ -1458,7 +1462,7 @@ static void mtk_battery_external_power_changed(struct power_supply *psy)
 	bm->chr_type = cur_chr_type;
 }
 
-void bm_battery_service_init(struct mtk_battery_manager *bm)
+static int bm_battery_service_init(struct mtk_battery_manager *bm)
 {
 	struct battery_data *bs_data;
 
@@ -1485,13 +1489,13 @@ void bm_battery_service_init(struct mtk_battery_manager *bm)
 	power_supply_register(
 		bm->dev, &bm->bs_data.psd, &bm->bs_data.psy_cfg);
 	if (IS_ERR(bm->bs_data.psy))
-		pr_err("[BAT_probe] power_supply_register Battery Fail !!\n");
+		return PTR_ERR(bm->bs_data.psy);
 
 	bm->gm1->fixed_uisoc = 0xffff;
 	if (bm->gm_no == 2)
 		bm->gm2->fixed_uisoc = 0xffff;
 
-	mtk_battery_external_power_changed(bm->bs_data.psy);
+	return 0;
 }
 
 void mtk_bm_send_to_user(struct mtk_battery_manager *bm, u32 pid,
@@ -1808,12 +1812,57 @@ void bm_custom_init_from_dts(struct platform_device *pdev, struct mtk_battery_ma
 		bm->disable_quick_shutdown, bm->vsys_det_voltage1, bm->vsys_det_voltage2);
 }
 
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+static int lancelot_get_max(struct thermal_cooling_device *cdev, unsigned long *state)
+{
+	union power_supply_propval val;
+	int ret = power_supply_get_property(cdev->devdata,
+			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX, &val);
+
+	if (!ret)
+		*state = val.intval;
+	return ret;
+}
+
+static int lancelot_get_state(struct thermal_cooling_device *cdev, unsigned long *state)
+{
+	union power_supply_propval val;
+	int ret = power_supply_get_property(cdev->devdata,
+			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
+
+	if (!ret)
+		*state = val.intval;
+	return ret;
+}
+
+static int lancelot_set_state(struct thermal_cooling_device *cdev, unsigned long state)
+{
+	union power_supply_propval val;
+
+	if (state > INT_MAX)
+		return -EINVAL;
+	val.intval = state;
+	return power_supply_set_property(cdev->devdata,
+			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
+}
+
+static const struct thermal_cooling_device_ops lancelot_battery_ops = {
+	.get_max_state = lancelot_get_max,
+	.get_cur_state = lancelot_get_state,
+	.set_cur_state = lancelot_set_state,
+};
+#endif
+
 static int mtk_bm_probe(struct platform_device *pdev)
 {
 	struct mtk_battery_manager *bm;
 	struct power_supply *psy;
 	struct mtk_gauge *gauge;
 	int ret = 0;
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+	struct thermal_cooling_device *cdev;
+	union power_supply_propval val;
+#endif
 
 	pr_err("[%s] 20231205-1\n", __func__);
 	bm = devm_kzalloc(&pdev->dev, sizeof(*bm), GFP_KERNEL);
@@ -1828,6 +1877,25 @@ static int mtk_bm_probe(struct platform_device *pdev)
 
 	psy = devm_power_supply_get_by_phandle(&pdev->dev,
 								 "gauge1");
+
+	bm->bs_data.chg_psy = devm_power_supply_get_by_phandle(&pdev->dev, "charger");
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+	if (IS_ERR_OR_NULL(psy) || IS_ERR_OR_NULL(bm->bs_data.chg_psy))
+		return dev_err_probe(&pdev->dev, -EPROBE_DEFER, "waiting for gauge/charger\n");
+	gauge = power_supply_get_drvdata(psy);
+	if (!gauge || !gauge->gm || !gauge->gm->is_probe_done)
+		return -EPROBE_DEFER;
+	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_TEMP, &val);
+	if (ret)
+		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
+				     "no battery temperature: %d\n", ret);
+	dev_info(&pdev->dev, "initial battery temperature %d deci-C\n", val.intval);
+	ret = power_supply_get_property(bm->bs_data.chg_psy,
+					POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
+	if (ret)
+		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
+				     "charger control unavailable: %d\n", ret);
+#endif
 
 	/*
 	 * The gauge may probe after us (it waits for its ADC channels). Without
@@ -1898,6 +1966,17 @@ static int mtk_bm_probe(struct platform_device *pdev)
 	init_waitqueue_head(&bm->wait_que);
 
 
+	ret = bm_battery_service_init(bm);
+	if (ret) {
+		bm->gm1->bm = NULL;
+		bm->gm1->netlink_send = NULL;
+		if (bm->gm2) {
+			bm->gm2->bm = NULL;
+			bm->gm2->netlink_send = NULL;
+		}
+		return dev_err_probe(&pdev->dev, ret, "battery supply registration failed\n");
+	}
+
 	bm->bm_wakelock = wakeup_source_register(NULL, "battery_manager_wakelock");
 	spin_lock_init(&bm->slock);
 
@@ -1919,18 +1998,22 @@ static int mtk_bm_probe(struct platform_device *pdev)
 
 	kthread_run(battery_manager_routine_thread, bm, "battery_manager_thread");
 
-	bm->bs_data.chg_psy = devm_power_supply_get_by_phandle(&pdev->dev, "charger");
-	if (IS_ERR_OR_NULL(bm->bs_data.chg_psy))
-		pr_err("[%s]Fail to get chg_psy!\n", __func__);
-
-	bm_battery_service_init(bm);
 	mtk_bm_create_netlink(pdev);
-
-	mtk_power_misc_init(bm, &bm->sdc);
 
 	bm->sdc.sdc_wakelock = wakeup_source_register(NULL, "battery_manager_sdc_wakelock");
 	spin_lock_init(&bm->sdc.slock);
+	mtk_power_misc_init(bm, &bm->sdc);
+	mtk_battery_external_power_changed(bm->bs_data.psy);
 
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+	/* Keep battery monitoring and shutdown active even on CDEV failure. */
+	cdev = devm_thermal_of_cooling_device_register(&pdev->dev, NULL, "battery",
+				bm->bs_data.chg_psy, &lancelot_battery_ops);
+	if (IS_ERR(cdev))
+		dev_err(&pdev->dev, "battery cooling registration failed: %ld\n", PTR_ERR(cdev));
+	else
+		dev_info(&pdev->dev, "battery cooling via %s\n", bm->bs_data.chg_psy->desc->name);
+#endif
 	return 0;
 }
 

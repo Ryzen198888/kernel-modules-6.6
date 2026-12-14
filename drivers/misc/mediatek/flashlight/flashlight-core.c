@@ -116,7 +116,11 @@ static int fl_enable(struct flashlight_dev *fdev, int enable)
 
 	/* consider pt status */
 #ifdef CONFIG_MTK_FLASHLIGHT_DLPT
-	kicker_pbm_by_flash(enable);
+	/* The shared J19 emitter accounts for all paths, including hardware
+	 * error, thermal cutoff, timeout, strobe, release and suspend.
+	 */
+	if (strcmp(fdev->dev_id.name, "flashlights_led191"))
+		kicker_pbm_by_flash(enable);
 #endif
 #ifdef CONFIG_MTK_FLASHLIGHT_PT
 	if (pt_is_low(pt_low_vol, pt_low_bat, pt_over_cur) == 2)
@@ -1076,8 +1080,11 @@ static ssize_t flashlight_strobe_store(struct device *dev,
 			fl_arg.channel, fl_arg.decouple);
 
 	if (fdev->ops) {
-		fdev->ops->flashlight_strobe_store(fl_arg);
-		ret = size;
+		if (fdev->sw_disable_status == FLASHLIGHT_SW_DISABLE_ON)
+			return -EPERM;
+		ret = fdev->ops->flashlight_strobe_store(fl_arg);
+		if (ret >= 0)
+			ret = size;
 	} else {
 		pr_info("Failed with no flashlight ops\n");
 		ret = -1;

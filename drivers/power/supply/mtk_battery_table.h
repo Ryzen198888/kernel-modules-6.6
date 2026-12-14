@@ -202,6 +202,44 @@ int g_temperature[MAX_TABLE] = {
 };
 
 
+#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
+/* MT6768 4.19 mtk_battery_table.h, TARGET_PRODUCT_LANCELOT. */
+#define BAT_NTC_10 0
+#define BAT_NTC_47 0
+#define BAT_NTC_100 1
+#define RBAT_PULL_UP_R 100000
+#define RBAT_PULL_UP_VOLT 2800
+#define BIF_NTC_R 16000
+struct fg_temp fg_temp_table[27] = {
+		{-40, 4251000},
+		{-35, 3005000},
+		{-30, 2149000},
+		{-25, 1554000},
+		{-20, 1135000},
+		{-15, 837800},
+		{-10, 624100},
+		{-5, 469100},
+		{0, 355600},
+		{5, 271800},
+		{10, 209400},
+		{15, 162500},
+		{20, 127000},
+		{25, 100000},
+		{30, 79230},
+		{35, 63180},
+		{40, 50680},
+		{45, 40900},
+		{50, 33190},
+		{55, 27090},
+		{60, 22220},
+		{65, 18320},
+		{70, 15180},
+		{75, 12640},
+		{80, 10580},
+		{85, 8887},
+		{90, 7500}
+};
+#else
 #define BAT_NTC_10 1
 #define BAT_NTC_47 0
 
@@ -268,6 +306,7 @@ struct fg_temp fg_temp_table[21] = {
 		{60, 11210}
 };
 #endif
+#endif /* CONFIG_MATCH_XIAOMI_LANCELOT */
 
 
 
