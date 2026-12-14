@@ -42,6 +42,9 @@
 #include <linux/notifier.h>
 #endif
 #include "focaltech_core.h"
+#include <linux/lancelot_j19_touch.h>
+#include <linux/xiaomi_lcm.h>
+#include <drm/drm_mipi_dsi.h>
 
 /*****************************************************************************
 * Private constant and macro definitions using #define
@@ -65,7 +68,7 @@ char fts_lockdown[17] = {0};
 *****************************************************************************/
 struct fts_ts_data *fts_data;
 extern int32_t fts_extra_proc_init(void);
-extern int32_t fts_extra_proc_deinit(void);
+extern void fts_extra_proc_deinit(void);
 #ifdef FTS_TP_DATA_DUMP_EN
 extern	int	fts_tp_data_dump_proc_init(void);
 extern	void fts_tp_data_dump_proc_exit(void);
@@ -79,9 +82,6 @@ extern atomic_t lcm_ready;
 /*****************************************************************************
 * Static function prototypes
 *****************************************************************************/
-static int fts_ts_suspend(struct device *dev);
-static int fts_ts_resume(struct device *dev);
-
 int fts_check_cid(struct fts_ts_data *ts_data, u8 id_h)
 {
 	int i = 0;
@@ -113,18 +113,19 @@ int fts_wait_tp_to_valid(void)
 {
 	int ret = 0;
 	int cnt = 0;
-	u8 idh = 0;
-	struct fts_ts_data *ts_data = fts_data;
-	u8 chip_idh = ts_data->ic_info.ids.chip_idh;
+	u8 idh = 0, idl = 0;
+	struct ft_chip_t *ids = &fts_data->ic_info.ids;
 
 	do {
 		ret = fts_read_reg(FTS_REG_CHIP_ID, &idh);
-		if ((idh == chip_idh) || (fts_check_cid(ts_data, idh) == 0)) {
-			FTS_INFO("TP Ready,Device ID:0x%02x", idh);
+		if (!ret)
+			ret = fts_read_reg(FTS_REG_CHIP_ID2, &idl);
+		if (!ret && idh == ids->chip_idh && idl == ids->chip_idl) {
+			FTS_INFO("TP Ready,Device ID:0x%02x%02x", idh, idl);
 			return 0;
-		} else
-			FTS_DEBUG("TP Not Ready,ReadData:0x%02x,ret:%d", idh, ret);
-
+		}
+		if (ret == -EHOSTDOWN)
+			return ret;
 		cnt++;
 		msleep(INTERVAL_READ_REG);
 	} while ((cnt * INTERVAL_READ_REG) < TIMEOUT_READ_REG);
@@ -142,14 +143,17 @@ int fts_wait_tp_to_valid(void)
 void fts_tp_state_recovery(struct fts_ts_data *ts_data)
 {
 	FTS_FUNC_ENTER();
-	/* wait tp stable */
-	fts_wait_tp_to_valid();
+	if (fts_wait_tp_to_valid()) {
+		ts_data->fw_is_running = false;
+		return;
+	}
 	/* recover TP charger state 0x8B */
 	/* recover TP glove state 0xC0 */
 	/* recover TP cover state 0xC1 */
 	fts_ex_mode_recovery(ts_data);
-	/* recover TP gesture state 0xD0 */
+#if FTS_GESTURE_EN
 	fts_gesture_recovery(ts_data);
+#endif
 	FTS_FUNC_EXIT();
 }
 /* Huaqin add for HQ-158437 by gaoxue at 2021/10/25 start */
@@ -160,33 +164,43 @@ extern atomic_t lcm_valid_irq;
 /* Huaqin add for HQ-174687 by jiangyue at 2021/12/31 end */
 #endif
 /* Huaqin add for HQ-158437 by gaoxue at 2021/10/25 end */
+/* Already loaded MT6768 pinctrl debug provider. No pin requests or writes. */
+extern void gpio_dump_regs_range(int start, int end);
+
 int fts_reset_proc(int hdelayms)
 {
-	/* Huaqin add for HQ-158437 by gaoxue at 2021/10/25 start */
-        #ifdef CONFIG_MI_ERRFLAG_ESD_CHECK_ENABLE
-                atomic_set(&lcm_ready,0);
-		/* Huaqin add for HQ-174687 by jiangyue at 2021/12/31 start */
-		atomic_set(&lcm_valid_irq,1);
-		/* Huaqin add for HQ-174687 by jiangyue at 2021/12/31 end */
-                FTS_INFO("[ESD]atomic_set(&lcm_ready,0)\n");
-        #endif
-        /* Huaqin add for HQ-158437 by gaoxue at 2021/10/25 end */
-	gpio_direction_output(fts_data->pdata->reset_gpio, 0);
-	/* ����kernel msleep����ʱ���Ʈ��1ms�п��ܱ��20ms�����Բ���mdelay(2)
-	   ���ʵ�����ⷢ�ֲ���Ʈ�ܳ���Ҳ���Բ��ģ���Ҫ��Ӱ��FW����ʱ��
-	   msleep(1);*/
-	mdelay(2);
-	gpio_direction_output(fts_data->pdata->reset_gpio, 1);
-	if (hdelayms) {
-		msleep(hdelayms);
+	int ret;
+
+	if (!fts_io_begin(fts_data))
+		return -EHOSTDOWN;
+	ret = gpio_direction_output(fts_data->pdata->reset_gpio, 0);
+	if (!ret) {
+		if (fts_data->rom_trace.active)
+			fts_data->rom_trace.low_ns = ktime_get_ns();
+		msleep(1); /* Lancelot 4.19 reset pulse */
+		ret = gpio_direction_output(fts_data->pdata->reset_gpio, 1);
+		if (!ret && fts_data->rom_trace.active)
+			fts_data->rom_trace.released_ns = ktime_get_ns();
 	}
-	/* Huaqin add for HQ-158437 by gaoxue at 2021/10/25 start */
-        #ifdef CONFIG_MI_ERRFLAG_ESD_CHECK_ENABLE
-                atomic_set(&lcm_ready,1);
-                FTS_INFO("[ESD]atomic_set(&lcm_ready,1)\n");
-        #endif
-        /* Huaqin add for HQ-158437 by gaoxue at 2021/10/25 end */
-	return 0;
+	if (!ret && hdelayms)
+		msleep(hdelayms);
+	fts_io_end(fts_data);
+	return ret;
+}
+
+/* Every physical transaction participates in the powerdown barrier. */
+bool fts_io_begin(struct fts_ts_data *ts)
+{
+	down_read(&ts->io_lock);
+	if (!smp_load_acquire(&ts->io_active) && READ_ONCE(ts->lifecycle_owner) != current) {
+		up_read(&ts->io_lock);
+		return false;
+	}
+	return true;
+}
+void fts_io_end(struct fts_ts_data *ts)
+{
+	up_read(&ts->io_lock);
 }
 
 void fts_irq_disable(void)
@@ -196,7 +210,7 @@ void fts_irq_disable(void)
 	FTS_FUNC_ENTER();
 	spin_lock_irqsave(&fts_data->irq_lock, irqflags);
 
-	if (!fts_data->irq_disabled) {
+	if (fts_data->irq_ready && !fts_data->irq_disabled) {
 		disable_irq_nosync(fts_data->irq);
 		fts_data->irq_disabled = true;
 	}
@@ -212,7 +226,8 @@ void fts_irq_enable(void)
 	FTS_FUNC_ENTER();
 	spin_lock_irqsave(&fts_data->irq_lock, irqflags);
 
-	if (fts_data->irq_disabled) {
+	if (fts_data->irq_ready && smp_load_acquire(&fts_data->io_active) &&
+	    fts_data->irq_disabled) {
 		enable_irq(fts_data->irq);
 		fts_data->irq_disabled = false;
 	}
@@ -376,9 +391,22 @@ static int fts_get_ic_information(struct fts_ts_data *ts_data)
 	ts_data->ic_info.hid_supported = FTS_HID_SUPPORTTED;
 
 	for (cnt = 0; cnt < 3; cnt++) {
-		fts_reset_proc(0);
+		memset(&ts_data->rom_trace, 0, sizeof(ts_data->rom_trace));
+		ts_data->rom_trace.active = true;
+		ret = fts_reset_proc(0);
+		if (ret) {
+			ts_data->rom_trace.active = false;
+			return ret;
+		}
 		mdelay(FTS_CMD_START_DELAY);
 		ret = fts_read_bootid(ts_data, &chip_id[0]);
+		ts_data->rom_trace.active = false;
+		/* Log only after the exchange, never within a CS pause. */
+		FTS_INFO("LC43 ROM try=%d low_ns=%llu release_to_poll_ns=%llu idle_count=%u idle=%4ph received=%u rx=%4ph ret=%d",
+			 cnt + 1, ts_data->rom_trace.released_ns - ts_data->rom_trace.low_ns,
+			 ts_data->rom_trace.first_ns ? ts_data->rom_trace.first_ns - ts_data->rom_trace.released_ns : 0,
+			 ts_data->rom_trace.count, ts_data->rom_trace.idle,
+			 ts_data->rom_trace.received, ts_data->rom_trace.reply, ret);
 		if (ret <  0) {
 			FTS_DEBUG("read boot id fail,retry:%d", cnt);
 			continue;
@@ -541,6 +569,21 @@ static int fts_input_report_b(struct fts_ts_data *data)
 			input_report_abs(data->input_dev, ABS_MT_POSITION_X, events[i].x);
 			input_report_abs(data->input_dev, ABS_MT_POSITION_Y, events[i].y);
 
+			/* Once per power cycle, from valid hardware packets only. */
+			if (!(data->touchs & BIT(events[i].id))) {
+				data->contact_slot = events[i].id;
+				data->contact_x = events[i].x;
+				data->contact_y = events[i].y;
+				if (!(data->contact_log & BIT(0))) {
+					FTS_INFO("LC42 contact down");
+					data->contact_log |= BIT(0);
+				}
+			} else if (!(data->contact_log & BIT(1)) &&
+				   events[i].id == data->contact_slot &&
+				   (events[i].x != data->contact_x || events[i].y != data->contact_y)) {
+				FTS_INFO("LC42 contact motion");
+				data->contact_log |= BIT(1);
+			}
 			touchs |= BIT(events[i].id);
 			data->touchs |= BIT(events[i].id);
 
@@ -552,6 +595,11 @@ static int fts_input_report_b(struct fts_ts_data *data)
 						  events[i].p, events[i].area);
 			}
 		} else {
+			if (EVENT_UP(events[i].flag) && (data->touchs & BIT(events[i].id)) &&
+			    !(data->contact_log & BIT(2))) {
+				FTS_INFO("LC42 contact up");
+				data->contact_log |= BIT(2);
+			}
 			uppoint++;
 			input_mt_report_slot_state(data->input_dev, MT_TOOL_FINGER, false);
 			data->touchs &= ~BIT(events[i].id);
@@ -723,28 +771,27 @@ static int fts_read_touchdata(struct fts_ts_data *data)
 	memset(buf, 0xFF, data->pnt_buf_size);
 	buf[0] = 0x01;
 
-	ret = fts_read(buf, 1, buf + 1, data->pnt_buf_size - 1);
+	/* FT8719P IRQ already has a data packet pending (Lancelot 4.19). */
+	ret = fts_read(NULL, 0, buf + 1, data->pnt_buf_size - 1);
 
 	if (((0xEF == buf[2]) && (0xEF == buf[3]) && (0xEF == buf[4]))
 		|| ((ret < 0) && (0xEF == buf[1]))) {
 		fts_release_all_finger();
 		/* check if need recovery fw */
-		fts_fw_recovery();
-		data->fw_is_running = true;
+		ret = fts_fw_recovery();
+		if (ret)
+			FTS_ERROR("FT recovery error %d", ret);
 		return 1;
-	} else if (ret < 0) {
+	} else if (ret < 0 || (buf[1] & 0xF0) != 0x90) {
 		FTS_ERROR("touch data(%x) abnormal,ret:%d", buf[1], ret);
 		return -EIO;
 	}
 
 
-	if (data->gesture_mode) {
-		ret = fts_gesture_readdata(data, buf + FTS_TOUCH_DATA_LEN);
-		if (0 == ret) {
-			FTS_INFO("succuss to get gesture data in irq handler");
-			return 1;
-		}
-	}
+#if FTS_GESTURE_EN
+	if (data->gesture_mode && !fts_gesture_readdata(data, buf + FTS_TOUCH_DATA_LEN))
+		return 1;
+#endif
 
 	if (data->log_level >= 3) {
 		fts_show_touch_buffer(buf, data->pnt_buf_size);
@@ -816,7 +863,9 @@ static int fts_read_parse_touchdata(struct fts_ts_data *data)
 		events[i].area = buf[FTS_TOUCH_AREA_POS + base] >> 4;
 		events[i].p =  buf[FTS_TOUCH_PRE_POS + base];
 
-		if (EVENT_DOWN(events[i].flag) && (data->point_num == 0)) {
+		if ((!EVENT_DOWN(events[i].flag) && !EVENT_UP(events[i].flag)) ||
+		    (EVENT_DOWN(events[i].flag) && (!data->point_num ||
+		     events[i].x > data->pdata->x_max || events[i].y > data->pdata->y_max))) {
 			FTS_INFO("abnormal touch data from fw");
 			return -EIO;
 		}
@@ -870,6 +919,8 @@ static void fts_irq_read_report(void)
 
 static irqreturn_t fts_irq_handler(int irq, void *data)
 {
+	if (!smp_load_acquire(&((struct fts_ts_data *)data)->io_active))
+		return IRQ_HANDLED;
 #if defined(CONFIG_PM) && FTS_PATCH_COMERR_PM
 	int ret = 0;
 	struct fts_ts_data *ts_data = fts_data;
@@ -885,7 +936,10 @@ static irqreturn_t fts_irq_handler(int irq, void *data)
 	}
 #endif
 
-	fts_irq_read_report();
+	mutex_lock(&fts_data->recovery_lock);
+	if (smp_load_acquire(&fts_data->io_active) && fts_data->fw_is_running)
+		fts_irq_read_report();
+	mutex_unlock(&fts_data->recovery_lock);
 	return IRQ_HANDLED;
 }
 
@@ -894,8 +948,16 @@ static int fts_irq_registration(struct fts_ts_data *ts_data)
 	int ret = 0;
 	struct fts_ts_platform_data *pdata = ts_data->pdata;
 
-	ts_data->irq = gpio_to_irq(pdata->irq_gpio);
-	pdata->irq_gpio_flags = IRQF_TRIGGER_FALLING | IRQF_ONESHOT;
+	ret = gpio_to_irq(pdata->irq_gpio);
+	if (ret < 0)
+		return ret;
+	if (!ret || ret != ts_data->spi->irq ||
+	    irq_get_trigger_type(ret) != IRQ_TYPE_EDGE_FALLING)
+		return dev_err_probe(ts_data->dev, -EINVAL,
+			"FT IRQ mismatch GPIO %d SPI %d\n", ret, ts_data->spi->irq);
+	ts_data->irq = ret;
+	pdata->irq_gpio_flags = IRQF_TRIGGER_FALLING | IRQF_ONESHOT | IRQF_NO_AUTOEN;
+	ts_data->irq_disabled = true;
 	FTS_INFO("irq:%d, flag:%x", ts_data->irq, pdata->irq_gpio_flags);
 	ret = request_threaded_irq(ts_data->irq, NULL, fts_irq_handler,
 							   pdata->irq_gpio_flags,
@@ -984,7 +1046,11 @@ static int fts_input_init(struct fts_ts_data *ts_data)
 	}
 
 #if FTS_MT_PROTOCOL_B_EN
-	input_mt_init_slots(input_dev, pdata->max_touch_number, INPUT_MT_DIRECT);
+	ret = input_mt_init_slots(input_dev, pdata->max_touch_number, INPUT_MT_DIRECT);
+	if (ret) {
+		input_free_device(input_dev);
+		return ret;
+	}
 #else
 	input_set_abs_params(input_dev, ABS_MT_TRACKING_ID, 0, 0x0F, 0, 0);
 #endif
@@ -1408,7 +1474,7 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
 
 	ret = fts_get_dt_coords(dev, "focaltech,display-coords", pdata);
 	if (ret < 0)
-		FTS_ERROR("Unable to get display-coords");
+		return dev_err_probe(dev, ret, "missing display coordinates\n");
 
 	/* key */
 	pdata->have_key = of_property_read_bool(np, "focaltech,have-key");
@@ -1448,11 +1514,11 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
 	/* reset, irq gpio info */
 	pdata->reset_gpio = of_get_named_gpio(np, "focaltech,reset-gpio", 0);
 	if (pdata->reset_gpio < 0)
-		FTS_ERROR("Unable to get reset_gpio");
+		return dev_err_probe(dev, pdata->reset_gpio, "reset GPIO\n");
 
 	pdata->irq_gpio = of_get_named_gpio(np, "focaltech,irq-gpio", 0);
 	if (pdata->irq_gpio < 0)
-		FTS_ERROR("Unable to get irq_gpio");
+		return dev_err_probe(dev, pdata->irq_gpio, "IRQ GPIO\n");
 
 	ret = of_property_read_u32(np, "focaltech,max-touch-number", &temp_val);
 	if (ret < 0) {
@@ -1474,501 +1540,222 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
 	return 0;
 }
 
-static void fts_resume_work(struct work_struct *work)
+static void fts_hw_release(struct fts_ts_data *ts)
 {
-	struct fts_ts_data *ts_data = container_of(work, struct fts_ts_data,
-								  resume_work);
-
-	fts_ts_resume(ts_data->dev);
+	if (ts->proc_ready)
+		fts_extra_proc_deinit();
+#if FOCAL_LOCKDOWN
+	if (ts->lockdown_ready)
+		focal_lockdown_proc_deinit();
+#endif
+	if (ts->ex_ready)
+		fts_ex_mode_exit(ts);
+	if (ts->esd_ready)
+		fts_esdcheck_exit(ts);
+	if (ts->irq_ready)
+		free_irq(ts->irq, ts);
+	if (ts->input_dev)
+		input_unregister_device(ts->input_dev);
+	if (ts->fw_ready)
+		fts_fwupg_exit(ts);
+	if (ts->gpio_ready) {
+		gpio_free(ts->pdata->reset_gpio);
+		gpio_free(ts->pdata->irq_gpio);
+	}
+	ts->input_dev = NULL;
+	ts->proc_ready = ts->lockdown_ready = ts->ex_ready = false;
+	ts->esd_ready = ts->irq_ready = ts->fw_ready = ts->gpio_ready = false;
 }
 
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_V2)
-static int fts_disp_notifier_callback(struct notifier_block *self,
-				      unsigned long event, void *data)
+/* Never wait for an IRQ or worker holding a mutex it needs. */
+static void fts_close_io(struct fts_ts_data *ts)
 {
-	struct fts_ts_data *ts_data = container_of(self, struct fts_ts_data,
-						   disp_notifier);
-	int *blank = data;
+	spin_lock_irq(&ts->irq_lock);
+	WRITE_ONCE(ts->io_active, false);
+	spin_unlock_irq(&ts->irq_lock);
+	fts_irq_disable();
+	if (ts->irq_ready)
+		synchronize_irq(ts->irq);
+	if (ts->esd_ready)
+		fts_esdcheck_suspend();
+	if (ts->ex_ready)
+		fts_charger_quiesce();
+	down_write(&ts->io_lock);
+	up_write(&ts->io_lock);
+}
 
-	if (!blank) {
-		FTS_ERROR("blank is null");
+static int fts_panel_prepared(struct drm_panel_follower *follower)
+{
+	struct fts_ts_data *ts = container_of(follower, struct fts_ts_data, panel_follower);
+	bool resume = ts->fw_ready;
+	int ret;
+
+	if (READ_ONCE(ts->removing) || ts->failed || smp_load_acquire(&ts->io_active))
+		return 0;
+	if (!lancelot_j19_touch_ready(follower->panel)) {
+		FTS_INFO("LC42 waiting for normal J19 prepare");
 		return 0;
 	}
-
-	FTS_INFO("DISP event:%lu,blank:%d", event, *blank);
-	switch (*blank) {
-	case MTK_DISP_BLANK_UNBLANK:
-		if (event == MTK_DISP_EVENT_BLANK)
-			queue_work(ts_data->ts_workqueue, &ts_data->resume_work);
-		break;
-	case MTK_DISP_BLANK_POWERDOWN:
-		if (event == MTK_DISP_EARLY_EVENT_BLANK) {
-			cancel_work_sync(&ts_data->resume_work);
-			fts_ts_suspend(ts_data->dev);
-		}
-		break;
-	default:
-		break;
-	}
-
-	return 0;
-}
-#endif
-
-static int fts_ts_probe_entry(struct fts_ts_data *ts_data)
-{
-	int ret = 0;
-	int pdata_size = sizeof(struct fts_ts_platform_data);
-
-	FTS_FUNC_ENTER();
-	FTS_INFO("%s", FTS_DRIVER_VERSION);
-#if FOCAL_LOCKDOWN
-	strscpy(ts_data->fts_lockdowninfo, fts_lockdown, 17);
-#endif
-	ts_data->pdata = kzalloc(pdata_size, GFP_KERNEL);
-	if (!ts_data->pdata) {
-		FTS_ERROR("allocate memory for platform_data fail");
-		return -ENOMEM;
-	}
-
-	if (ts_data->dev->of_node) {
-		ret = fts_parse_dt(ts_data->dev, ts_data->pdata);
+	WRITE_ONCE(ts->lifecycle_owner, current);
+	if (!resume) {
+		ret = fts_gpio_configure(ts);
 		if (ret)
-			FTS_ERROR("device-tree parse fail");
-
-/*#if defined(CONFIG_DRM)
-#if defined(CONFIG_DRM_PANEL)
-		 ret = drm_check_dt(ts_data->dev->of_node);
-		if (ret) {
-			FTS_ERROR("parse drm-panel fail");
-		}
-#endif
-#endif*/
-	} else {
-		if (ts_data->dev->platform_data) {
-			memcpy(ts_data->pdata, ts_data->dev->platform_data, pdata_size);
-		} else {
-			FTS_ERROR("platform_data is null");
-			return -ENODEV;
-		}
-	}
-
-	ts_data->ts_workqueue = create_singlethread_workqueue("fts_wq");
-	if (!ts_data->ts_workqueue) {
-		FTS_ERROR("create fts workqueue fail");
-	}
-
-	spin_lock_init(&ts_data->irq_lock);
-	mutex_init(&ts_data->report_mutex);
-	mutex_init(&ts_data->bus_lock);
-
-	/* Init communication interface */
-	ret = fts_bus_init(ts_data);
-	if (ret) {
-		FTS_ERROR("bus initialize fail");
-		goto err_bus_init;
-	}
-
-	ret = fts_input_init(ts_data);
-	if (ret) {
-		FTS_ERROR("input initialize fail");
-		goto err_input_init;
-	}
-
-	ret = fts_report_buffer_init(ts_data);
-	if (ret) {
-		FTS_ERROR("report buffer init fail");
-		goto err_report_buffer;
-	}
-
-	ret = fts_gpio_configure(ts_data);
-	if (ret) {
-		FTS_ERROR("configure the gpios fail");
-		goto err_gpio_config;
-	}
-#if	FTS_TP_SELFTEST
-	ret = fts_tp_selftest_proc_init();
-	if (ret != 0) {
-		FTS_ERROR("fts tp selftest porc init failed. ret=%d\n", ret);
-		goto err_tp_selftest_proc_init_failed;
-	}
-#endif
-#if FTS_POWER_SOURCE_CUST_EN
-	ret = fts_power_source_init(ts_data);
-	if (ret) {
-		FTS_ERROR("fail to get power(regulator)");
-		goto err_power_init;
-	}
-#endif
-
-#if (!FTS_CHIP_IDC)
-	fts_reset_proc(200);
-#endif
-	FTS_DEBUG("fts_get_ic_information ENTER");
-	ret = fts_get_ic_information(ts_data);
-	if (ret) {
-		FTS_ERROR("not focal IC, unregister driver");
-		goto err_irq_req;
-	}
-	 FTS_DEBUG("fts_create_apk_debug_channel");
-	ret = fts_create_apk_debug_channel(ts_data);
-	if (ret) {
-		FTS_ERROR("create apk debug node fail");
-	}
-
-	ret = fts_create_sysfs(ts_data);
-	if (ret) {
-		FTS_ERROR("create sysfs node fail");
-	}
-
-#if FTS_POINT_REPORT_CHECK_EN
-	ret = fts_point_report_check_init(ts_data);
-	if (ret) {
-		FTS_ERROR("init point report check fail");
-	}
-#endif
-	ret = fts_extra_proc_init();
-	if (ret != 0) {
-		FTS_ERROR("fts extra proc init failed. ret=%d\n", ret);
-		goto err_fts_extra_proc_init_failed;
-	}
-
-	ret = fts_ex_mode_init(ts_data);
-	if (ret) {
-		FTS_ERROR("init glove/cover/charger fail");
-	}
-#ifdef FTS_TP_DATA_DUMP_EN
-	ret = fts_tp_data_dump_proc_init();
-	if (ret != 0) {
-		FTS_ERROR("fts extra proc tp data dump failed. ret=%d\n", ret);
-		goto err_fts_tp_data_dump_proc_init_failed;
-	}
-#endif
-	ret = fts_gesture_init(ts_data);
-	if (ret) {
-		FTS_ERROR("init gesture fail");
-	}
-
-#if FTS_TEST_EN
-	ret = fts_test_init(ts_data);
-	if (ret) {
-		FTS_ERROR("init production test fail");
-	}
-#endif
+			goto fail;
+		ts->gpio_ready = true;
+		ret = fts_get_ic_information(ts);
+		FTS_INFO("LC43 post-ID SPI0 and reset pads");
+		gpio_dump_regs_range(32, 35);
+		gpio_dump_regs_range(92, 92);
+		if (ret)
+			goto fail;
+		ret = fts_irq_registration(ts);
+		if (ret)
+			goto fail;
+		ts->irq_ready = true;
+		ret = fts_fwupg_init_sync(ts);
+		if (ret)
+			goto fail;
+		ret = fts_input_init(ts);
+		if (ret)
+			goto fail;
+		ret = fts_ex_mode_init(ts);
+		if (ret)
+			goto fail;
+		ts->ex_ready = true;
+		ret = fts_esdcheck_init(ts);
+		if (ret)
+			goto fail;
+		ts->esd_ready = true;
+		/* Optional information only. Keep raw reset/IRQ controls private. */
+		ts->proc_ready = !fts_extra_proc_init();
 #if FOCAL_LOCKDOWN
-	ret = focal_proc_tp_lockdown_info();
-	if (ret != 0) {
-		FTS_ERROR("focal tp_lockdown_info init failed. ret= %d\n", ret);
-		goto err_lockdown_proc_init_failed;
-	}
+		ts->lockdown_ready = !focal_proc_tp_lockdown_info();
 #endif
-
-#if FTS_ESDCHECK_EN
-	ret = fts_esdcheck_init(ts_data);
-	if (ret) {
-		FTS_ERROR("init esd check fail");
+	} else {
+		ret = fts_enter_normal_fw();
+		if (ret)
+			goto fail;
+		fts_ex_mode_recovery(ts);
 	}
+	if (READ_ONCE(ts->removing)) {
+		ret = -ENODEV;
+		goto fail;
+	}
+	ts->suspended = false;
+	ts->contact_log = 0;
+	WRITE_ONCE(ts->lifecycle_owner, NULL);
+	smp_store_release(&ts->io_active, true);
+	fts_esdcheck_resume();
+	fts_charger_refresh();
+	fts_irq_enable();
+	FTS_INFO("LC42 controller ACTIVE %s irq=%d", resume ? "resume" : "initial", ts->irq);
+	return 0;
+fail:
+	ts->failed = true;
+	WRITE_ONCE(ts->lifecycle_owner, NULL);
+	fts_close_io(ts);
+	fts_hw_release(ts);
+	FTS_ERROR("LC42 controller initialization failed: %d, touch held inactive", ret);
+	return ret;
+}
+
+static int fts_panel_unpreparing(struct drm_panel_follower *follower)
+{
+	struct fts_ts_data *ts = container_of(follower, struct fts_ts_data, panel_follower);
+	int ret;
+
+	if (!smp_load_acquire(&ts->io_active))
+		return 0;
+	fts_close_io(ts);
+	fts_release_all_finger();
+	WRITE_ONCE(ts->lifecycle_owner, current);
+	ret = ts->fw_is_running ? fts_write_reg(FTS_REG_POWER_MODE, FTS_REG_POWER_MODE_SLEEP) : -EIO;
+	ts->fw_is_running = false;
+	WRITE_ONCE(ts->lifecycle_owner, NULL);
+	ts->suspended = true;
+	FTS_INFO("LC42 controller quiesced before panel powerdown: %d", ret);
+	return ret;
+}
+
+static const struct drm_panel_follower_funcs fts_panel_funcs = {
+	.panel_prepared = fts_panel_prepared,
+	.panel_unpreparing = fts_panel_unpreparing,
+};
+
+static int fts_ts_probe_entry(struct fts_ts_data *ts)
+{
+	struct device_node *np;
+	struct mipi_dsi_device *dsi;
+	int ret;
+
+	ts->pdata = kzalloc(sizeof(*ts->pdata), GFP_KERNEL);
+	if (!ts->pdata) return -ENOMEM;
+	ret = fts_parse_dt(ts->dev, ts->pdata);
+	if (ret) goto err;
+#if FOCAL_LOCKDOWN
+	strscpy(ts->fts_lockdowninfo, fts_lockdown, sizeof(ts->fts_lockdowninfo));
 #endif
-
-	ret = fts_irq_registration(ts_data);
-	if (ret) {
-		FTS_ERROR("request irq failed");
-		goto err_irq_req;
-	}
-
-	ret = fts_fwupg_init(ts_data);
-	if (ret) {
-		FTS_ERROR("init fw upgrade fail");
-	}
-
-	if (ts_data->ts_workqueue) {
-		INIT_WORK(&ts_data->resume_work, fts_resume_work);
-	}
-
+	np = of_parse_phandle(ts->dev->of_node, "panel", 0);
+	if (!np) { ret = -ENODEV; goto err; }
+	/* Pin the supplier device before looking up its devm-owned panel. */
+	dsi = of_find_mipi_dsi_device_by_node(np);
+	of_node_put(np);
+	ret = -EPROBE_DEFER;
+	if (!dsi)
+		goto err;
+	ts->panel_link = device_link_add(ts->dev, &dsi->dev, DL_FLAG_AUTOREMOVE_CONSUMER);
+	put_device(&dsi->dev);
+	if (!ts->panel_link || READ_ONCE(ts->panel_link->status) != DL_STATE_CONSUMER_PROBE ||
+	    READ_ONCE(ts->panel_link->supplier->links.status) != DL_DEV_DRIVER_BOUND)
+		goto err;
+	ts->ts_workqueue = create_singlethread_workqueue("fts_wq");
+	if (!ts->ts_workqueue) { ret = -ENOMEM; goto err; }
+	spin_lock_init(&ts->irq_lock);
+	mutex_init(&ts->report_mutex);
+	mutex_init(&ts->bus_lock);
+	mutex_init(&ts->recovery_lock);
+	init_rwsem(&ts->io_lock);
+	ts->suspended = true;
+	ret = fts_bus_init(ts);
+	if (ret) goto err_bus;
+	ret = fts_report_buffer_init(ts);
+	if (ret) goto err_bus;
 #if defined(CONFIG_PM) && FTS_PATCH_COMERR_PM
-	init_completion(&ts_data->pm_completion);
-	ts_data->pm_suspend = false;
+	init_completion(&ts->pm_completion);
 #endif
-
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_V2)
-	ts_data->disp_notifier.notifier_call = fts_disp_notifier_callback;
-	ret = mtk_disp_notifier_register("fts_ts", &ts_data->disp_notifier);
-	if (ret)
-		FTS_ERROR("Unable to register disp_notifier: %d", ret);
-#endif
-
-	FTS_FUNC_EXIT();
+	ts->panel_follower.funcs = &fts_panel_funcs;
+	ret = drm_panel_add_follower(ts->dev, &ts->panel_follower);
+	if (ret) goto err_buffers;
+	ts->follower_registered = true;
+	FTS_INFO("LC42 J19 follower bound");
 	return 0;
-
-err_irq_req:
-#if FTS_POWER_SOURCE_CUST_EN
-err_power_init:
-	fts_power_source_exit(ts_data);
-#endif
-	if (gpio_is_valid(ts_data->pdata->reset_gpio))
-		gpio_free(ts_data->pdata->reset_gpio);
-	if (gpio_is_valid(ts_data->pdata->irq_gpio))
-		gpio_free(ts_data->pdata->irq_gpio);
-err_gpio_config:
-	kfree_safe(ts_data->point_buf);
-	kfree_safe(ts_data->events);
-err_report_buffer:
-	input_unregister_device(ts_data->input_dev);
-#if FTS_PEN_EN
-	input_unregister_device(ts_data->pen_dev);
-#endif
-err_input_init:
-	if (ts_data->ts_workqueue)
-		destroy_workqueue(ts_data->ts_workqueue);
-err_bus_init:
-	kfree_safe(ts_data->bus_tx_buf);
-	kfree_safe(ts_data->bus_rx_buf);
-	kfree_safe(ts_data->pdata);
-
-	FTS_FUNC_EXIT();
+err_buffers:
+	kfree_safe(ts->point_buf);
+	kfree_safe(ts->events);
+err_bus:
+	fts_bus_exit(ts);
+	destroy_workqueue(ts->ts_workqueue);
+err:
+	kfree_safe(ts->pdata);
 	return ret;
-err_fts_extra_proc_init_failed:
-	fts_extra_proc_deinit();
-	FTS_FUNC_EXIT();
-	return ret;
-
-#if FOCAL_LOCKDOWN
-err_lockdown_proc_init_failed:
-	focal_lockdown_proc_deinit();
-	FTS_FUNC_EXIT();
-	return ret;
-#endif
-#if	FTS_TP_SELFTEST
-err_tp_selftest_proc_init_failed:
-	fts_tp_selftest_proc_exit();
-	FTS_FUNC_EXIT();
-	return ret;
-#endif
-
-#ifdef FTS_TP_DATA_DUMP_EN
-err_fts_tp_data_dump_proc_init_failed:
-	fts_tp_data_dump_proc_exit();
-	FTS_FUNC_EXIT();
-	return ret;
-#endif
 }
 
-static int fts_ts_remove_entry(struct fts_ts_data *ts_data)
+static int fts_ts_remove_entry(struct fts_ts_data *ts)
 {
-	FTS_FUNC_ENTER();
-
-#if FTS_POINT_REPORT_CHECK_EN
-	fts_point_report_check_exit(ts_data);
-#endif
-
-	fts_release_apk_debug_channel(ts_data);
-	fts_remove_sysfs(ts_data);
-	fts_ex_mode_exit(ts_data);
-
-	fts_fwupg_exit(ts_data);
-
-#if FTS_TEST_EN
-	fts_test_exit(ts_data);
-#endif
-
-#if FTS_ESDCHECK_EN
-	fts_esdcheck_exit(ts_data);
-#endif
-
-	fts_gesture_exit(ts_data);
-	fts_bus_exit(ts_data);
-
-	free_irq(ts_data->irq, ts_data);
-	input_unregister_device(ts_data->input_dev);
-#if FTS_PEN_EN
-	input_unregister_device(ts_data->pen_dev);
-#endif
-
-	if (ts_data->ts_workqueue)
-		destroy_workqueue(ts_data->ts_workqueue);
-
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_V2)
-	if (mtk_disp_notifier_unregister(&ts_data->disp_notifier))
-		FTS_ERROR("Error occurred while unregistering disp_notifier.");
-#endif
-
-	if (gpio_is_valid(ts_data->pdata->reset_gpio))
-		gpio_free(ts_data->pdata->reset_gpio);
-
-	if (gpio_is_valid(ts_data->pdata->irq_gpio))
-		gpio_free(ts_data->pdata->irq_gpio);
-
-#if FTS_POWER_SOURCE_CUST_EN
-	fts_power_source_exit(ts_data);
-#endif
-
-	kfree_safe(ts_data->point_buf);
-	kfree_safe(ts_data->events);
-
-	kfree_safe(ts_data->pdata);
-	kfree_safe(ts_data);
-
-	FTS_FUNC_EXIT();
-
+	WRITE_ONCE(ts->removing, true);
+	if (ts->follower_registered) {
+		drm_panel_remove_follower(&ts->panel_follower);
+		ts->follower_registered = false;
+	}
+	fts_close_io(ts);
+	fts_hw_release(ts);
+	fts_bus_exit(ts);
+	destroy_workqueue(ts->ts_workqueue);
+	kfree_safe(ts->point_buf);
+	kfree_safe(ts->events);
+	kfree_safe(ts->pdata);
 	return 0;
 }
-
-static int fts_ts_suspend(struct device *dev)
-{
-	int ret = 0;
-	struct fts_ts_data *ts_data = fts_data;
-
-	FTS_FUNC_ENTER();
-	if (ts_data->suspended) {
-		FTS_INFO("Already in suspend state");
-		return 0;
-	}
-
-	if (ts_data->fw_loading) {
-		FTS_INFO("fw upgrade in process, can't suspend");
-		return 0;
-	}
-
-/* Huaqin add for HQ-148570 by jiangyue at 2021/10/15 start */
-#ifdef CONFIG_MI_ERRFLAG_ESD_CHECK_ENABLE
-	atomic_set(&lcm_ready, 0);
-	FTS_INFO("[ESD] atomic_set(&lcm_ready, 0)\n");
-#endif
-/* Huaqin add for HQ-148570 by jiangyue at 2021/10/15 end */
-
-#if FTS_ESDCHECK_EN
-	fts_esdcheck_suspend();
-#endif
-
-	if (ts_data->gesture_mode) {
-		fts_gesture_suspend(ts_data);
-	} else {
-
-		FTS_INFO("make TP enter into sleep mode");
-		ret = fts_write_reg(FTS_REG_POWER_MODE, FTS_REG_POWER_MODE_SLEEP);
-		if (ret < 0)
-			FTS_ERROR("set TP to sleep mode fail, ret=%d", ret);
-
-		if (!ts_data->ic_info.is_incell) {
-#if FTS_POWER_SOURCE_CUST_EN
-			ret = fts_power_source_suspend(ts_data);
-			if (ret < 0) {
-				FTS_ERROR("power enter suspend fail");
-			}
-#endif
-		}
-	}
-
-	fts_release_all_finger();
-	ts_data->suspended = true;
-	FTS_FUNC_EXIT();
-	return 0;
-}
-
-int fts_ts_tp_suspend(void)
-{
-	int ret = 0;
-	struct fts_ts_data *ts_data = fts_data;
-	FTS_FUNC_ENTER();
-	if (ts_data->suspended) {
-		FTS_INFO("Already in suspend state");
-		return 0;
-	}
-	if (ts_data->fw_loading) {
-		FTS_INFO("fw upgrade in process, can't suspend");
-		return 0;
-	}
-#if FTS_ESDCHECK_EN
-	fts_esdcheck_suspend();
-#endif
-	if (ts_data->gesture_mode) {
-		fts_gesture_suspend(ts_data);
-	} else {
-		FTS_INFO("make TP enter into sleep mode");
-		ret = fts_write_reg(FTS_REG_POWER_MODE, FTS_REG_POWER_MODE_SLEEP);
-		if (ret < 0)
-			FTS_ERROR("set TP to sleep mode fail, ret=%d", ret);
-		if (!ts_data->ic_info.is_incell) {
-#if FTS_POWER_SOURCE_CUST_EN
-			ret = fts_power_source_suspend(ts_data);
-			if (ret < 0) {
-				FTS_ERROR("power enter suspend fail");
-			}
-#endif
-		}
-	}
-	fts_release_all_finger();
-	ts_data->suspended = true;
-	FTS_FUNC_EXIT();
-	return 0;
-}
-EXPORT_SYMBOL(fts_ts_tp_suspend);
-
-static int fts_ts_resume(struct device *dev)
-{
-	struct fts_ts_data *ts_data = fts_data;
-
-	FTS_FUNC_ENTER();
-	if (!ts_data->suspended) {
-		FTS_DEBUG("Already in awake state");
-		return 0;
-	}
-
-	fts_release_all_finger();
-
-	if (!ts_data->ic_info.is_incell) {
-#if FTS_POWER_SOURCE_CUST_EN
-		fts_power_source_resume(ts_data);
-#endif
-		fts_reset_proc(200);
-	}
-
-	fts_wait_tp_to_valid();
-	fts_ex_mode_recovery(ts_data);
-
-#if FTS_ESDCHECK_EN
-	fts_esdcheck_resume();
-#endif
-
-	if (ts_data->gesture_mode) {
-		fts_gesture_resume(ts_data);
-	} else {
-	}
-
-	ts_data->suspended = false;
-	FTS_FUNC_EXIT();
-	return 0;
-}
-
-int fts_ts_tp_resume(void)
-{
-	struct fts_ts_data *ts_data = fts_data;
-	FTS_FUNC_ENTER();
-	if (!ts_data->suspended) {
-		FTS_DEBUG("Already in awake state");
-		return 0;
-	}
-	fts_release_all_finger();
-	if (!ts_data->ic_info.is_incell) {
-#if FTS_POWER_SOURCE_CUST_EN
-		fts_power_source_resume(ts_data);
-#endif
-		fts_reset_proc(200);
-	}
-	fts_wait_tp_to_valid();
-	fts_ex_mode_recovery(ts_data);
-#if FTS_ESDCHECK_EN
-	fts_esdcheck_resume();
-#endif
-	if (ts_data->gesture_mode) {
-		fts_gesture_resume(ts_data);
-	} else {
-	}
-	ts_data->suspended = false;
-	FTS_FUNC_EXIT();
-	return 0;
-}
-EXPORT_SYMBOL(fts_ts_tp_resume);
 
 #if defined(CONFIG_PM) && FTS_PATCH_COMERR_PM
 static int fts_pm_suspend(struct device *dev)
@@ -2000,24 +1787,23 @@ static const struct dev_pm_ops fts_dev_pm_ops = {
 /*****************************************************************************
 * TP Driver
 *****************************************************************************/
-extern int is_nvt; /* tp_common.ko */
-/* Set by fts_ts_init() when the panel comes with a FocalTech controller */
-static bool fts_panel;
-
 static int fts_ts_probe(struct spi_device *spi)
 {
 	int ret = 0;
 	struct fts_ts_data *ts_data = NULL;
 
-	if (is_nvt || !fts_panel) {
-		FTS_INFO("not a FocalTech panel\n");
-		return -ENODEV;
-	}
+	char panel_name[128];
 
-	FTS_INFO("Touch Screen(SPI BUS) driver prboe...");
-	spi->mode = SPI_MODE_0;
+	if (!spi->dev.of_node || !of_device_is_compatible(spi->dev.of_node, "focaltech8719P,FTS-ts-spi") ||
+	    xiaomi_lcm_name(panel_name, sizeof(panel_name)) ||
+	    strcmp(panel_name, "ft8719_fhdp_dsi_vdo_huaxing_j19_lcm_drv") ||
+	    spi_get_chipselect(spi, 0) != 0)
+		return -ENODEV;
+	FTS_INFO("LC42 Huaxing SPI0 CS0 6MHz MODE1");
+	/* FT8719P uses the Huaxing 6 MHz, SPI_MODE_1 transport. */
+	spi->max_speed_hz = 6000000;
+	spi->mode = SPI_MODE_1;
 	spi->bits_per_word = 8;
-	spi->chip_select = 0 ;
 	ret = spi_setup(spi);
 	if (ret) {
 		FTS_ERROR("spi setup fail");
@@ -2034,7 +1820,7 @@ static int fts_ts_probe(struct spi_device *spi)
 	fts_data = ts_data;
 	ts_data->spi = spi;
 	ts_data->dev = &spi->dev;
-	ts_data->log_level = 1;
+	ts_data->log_level = 0;
 
 	ts_data->bus_type = BUS_TYPE_SPI_V2;
 	spi_set_drvdata(spi, ts_data);
@@ -2042,27 +1828,34 @@ static int fts_ts_probe(struct spi_device *spi)
 	ret = fts_ts_probe_entry(ts_data);
 	if (ret) {
 		FTS_ERROR("Touch Screen(SPI BUS) driver probe fail");
+		spi_set_drvdata(spi, NULL);
+		fts_data = NULL;
 		kfree_safe(ts_data);
 		return ret;
 	}
 
-	FTS_INFO("Touch Screen(SPI BUS) driver prboe successfully");
+	FTS_INFO("Touch Screen(SPI BUS) driver bound");
 	return 0;
 }
 
 static void fts_ts_remove(struct spi_device *spi)
 {
-	fts_ts_remove_entry(spi_get_drvdata(spi));
+	struct fts_ts_data *ts_data = spi_get_drvdata(spi);
+
+	fts_ts_remove_entry(ts_data);
+	spi_set_drvdata(spi, NULL);
+	fts_data = NULL;
+	kfree(ts_data);
 }
 
 static const struct spi_device_id fts_ts_id[] = {
 	{FTS_DRIVER_NAME, 0},
-	{"fts", 0},	/* modalias of "focaltech,fts" */
+	{"FTS-ts-spi", 0},
 	{},
 };
 MODULE_DEVICE_TABLE(spi, fts_ts_id);
 static const struct of_device_id fts_dt_match[] = {
-	{.compatible = "focaltech,fts", },
+	{.compatible = "focaltech8719P,FTS-ts-spi", },
 	{},
 };
 MODULE_DEVICE_TABLE(of, fts_dt_match);
@@ -2080,24 +1873,19 @@ static struct spi_driver fts_ts_driver = {
 	},
 	.id_table = fts_ts_id,
 };
-static bool fts_detect_lcm_from_chosen(void)
+static void fts_read_lockdown_from_chosen(void)
 {
 	struct device_node *chosen;
 	const char *bootargs = NULL;
-	const char *lcm = NULL;
 	const char *p;
-	bool is_fts = false;
 
 	chosen = of_find_node_by_path("/chosen");
 	if (!chosen)
-		return false;
-
+		return;
 	if (!of_property_read_string(chosen, "bootargs", &bootargs) && bootargs) {
-#if FOCAL_LOCKDOWN
 		p = strstr(bootargs, "tp_lockdown_info=");
 		if (p) {
 			size_t i = 0;
-
 			p += strlen("tp_lockdown_info=");
 			while (p[i] && p[i] != ' ' && i < sizeof(fts_lockdown) - 1) {
 				fts_lockdown[i] = p[i];
@@ -2105,20 +1893,8 @@ static bool fts_detect_lcm_from_chosen(void)
 			}
 			fts_lockdown[i] = '\0';
 		}
-#endif
-		p = strstr(bootargs, "LCM_name=");
-		if (p)
-			lcm = p + strlen("LCM_name=");
 	}
-
-	if (!lcm)
-		of_property_read_string(chosen, "atag,videolfb-lcmname", &lcm);
-
-	if (lcm && strstr(lcm, "36_03_0c"))
-		is_fts = true;
-
 	of_node_put(chosen);
-	return is_fts;
 }
 
 static int __init fts_ts_init(void)
@@ -2131,7 +1907,7 @@ static int __init fts_ts_init(void)
 	 * another one is fatal for first stage init. fts_ts_probe() turns the
 	 * device down instead.
 	 */
-	fts_panel = fts_detect_lcm_from_chosen();
+	fts_read_lockdown_from_chosen();
 	ret = spi_register_driver(&fts_ts_driver);
 	if (ret != 0)
 		FTS_ERROR("Focaltech touch screen driver init failed!");

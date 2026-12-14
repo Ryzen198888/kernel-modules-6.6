@@ -124,9 +124,12 @@ static int fts_esdcheck_tp_reset(struct fts_ts_data *ts_data)
 	fts_esdcheck_data.flow_work_hold_cnt = 0;
 	fts_esdcheck_data.hardware_reset_cnt++;
 
-	fts_reset_proc(200);
 	fts_release_all_finger();
-	fts_tp_state_recovery(ts_data);
+	if (fts_enter_normal_fw()) {
+		FTS_ERROR("ESD firmware reload failed");
+		return -EIO;
+	}
+	fts_ex_mode_recovery(ts_data);
 
 	FTS_FUNC_EXIT();
 	return 0;
@@ -276,12 +279,17 @@ static void esdcheck_func(struct work_struct *work)
 	struct fts_ts_data *ts_data = container_of(work,
 								  struct fts_ts_data, esdcheck_work.work);
 
-	if (ENABLE == fts_esdcheck_data.mode) {
-		esdcheck_algorithm(ts_data);
-		queue_delayed_work(ts_data->ts_workqueue, &ts_data->esdcheck_work,
-						   msecs_to_jiffies(ESDCHECK_WAIT_TIME));
+	mutex_lock(&ts_data->recovery_lock);
+	if (smp_load_acquire(&ts_data->io_active)) {
+		if (ts_data->fw_is_running)
+			esdcheck_algorithm(ts_data);
+		else
+			fts_esdcheck_tp_reset(ts_data);
 	}
-
+	if (smp_load_acquire(&ts_data->io_active))
+		queue_delayed_work(ts_data->ts_workqueue, &ts_data->esdcheck_work,
+				   msecs_to_jiffies(ESDCHECK_WAIT_TIME));
+	mutex_unlock(&ts_data->recovery_lock);
 }
 
 int fts_esdcheck_set_intr(bool intr)
@@ -292,39 +300,13 @@ int fts_esdcheck_set_intr(bool intr)
 	return 0;
 }
 
-static int fts_esdcheck_get_status(void)
-{
-	/* interrupt don't add debug message */
-	return fts_esdcheck_data.mode;
-}
-
-/*****************************************************************************
-*  Name: fts_esdcheck_proc_busy
-*  Brief: When APK or ADB command access TP via driver, then need set proc_debug,
-*		 then will not check ESD.
-*  Input:
-*  Output:
-*  Return:
-*****************************************************************************/
-int fts_esdcheck_proc_busy(bool proc_debug)
-{
-	fts_esdcheck_data.proc_debug = proc_debug;
-	return 0;
-}
-
-/*****************************************************************************
-*  Name: fts_esdcheck_switch
-*  Brief: FTS esd check function switch.
-*  Input:   enable:  1 - Enable esd check
-*					0 - Disable esd check
-*  Output:
-*  Return:
-*****************************************************************************/
 int fts_esdcheck_switch(bool enable)
 {
 	struct fts_ts_data *ts_data = fts_data;
 	FTS_FUNC_ENTER();
-	if (fts_esdcheck_data.mode == ENABLE) {
+	if (enable && !READ_ONCE(ts_data->io_active))
+		return 0;
+	if (!enable || fts_esdcheck_data.mode == ENABLE) {
 		if (enable) {
 			FTS_DEBUG("ESD check start");
 			fts_esdcheck_data.flow_work_hold_cnt = 0;
@@ -336,7 +318,10 @@ int fts_esdcheck_switch(bool enable)
 							   msecs_to_jiffies(ESDCHECK_WAIT_TIME));
 		} else {
 			FTS_DEBUG("ESD check stop");
-			cancel_delayed_work_sync(&ts_data->esdcheck_work);
+			if (current_work() == &ts_data->esdcheck_work.work)
+				cancel_delayed_work(&ts_data->esdcheck_work);
+			else
+				cancel_delayed_work_sync(&ts_data->esdcheck_work);
 		}
 	}
 
@@ -366,71 +351,6 @@ int fts_esdcheck_resume(void)
 	return 0;
 }
 
-static ssize_t fts_esdcheck_store(
-	struct device *dev,
-	struct device_attribute *attr, const char *buf, size_t count)
-{
-	struct input_dev *input_dev = fts_data->input_dev;
-
-	mutex_lock(&input_dev->mutex);
-	if (FTS_SYSFS_ECHO_ON(buf)) {
-		FTS_DEBUG("enable esdcheck");
-		fts_esdcheck_data.mode = ENABLE;
-		fts_esdcheck_switch(ENABLE);
-	} else if (FTS_SYSFS_ECHO_OFF(buf)) {
-		FTS_DEBUG("disable esdcheck");
-		fts_esdcheck_switch(DISABLE);
-		fts_esdcheck_data.mode = DISABLE;
-	}
-	mutex_unlock(&input_dev->mutex);
-
-	return count;
-}
-
-static ssize_t fts_esdcheck_show(
-	struct device *dev, struct device_attribute *attr, char *buf)
-{
-	int count;
-	struct input_dev *input_dev = fts_data->input_dev;
-
-	mutex_lock(&input_dev->mutex);
-	count = snprintf(buf, PAGE_SIZE, "Esd check: %s\n", \
-					 fts_esdcheck_get_status() ? "On" : "Off");
-	mutex_unlock(&input_dev->mutex);
-
-	return count;
-}
-
-/* sysfs esd node
- *   read example: cat  fts_esd_mode		---read esd mode
- *   write example:echo 01 > fts_esd_mode   ---make esdcheck enable
- *
- */
-static DEVICE_ATTR (fts_esd_mode, S_IRUGO | S_IWUSR, fts_esdcheck_show, fts_esdcheck_store);
-
-static struct attribute *fts_esd_mode_attrs[] = {
-
-	&dev_attr_fts_esd_mode.attr,
-	NULL,
-};
-
-static struct attribute_group fts_esd_group = {
-	.attrs = fts_esd_mode_attrs,
-};
-
-int fts_create_esd_sysfs(struct device *dev)
-{
-	int ret = 0;
-
-	ret = sysfs_create_group(&dev->kobj, &fts_esd_group);
-	if (ret != 0) {
-		FTS_ERROR("fts_create_esd_sysfs(sysfs) create fail");
-		sysfs_remove_group(&dev->kobj, &fts_esd_group);
-		return ret;
-	}
-	return 0;
-}
-
 int fts_esdcheck_init(struct fts_ts_data *ts_data)
 {
 	FTS_FUNC_ENTER();
@@ -448,14 +368,13 @@ int fts_esdcheck_init(struct fts_ts_data *ts_data)
 	fts_esdcheck_data.intr = 0;
 	fts_esdcheck_data.intr_cnt = 0;
 	fts_esdcheck_switch(ENABLE);
-	fts_create_esd_sysfs(ts_data->dev);
 	FTS_FUNC_EXIT();
 	return 0;
 }
 
 int fts_esdcheck_exit(struct fts_ts_data *ts_data)
 {
-	sysfs_remove_group(&ts_data->dev->kobj, &fts_esd_group);
+	fts_esdcheck_switch(DISABLE);
 	return 0;
 }
 #endif /* FTS_ESDCHECK_EN */

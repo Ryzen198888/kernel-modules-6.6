@@ -34,6 +34,9 @@
 * Included header files
 *****************************************************************************/
 #include <linux/kernel.h>
+#include <linux/rwsem.h>
+#include <linux/sched.h>
+#include <drm/drm_panel.h>
 #include <linux/device.h>
 #include <linux/i2c.h>
 #include <linux/spi/spi.h>
@@ -62,9 +65,6 @@
 #include <linux/kthread.h>
 #include <linux/dma-mapping.h>
 #include "focaltech_common.h"
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_V2)
-#include "mtk_disp_notify.h"
-#endif
 
 /*****************************************************************************
 * Private constant and macro definitions using #define
@@ -144,9 +144,9 @@ struct ftxxxx_proc {
 };
 
 struct fts_ts_platform_data {
-	u32 irq_gpio;
+	int irq_gpio;
 	u32 irq_gpio_flags;
-	u32 reset_gpio;
+	int reset_gpio;
 	u32 reset_gpio_flags;
 	bool have_key;
 	u32 key_number;
@@ -183,6 +183,24 @@ struct pen_event {
 };
 
 struct fts_ts_data {
+	/* Panel follower serializes lifecycle; io_lock drains external SPI/reset. */
+	struct drm_panel_follower panel_follower;
+	struct device_link *panel_link;
+	struct rw_semaphore io_lock;
+	struct task_struct *lifecycle_owner;
+	bool io_active, removing, failed, follower_registered;
+	bool gpio_ready, irq_ready, fw_ready, esd_ready, ex_ready;
+	bool sysfs_ready, proc_ready, lockdown_ready;
+	/* Only the serialized initial ROM identification uses this trace. */
+	struct {
+		bool active;
+		u8 count, idle[4], reply[4];
+		bool received;
+		u64 low_ns, released_ns, first_ns;
+	} rom_trace;
+	u8 contact_log;
+	int contact_x, contact_y, contact_slot;
+	struct mutex recovery_lock;
 	struct i2c_client *client;
 	struct spi_device *spi;
 	struct device *dev;
@@ -191,11 +209,8 @@ struct fts_ts_data {
 	struct fts_ts_platform_data *pdata;
 	struct ts_ic_info ic_info;
 	struct workqueue_struct *ts_workqueue;
-	struct work_struct fwres_work;
-	struct work_struct fwupg_work;
 	struct delayed_work esdcheck_work;
 	struct delayed_work prc_work;
-	struct work_struct resume_work;
 	struct ftxxxx_proc proc;
 	spinlock_t irq_lock;
 	struct mutex report_mutex;
@@ -213,7 +228,6 @@ struct fts_ts_data {
 	char fts_lockdowninfo[17];
 #endif
 	bool suspended;
-	bool fw_loading;
 	bool irq_disabled;
 	bool power_disabled;
 	bool glove_mode;
@@ -244,9 +258,6 @@ struct fts_ts_data {
 	struct pinctrl_state *pins_suspend;
 	struct pinctrl_state *pins_release;
 #endif
-#if IS_ENABLED(CONFIG_DRM_MEDIATEK_V2)
-	struct notifier_block disp_notifier;
-#endif
 };
 
 enum _FTS_BUS_TYPE {
@@ -260,6 +271,8 @@ enum _FTS_BUS_TYPE {
 * Global variable or extern global variabls/functions
 *****************************************************************************/
 extern struct fts_ts_data *fts_data;
+void fts_charger_quiesce(void);
+void fts_charger_refresh(void);
 
 /* communication interface */
 int fts_read(u8 *cmd, u32 cmdlen, u8 *data, u32 datalen);
@@ -269,7 +282,6 @@ int fts_write_reg(u8 addr, u8 value);
 void fts_hid2std(void);
 int fts_bus_init(struct fts_ts_data *ts_data);
 int fts_bus_exit(struct fts_ts_data *ts_data);
-int fts_spi_transfer_direct(u8 *writebuf, u32 writelen, u8 *readbuf, u32 readlen);
 
 /* Gesture functions */
 int fts_gesture_init(struct fts_ts_data *ts_data);
@@ -280,19 +292,14 @@ int fts_gesture_suspend(struct fts_ts_data *ts_data);
 int fts_gesture_resume(struct fts_ts_data *ts_data);
 
 /* Apk and functions */
-int fts_create_apk_debug_channel(struct fts_ts_data *);
-void fts_release_apk_debug_channel(struct fts_ts_data *);
 
 /* ADB functions */
-int fts_create_sysfs(struct fts_ts_data *ts_data);
-int fts_remove_sysfs(struct fts_ts_data *ts_data);
 
 /* ESD */
 #if FTS_ESDCHECK_EN
 int fts_esdcheck_init(struct fts_ts_data *ts_data);
 int fts_esdcheck_exit(struct fts_ts_data *ts_data);
 int fts_esdcheck_switch(bool enable);
-int fts_esdcheck_proc_busy(bool proc_debug);
 int fts_esdcheck_set_intr(bool intr);
 int fts_esdcheck_suspend(void);
 int fts_esdcheck_resume(void);
@@ -312,14 +319,12 @@ void fts_prc_queue_work(struct fts_ts_data *ts_data);
 #endif
 
 /* FW upgrade */
-int fts_fwupg_init(struct fts_ts_data *ts_data);
+int fts_fwupg_init_sync(struct fts_ts_data *ts_data);
+bool fts_io_begin(struct fts_ts_data *ts_data);
+void fts_io_end(struct fts_ts_data *ts_data);
 int fts_fwupg_exit(struct fts_ts_data *ts_data);
 int fts_fw_recovery(void);
-int fts_enter_gesture_fw(void);
 int fts_enter_normal_fw(void);
-void fts_fwresume_work(void);
-int fts_upgrade_bin(char *fw_name, bool force);
-int fts_enter_test_environment(bool test_state);
 
 /* Other */
 int fts_reset_proc(int hdelayms);

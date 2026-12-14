@@ -10,6 +10,8 @@
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/lockdep.h>
+#include <linux/lancelot_j19_touch.h>
 #include <linux/xiaomi_lcm.h>
 #include <drm/drm_connector.h>
 #include <drm/drm_mipi_dsi.h>
@@ -182,6 +184,8 @@ struct j19_panel {
 	struct gpio_desc *reset, *positive, *negative;
 	const struct j19_variant *variant;
 	bool prepared;
+	/* LK handoff is prepared, but is not a measured Linux power cycle. */
+	bool normal_ready;
 	int error;
 };
 
@@ -233,6 +237,8 @@ static int j19_unprepare(struct drm_panel *panel)
 	struct j19_panel *ctx = to_j19(panel);
 	int ret;
 
+	/* drm_panel_unprepare() has already quiesced panel followers. */
+	ctx->normal_ready = false;
 	if (!ctx->prepared)
 		return 0;
 	ctx->error = 0;
@@ -251,6 +257,7 @@ static int j19_prepare(struct drm_panel *panel)
 
 	if (ctx->prepared)
 		return 0;
+	ctx->normal_ready = false;
 	ctx->error = 0;
 	/* Original resume_power + resume sequence; LK supplied the first frame. */
 	j19_gpio(ctx, ctx->positive, 1);
@@ -273,6 +280,10 @@ static int j19_prepare(struct drm_panel *panel)
 	if (ctx->error)
 		goto fail;
 	ctx->prepared = true;
+	ctx->normal_ready = true;
+	dev_info(&ctx->dsi->dev,
+		 "J19 normal prepare %s completed with no GPIO or DCS API errors\n",
+		 ctx->variant->name);
 	return 0;
 fail:
 	ret = ctx->error;
@@ -303,13 +314,29 @@ static const struct drm_panel_funcs j19_panel_funcs = {
 	.get_modes = j19_get_modes,
 };
 
+/* Called by a J19 follower while the panel core serializes its lifetime. */
+bool lancelot_j19_touch_ready(struct drm_panel *panel)
+{
+	if (!panel || panel->funcs != &j19_panel_funcs)
+		return false;
+	lockdep_assert_held(&panel->follower_lock);
+	return to_j19(panel)->normal_ready;
+}
+EXPORT_SYMBOL_GPL(lancelot_j19_touch_ready);
+
 static int j19_backlight(void *dsi, dcs_write_gce cb, void *handle,
 			 unsigned int level)
 {
 	int bklic = get_bklic();
 
 #if IS_ENABLED(CONFIG_BACKLIGHT_LM3697)
-	if (bklic == 1)
+	/*
+	 * For LK bklic=0 the LM3697 provider performs a real register-0
+	 * identity read before enabling or configuring hardware. It publishes
+	 * readiness only after that verified probe succeeds; an unavailable
+	 * or non-TI controller still returns -ENODEV here.
+	 */
+	if (bklic == 1 || bklic == 0)
 		return lm3697_set_brightness(level, 1);
 #endif
 #if IS_ENABLED(CONFIG_BACKLIGHT_KTD3136)
@@ -321,7 +348,27 @@ static int j19_backlight(void *dsi, dcs_write_gce cb, void *handle,
 
 static int j19_reset(struct drm_panel *panel, int on)
 {
-	return gpiod_direction_output(to_j19(panel)->reset, on);
+	struct j19_panel *ctx = to_j19(panel);
+	struct drm_panel_follower *follower;
+	int ret;
+
+	/* LCM_RESET debug commands bypass drm_panel_unprepare(). Serialize
+	 * them with initial firmware upload and quiesce followers before the
+	 * reset-low edge. Reset-high alone is not a successful prepare.
+	 */
+	mutex_lock(&panel->follower_lock);
+	if (!on && ctx->normal_ready) {
+		list_for_each_entry(follower, &panel->followers, list) {
+			ret = follower->funcs->panel_unpreparing(follower);
+			if (ret < 0)
+				dev_warn(panel->dev, "%ps failed before reset: %d\n",
+					 follower->funcs->panel_unpreparing, ret);
+		}
+		ctx->normal_ready = false;
+	}
+	ret = gpiod_direction_output(ctx->reset, on);
+	mutex_unlock(&panel->follower_lock);
+	return ret;
 }
 
 static struct mtk_panel_params j19_ext_params = {
@@ -377,6 +424,7 @@ static int j19_probe(struct mipi_dsi_device *dsi)
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_SYNC_PULSE;
 	mipi_dsi_set_drvdata(dsi, ctx);
 	ctx->prepared = true;
+	ctx->normal_ready = false;
 	drm_panel_init(&ctx->panel, &dsi->dev, &j19_panel_funcs, DRM_MODE_CONNECTOR_DSI);
 	drm_panel_add(&ctx->panel);
 	ret = mipi_dsi_attach(dsi);
@@ -399,6 +447,10 @@ static void j19_remove(struct mipi_dsi_device *dsi)
 	struct j19_panel *ctx = mipi_dsi_get_drvdata(dsi);
 	struct mtk_panel_ctx *ext = find_panel_ctx(&ctx->panel);
 
+	/* Device links remove touch consumers before supplier unbind. */
+	mutex_lock(&ctx->panel.follower_lock);
+	ctx->normal_ready = false;
+	mutex_unlock(&ctx->panel.follower_lock);
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
 	if (ext) {

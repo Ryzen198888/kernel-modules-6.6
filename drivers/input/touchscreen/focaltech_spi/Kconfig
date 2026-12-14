@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
-#
-# FocalTech FT8720 SPI touchscreen driver configuration
-#
-
-config TOUCHSCREEN_FOCALTECH_SPI
-	tristate "FocalTech FT8720 SPI touchscreen driver"
+# FocalTech FT8719P SPI touchscreen driver for Huaxing J19
+config TOUCHSCREEN_FOCALTECH_FT8719P
+	tristate "FocalTech FT8719P SPI touchscreen driver"
 	depends on SPI
+	depends on TOUCHSCREEN_TP_COMMON
+	depends on HQ_SYSFS_SUPPORT
+	depends on DRM_MEDIATEK_V2
+	depends on DEVICE_MODULES_DRM_MEDIATEK
+	select CRC16
 	help
-	  Say Y or M here if you have a FocalTech FT8720M touchscreen
-	  connected via SPI (as used on Xiaomi Selene / K19A).
+	  Enable the FT8719P no-flash SPI touchscreen on Xiaomi Lancelot J19.
+	  This driver requires the Huaxing firmware and SPI_MODE_1 transport.

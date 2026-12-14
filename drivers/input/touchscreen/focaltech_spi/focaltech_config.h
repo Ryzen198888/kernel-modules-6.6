@@ -174,7 +174,7 @@
 /*
  * choose your ic chip type of focaltech
  */
-#define FTS_CHIP_TYPE   _FT8720M
+#define FTS_CHIP_TYPE   _FT8719
 
 /******************* Enables *********************/
 /*********** 1 to enable, 0 to disable ***********/
@@ -272,7 +272,7 @@
  * You should rename fw to "focaltech_ts_fw_tianma", and push it into
  * etc/firmware or by customers
  */
-#define FTS_MODULE_NAME                        ""
+#define FTS_MODULE_NAME                        "huaxing"
 #define FTS_MODULE2_NAME                       ""
 #define FTS_MODULE3_NAME                       ""
 

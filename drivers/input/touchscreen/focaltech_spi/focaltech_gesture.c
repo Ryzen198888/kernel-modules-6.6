@@ -476,6 +476,14 @@ int fts_gesture_init(struct fts_ts_data *ts_data)
 	int ret;
 #endif
 
+	/* Lancelot panel powers off shared bias: wake gesture needs a separate
+	 * coordinated rail/IRQ-wake implementation before exposing controls. */
+	if (!FTS_GESTURE_EN) {
+		ts_data->gesture_mode = DISABLE;
+		fts_gesture_flag = false;
+		return 0;
+	}
+
 	FTS_FUNC_ENTER();
 	input_set_capability(input_dev, EV_KEY, KEY_POWER);
 	input_set_capability(input_dev, EV_KEY, KEY_GESTURE_U);
@@ -530,6 +538,8 @@ int fts_gesture_init(struct fts_ts_data *ts_data)
 
 int fts_gesture_exit(struct fts_ts_data *ts_data)
 {
+	if (!FTS_GESTURE_EN)
+		return 0;
 	FTS_FUNC_ENTER();
 	sysfs_remove_group(&ts_data->dev->kobj, &fts_gesture_group);
 	FTS_FUNC_EXIT();
