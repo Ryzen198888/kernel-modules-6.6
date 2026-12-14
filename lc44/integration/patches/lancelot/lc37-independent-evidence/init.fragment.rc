@@ -1,0 +1,17 @@
+# LC37 services started directly by selected init after encrypted tmp setup.
+service lc-user-evidence /system/bin/sh /system/etc/lc-evidence-launch.sh RUN_NONCE
+    user shell
+    group shell log readproc
+    seclabel u:r:shell:s0
+    disabled
+    oneshot
+    rlimit fsize 1048576 1048576
+
+# Separate writer uses shell_data_file and existing shell log access.
+service lc-log-evidence /system/bin/sh /system/etc/lc-evidence-log.sh RUN_NONCE
+    user shell
+    group shell log
+    seclabel u:r:shell:s0
+    disabled
+    oneshot
+    rlimit fsize 2097152 2097152
