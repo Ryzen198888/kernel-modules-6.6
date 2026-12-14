@@ -1,0 +1,738 @@
+{
+  "schema": 1,
+  "milestone": "LC44 first physically usable Android / physical Settings entry and scrolling",
+  "date": "2026-12-14",
+  "kernel": {
+    "url": "https://android.googlesource.com/kernel/common.git",
+    "commit": "9e7deb2ef4217411a0bad8d55e87e8df450eb370",
+    "modified": false
+  },
+  "device_base": "e9e26e8bff5df2e3f4b6cf9d39dcf7b80bdeaca6",
+  "connectivity": {
+    "url": "https://gitlab.com/lancelot6.6/mt6768-connectivity-6.6.git",
+    "branch": "dev/lancelot",
+    "source_commit": "f3da62423e7995232d9b07e22f3827829ee94615",
+    "modified": false
+  },
+  "toolchain": {
+    "version": "r510928",
+    "repository": "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86",
+    "commit": "7b7b8e950886e7c39206e19ef0a6b14692291c78",
+    "subdirectory": "clang-r510928",
+    "archive_sha256": "672c27653e3cd09ce2dd76c6c8e2fb5e70c40594ea05f5f72764c7273ed7425d",
+    "clang_version": "Android (11209041, +pgo, +bolt, +lto, +mlgo, based on r510928) clang version 18.0.0 (https://android.googlesource.com/toolchain/llvm-project 477610d4d0d988e69dbc3fae4fe86bff3f07f2b5)",
+    "compiler_sha256": "dc739fc44bb889146bd47732912cad457200af7de7c2fb5a7509b7a9974d6d67",
+    "binary_sha256": {
+      "clang": "dc739fc44bb889146bd47732912cad457200af7de7c2fb5a7509b7a9974d6d67",
+      "clang.real": "e76e044bca6f330243fc3750c769f73cb9430d104e9d2f9084df050f62bf7bfa",
+      "ld.lld": "d8048b67f67710dc269160063fa6a76da70ee962860edc7d28fe2648d2aaea90",
+      "llvm-ar": "1c6d3f4fc697092f25654c8339a050d2dfd447fb55a3f2a6a0e973a65986bce4",
+      "llvm-nm": "fdfd738b7d93565e69e43e1427b07789523644665ceab0a2fc6fefaa6a91d5a4",
+      "llvm-objcopy": "ff1826a39641a894ee1f46fb8042568697d4a418e0760a441350442cb5976a88",
+      "llvm-strip": "ff1826a39641a894ee1f46fb8042568697d4a418e0760a441350442cb5976a88",
+      "llvm-readelf": "dabfd59773f1a2f6b37bff6898652af44822e7c3534bc7e23054661741258ab5"
+    }
+  },
+  "candidate_manifest_sha256": "2f72481a13594d1ad0b7006e299feec8ab773812203f3bd59a2dc5178d8bf9c2",
+  "images": {
+    "boot": {
+      "bytes": 67108864,
+      "sha256": "3b1f83ad6f9dd817b8cc774059e0b701851fcc79460817d9399158730ffe0d27"
+    },
+    "dtbo": {
+      "bytes": 16777216,
+      "sha256": "0c7b525a96ff316d4e6ebbf4bc6f66b43e770b765ecb0e978fce0b683b0376ab"
+    },
+    "vendor": {
+      "bytes": 704643072,
+      "sha256": "6a09535e76d931284d970ec71a4855c29f078fcaec6301cd34691a666b6e755f"
+    },
+    "system": {
+      "bytes": 1196920832,
+      "sha256": "c731e29343cfcc2c8d48e4a94106811c6e298c884ee150d624a126480f823d9d"
+    },
+    "vbmeta_system": {
+      "bytes": 8388608,
+      "sha256": "cb87777c0dd3ffd0834e91cfc8fc98fc5af5cf1782b8e802976877438382d9f0"
+    },
+    "vbmeta_vendor": {
+      "bytes": 8388608,
+      "sha256": "c0441d9f2d3965d950eebf114fc84b05b380e971f9ced9590bf32e00e58a1d91"
+    },
+    "vbmeta": {
+      "bytes": 8388608,
+      "sha256": "be2dd4f873c78be49ed29ca9ac8d401bf47df2cec2f3cd58e5b81e84c697539d"
+    },
+    "product": {
+      "bytes": 2542915584,
+      "sha256": "1f5ac8b0c6f3534467ce612110bd8e0c20223ac8f40cdd5bc47f8638db2ffaea"
+    }
+  },
+  "final_overlay_sha256": "8e2472625f5c80b2e9aeaa57a8a4c91f0ffe83934bec5e7e81ab1dc303e3fe53",
+  "base_dtb_sha256": "90eda67925850e83b8d33d0901d3e0e861e94b0bb9665220fcd0d6a611a09890",
+  "sources": [
+    {
+      "path": "arch/arm64/boot/dts/mediatek/lancelot.dts",
+      "sha256": "bcb24f0b4d6d481846dc0ccb89b1809670e270bcd257c0205d8e8acb9758369f",
+      "source": "scratch/lc44-spi0-20261214/dt/candidate.dts",
+      "transformation": "remove CPP line marker lines only"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_debug.c",
+      "sha256": "2c40e8c19eeff94cc2a3fcab32e460c37aadcc060b8831222254012390a2098c",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_debug.c"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_debug.h",
+      "sha256": "35d89a6c9651e62d80626b87afe00d6b4e81d6a71898e3dd7bd91698ef64ab84",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_debug.h"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl.c",
+      "sha256": "d4373047e06789fd2778a539c9d795cfa4d95cef5a443a840ddc0ab666f1eae3",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl.c"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_blender.c",
+      "sha256": "d2ccee4c8480d4ccdb7647b17926dfb8e5b5937f2a407c6f99a71916ec76d73b",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_blender.c"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_exdma.c",
+      "sha256": "970d6ae3749354d431826b87b5dccf2969340df277d47c10e0d5ea686d9bb2ce",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_exdma.c"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_rdma.c",
+      "sha256": "ca10a4f5676142eab9af18aae7b309f8cafbd9e341a99304e3fbac0b6457d97b",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_rdma.c"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_rdma.h",
+      "sha256": "809050cef08ff3d0e3ea29023d8834c60d5818d4eec21f70ee425e980f78ce85",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_rdma.h"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_crtc.c",
+      "sha256": "86cabcdc635484f694fa2c2789e57600a8cd8a40573c92b99acc634f5dbff9a0",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_crtc.c"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c",
+      "sha256": "d0520134e4420a5f2af5d29d146d5a82e0a363d9c89ee45d85bf8e12e34b16bc",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.c",
+      "sha256": "eb8d94eb33c64526b9dcae7ab18b05a46fbb8511854f009345ff2b82b57663df",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.c"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.h",
+      "sha256": "9235a418c69e0667d1ab5d75f0bb15d0a0cd6c94998b18ef8f3b4b82dd110fc0",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.h"
+    },
+    {
+      "path": "drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.c",
+      "sha256": "bc958bd49825e471cce8003597ee4538aa164c8f8e1fbf1774fdb159198028d4",
+      "source": "active/lc28-drm-compat/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.c"
+    },
+    {
+      "path": "drivers/gpu/drm/panel/panel-xiaomi-lancelot-j19.c",
+      "sha256": "a109e68a10e755c4c425be0c86d99dac92e784bb4cd58fe865d6e6e7d53aafbd",
+      "source": "scratch/lc42-touch-20261213/panel/drivers/gpu/drm/panel/panel-xiaomi-lancelot-j19.c"
+    },
+    {
+      "path": "drivers/iio/adc/mt635x-auxadc.c",
+      "sha256": "748c6df05e2f4ac3092062edf342908df45a12a45b1ff166be664a6a95d9670c",
+      "source": "active/lc39-battery/kernel_device_modules-6.6/drivers/iio/adc/mt635x-auxadc.c"
+    },
+    {
+      "path": "drivers/input/touchscreen/Makefile",
+      "sha256": "1ec50a164b2a53997fa8564faa1cdb44b1b608770e0e52c6badcfd5bc95be782",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/drivers/input/touchscreen/Makefile"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/Kconfig",
+      "sha256": "639902e8f6f26fc1fb74fd309c257efc04e97656d6ea46b0f94810561aef1ce8",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/drivers/input/touchscreen/focaltech_spi/Kconfig"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/Makefile",
+      "sha256": "2f821513e4510ef8b352ddb82020fc79f57279dcc3acd9011cc98e620bd41511",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/Makefile"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/focaltech_common.h",
+      "sha256": "b622429ba7e48cbddfd5e7388ee01d187d874c36ddfabad65621df5e954a5d0e",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/focaltech_common.h"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/focaltech_config.h",
+      "sha256": "0a9b7bd607ee310f44e14d9382354f33b13734c16808d3e1240bf507385d1b5e",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/focaltech_config.h"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/focaltech_core.c",
+      "sha256": "c967ed4de7cc6845b8290698c86afd6d0771225947030226b4ac6678d2f7f79f",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/focaltech_core.c"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/focaltech_core.h",
+      "sha256": "b221bc32dfefa533e60ad50707cd8c3674bc38d4f40f086218389455f0b8a638",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/focaltech_core.h"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/focaltech_esdcheck.c",
+      "sha256": "ea263c2b929321ebc83d42e3465a58ca857d2ea953428aee6f8b86977ef2a4f6",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/focaltech_esdcheck.c"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/focaltech_ex_fun.c",
+      "sha256": "212a822d97830064fe463c9eebc6e9fa8e5320fecf882e7bf3ad9c6bede00af2",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/focaltech_ex_fun.c"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/focaltech_ex_mode.c",
+      "sha256": "0bca9c493a8e36088991fa981f697ea5b709c4d14b2b08265f61f40a1c598673",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/focaltech_ex_mode.c"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/focaltech_flash.c",
+      "sha256": "64bef478ffff62d97f0f152c6e465d79067eeb9c4fb12a7929a3d76410379e08",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/focaltech_flash.c"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/focaltech_gesture.c",
+      "sha256": "e78f9c2fd0fd914cc0b80dc9107380313225add607b5653faa0edf8b9ac54f05",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/focaltech_gesture.c"
+    },
+    {
+      "path": "drivers/input/touchscreen/focaltech_spi/focaltech_spi.c",
+      "sha256": "6272f842bad0249406b157051fbf04d80b39280a10d7047db2178123b34df021",
+      "source": "active/lancelot-ft8719p/kernel_device_modules-6.6/lc43/focaltech_spi/focaltech_spi.c"
+    },
+    {
+      "path": "drivers/leds/leds-mtk-disp.c",
+      "sha256": "b9890a4eefd4b82147edd9f37b643c0e776f61d07c79c72c229482bc8f70f2ca",
+      "source": "active/lc31-led/kernel_device_modules-6.6/drivers/leds/leds-mtk-disp.c"
+    },
+    {
+      "path": "drivers/leds/leds-mtk.h",
+      "sha256": "23e36692913f7407becc44db4f5ba9d15a5e2262f3f033d9dafc203281eec988",
+      "source": "active/lc31-led/kernel_device_modules-6.6/drivers/leds/leds-mtk.h"
+    },
+    {
+      "path": "drivers/misc/mediatek/extcon/extcon-mtk-usb.c",
+      "sha256": "71651617160e57813b34748aa5fc97ad472728579990514ddeba67903ab86e3a",
+      "source": "active/lancelot/kernel_device_modules-6.6/drivers/misc/mediatek/extcon/extcon-mtk-usb.c"
+    },
+    {
+      "path": "drivers/misc/mediatek/flashlight/flashlight-core.c",
+      "sha256": "6c8d6b2ea9f622c79633fd6e3606ce664dbe4ffd24c07f0597c553e050d17df0",
+      "source": "active/lc39-light-cooling/kernel_device_modules-6.6/drivers/misc/mediatek/flashlight/flashlight-core.c"
+    },
+    {
+      "path": "drivers/misc/mediatek/flashlight/flashlights-led191.c",
+      "sha256": "71d778fa243e74be89689b57b2aa705208dce1eb3649d5b221c96e6b1ab17b10",
+      "source": "active/lc39-light-cooling/kernel_device_modules-6.6/drivers/misc/mediatek/flashlight/flashlights-led191.c"
+    },
+    {
+      "path": "drivers/misc/mediatek/thermal/common/thermal_zones/mtk_ts_battery.c",
+      "sha256": "b943bd0470d324cd2ada3305f24ea272024d08e32381a52af1b4061e354ebdaa",
+      "source": "active/lc39-temperature/drivers/misc/mediatek/thermal/common/thermal_zones/mtk_ts_battery.c"
+    },
+    {
+      "path": "drivers/power/supply/mt6358-gauge.c",
+      "sha256": "4915dba30e54d1b3d03181fd8c8dfd48f4b5721a9f4a11f94074030967edf279",
+      "source": "active/lc39-battery/kernel_device_modules-6.6/drivers/power/supply/mt6358-gauge.c"
+    },
+    {
+      "path": "drivers/power/supply/mtk-battery-manager.c",
+      "sha256": "2807c983697b96e7cd05397c451fec32310e9ae5c2d5740386d4fc622f5fd322",
+      "source": "active/lc39-battery/kernel_device_modules-6.6/drivers/power/supply/mtk-battery-manager.c"
+    },
+    {
+      "path": "drivers/power/supply/mtk_battery.c",
+      "sha256": "a69c0ca4f3c1394cb49bae3498fe78521babd36079395ff5dedeffd4a97eddd9",
+      "source": "active/lc39-battery/kernel_device_modules-6.6/drivers/power/supply/mtk_battery.c"
+    },
+    {
+      "path": "drivers/power/supply/mtk_battery_daemon.c",
+      "sha256": "5d459c30b24e03a9c7ffa2050ddd1e827147495f9ca9fd6a76e39363b146447e",
+      "source": "active/lc39-battery/kernel_device_modules-6.6/drivers/power/supply/mtk_battery_daemon.c"
+    },
+    {
+      "path": "drivers/power/supply/mtk_battery_table.h",
+      "sha256": "db2987b56414a7459a807f235731f894bccc0daea35c27e847e5fe637246866c",
+      "source": "active/lc39-battery/kernel_device_modules-6.6/drivers/power/supply/mtk_battery_table.h"
+    },
+    {
+      "path": "drivers/power/supply/smb1351-charger.c",
+      "sha256": "ba46b659c2eb7db778de434eaa72120e6aaf50edafc49fcadae390d2b245ca8b",
+      "source": "active/lc39-battery/kernel_device_modules-6.6/drivers/power/supply/smb1351-charger.c"
+    },
+    {
+      "path": "drivers/tee/teei/400/tz_driver/teei_client_main.c",
+      "sha256": "fe7c4d7c94a0e25b853430956584546bc570fe9646c47a5acb0cc5ef76a93457",
+      "source": "active/lancelot/kernel_device_modules-6.6/drivers/tee/teei/400/tz_driver/teei_client_main.c"
+    },
+    {
+      "path": "drivers/video/backlight/lm3697.c",
+      "sha256": "30410d99c8d3727e34cfcb6d16492d1f96fceb60ebe8ebf736f6f158c13be427",
+      "source": "active/lc39-light-cooling/kernel_device_modules-6.6/drivers/video/backlight/lm3697.c"
+    },
+    {
+      "path": "include/linux/lancelot_j19_touch.h",
+      "sha256": "e0ea514a9aef5e080535b5411863c2812d42ecade175f677c807733d99de8813",
+      "source": "scratch/lc42-touch-20261213/panel/include/linux/lancelot_j19_touch.h"
+    },
+    {
+      "path": "lc44/android/init.lancelot-k66.rc",
+      "sha256": "d7476539cd9faed72ce1d5d30c3f6e640d593824af6690487fd4609a74c7f8e8",
+      "source": "scratch/lc43-input-20261213/payload/init.lancelot-k66.rc"
+    },
+    {
+      "path": "lc44/android/modules.load.later",
+      "sha256": "519149c2fe9485a3a817da1117d8281a9bd637f61c654dae1810e5487ad3fbf6",
+      "source": "scratch/lc43-input-20261213/payload/modules.load.later"
+    },
+    {
+      "path": "lc44/android/thermald-devices.conf",
+      "sha256": "e6a4123ee1451fd9858001e48d6369c20e51e189fb5e935627282bcdb7e23647",
+      "source": "scratch/lc39-light-cooling/thermald-devices.conf"
+    },
+    {
+      "path": "lc44/build-recipes/lc28-legacy-hwc-abi-20261212__build-drm.sh",
+      "sha256": "c0a541863aa6aa1b9f4bd7a4cc943be41b1fb9bb0e437877b36340177924bfd6",
+      "source": "scratch/lc28-legacy-hwc-abi-20261212/build-drm.sh"
+    },
+    {
+      "path": "lc44/build-recipes/lc39-light-cooling__module__Makefile",
+      "sha256": "482b9f46ac7236a3d4877cc7a2a20844f48f9213a081a563a58e950ba9486f88",
+      "source": "scratch/lc39-light-cooling/module/Makefile"
+    },
+    {
+      "path": "lc44/build-recipes/lc39-temperature__Makefile",
+      "sha256": "4ae4e1adf84d3ff9c98588ff8eb60579ed3ebebeb3a3d40dedbe71c66750903b",
+      "source": "scratch/lc39-temperature/Makefile"
+    },
+    {
+      "path": "lc44/build-recipes/lc42-touch-20261213__panel__Makefile",
+      "sha256": "3d5cd45046f9b63d5b44fae064b88f80e889cb82bbb90f2ca078b0a70eefc95e",
+      "source": "scratch/lc42-touch-20261213/panel/Makefile"
+    },
+    {
+      "path": "lc44/build-recipes/lc43-input-20261213__ft__Makefile",
+      "sha256": "2f821513e4510ef8b352ddb82020fc79f57279dcc3acd9011cc98e620bd41511",
+      "source": "scratch/lc43-input-20261213/ft/Makefile"
+    },
+    {
+      "path": "lc44/build-recipes/lc43-input-20261213__keyboard__Makefile",
+      "sha256": "398bdf2680583849591ecfd9682cfb74de2c1290d0f1489b19bc5aa5ce30fa79",
+      "source": "scratch/lc43-input-20261213/keyboard/Makefile"
+    },
+    {
+      "path": "lc44/config/kernel.config",
+      "sha256": "effb8e161b1e22110963fadb5c462643d97854a15acc3cb40edf973e77fadd9a",
+      "source": "scratch/lancelot/kernel-6.6/.config"
+    },
+    {
+      "path": "lc44/dt/lancelot-overlay.exact.dts",
+      "sha256": "dfa62832fda47805bad446b90896d0c6e5abfab36b71d968e32493803a1d11f6",
+      "source": "scratch/lc44-spi0-20261214/dt/candidate.dts"
+    },
+    {
+      "path": "lc44/dt/retained-worktree-lancelot.dts",
+      "sha256": "26c6f479f520e593201c7b187703294ab8bda82179479bd517a218408b619273",
+      "source": "active/lancelot/kernel_device_modules-6.6/arch/arm64/boot/dts/mediatek/lancelot.dts"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/independent-evidence/lc_evidence.c",
+      "sha256": "b593fb1c3a105c5c9ee28aaa1bb6048c547e5ef6a575dd203453a200c7e46aa5",
+      "source": "patches/lancelot/independent-evidence/lc_evidence.c"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/lc25-existing-fstab.mt6768.patch",
+      "sha256": "6387230a26b8611d9b5131ca07de7ab61a004f8895388414aaad16b5a53cb0e7",
+      "source": "patches/lancelot/lc25-existing-fstab.mt6768.patch"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/lc25-existing-init.mt6768.rc.patch",
+      "sha256": "91529166e9a73ccae47a55603be0c121be5094b3124356f4ce83daf322dae26a",
+      "source": "patches/lancelot/lc25-existing-init.mt6768.rc.patch"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/lc26-normal-framework.patch",
+      "sha256": "8afce642b298bfe9b934556673c8ad07efd150aab29cfb5db9c9169ed81f7acb",
+      "source": "patches/lancelot/lc26-normal-framework.patch"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/lc26-normal-storage-order.rc",
+      "sha256": "9f7bc7c5628c56ccb6f87bc801037a1ae2a78a1173b5d373f59e5af41f01eba1",
+      "source": "patches/lancelot/lc26-normal-storage-order.rc"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/lc27-bpf-kernel-version.patch",
+      "sha256": "1147799af69f73feaabb4dceb2641ff3839a551eb6738c06560cc30db902dc9b",
+      "source": "patches/lancelot/lc27-bpf-kernel-version.patch"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/lc37-btif-route-followup.patch",
+      "sha256": "bb5a21104548829771b0ec03433e8a918cb406572b414da066404bcaed7f29a2",
+      "source": "patches/lancelot/lc37-btif-route-followup.patch"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/lc37-independent-evidence/init.fragment.rc",
+      "sha256": "05e56def94a95836f20aba0a08c11f03aa6290f444dc5a7669bac3ceae1af2b4",
+      "source": "patches/lancelot/lc37-independent-evidence/init.fragment.rc"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/lc37-independent-evidence/launch.sh",
+      "sha256": "e6ca737165d3fa245957d1e810f2f02dbbe6816eb54edc92ffbc652d38d5f428",
+      "source": "patches/lancelot/lc37-independent-evidence/launch.sh"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/lc37-independent-evidence/log.sh",
+      "sha256": "fd1304ae2d978bfa46a07a6d9ead99663b38e0c4cafea9695817f802a524d6f7",
+      "source": "patches/lancelot/lc37-independent-evidence/log.sh"
+    },
+    {
+      "path": "lc44/integration/patches/lancelot/lc37-independent-evidence/userspace.sh",
+      "sha256": "58bd5885520fd101debb01e75c2c8b972970f8ffa3c993853c4f7e4e49d0cfbd",
+      "source": "patches/lancelot/lc37-independent-evidence/userspace.sh"
+    },
+    {
+      "path": "lc44/integration/scripts/build-fifteenth-extcon.sh",
+      "sha256": "a01f27b2f4baa517c08ec5e3125b81f94a0b4a805df040a5bb3576af8fc53429",
+      "source": "scripts/build-fifteenth-extcon.sh"
+    },
+    {
+      "path": "lc44/integration/scripts/build-lancelot.sh",
+      "sha256": "348717248e7060d48793d609d83c5978758ea5822ee900f09041cfc74076f57d",
+      "source": "scripts/build-lancelot.sh"
+    },
+    {
+      "path": "lc44/integration/scripts/build-lc25-ft8719p.sh",
+      "sha256": "a5d6e10a3aea5cbcdb9c2db81802b86e643cbece04a8638c4ddc1fa186f864fe",
+      "source": "scripts/build-lc25-ft8719p.sh"
+    },
+    {
+      "path": "lc44/integration/scripts/build-lc32-display.sh",
+      "sha256": "8e09b9ca3a86bbed1d357c496c87cbd3f4066b3d1309c8c5a962399cec057e7d",
+      "source": "scripts/build-lc32-display.sh"
+    },
+    {
+      "path": "lc44/integration/scripts/build-lc39-battery.py",
+      "sha256": "2daebf1205f4cdedac5896abad66860a34bac638d1b6cb948d1bf1f6ef3f27d3",
+      "source": "scripts/build-lc39-battery.py"
+    },
+    {
+      "path": "lc44/integration/scripts/build-lc39-temperature.sh",
+      "sha256": "9316cffb46a61cc02270598c5d7bd4a2d3ee7c3ff8b464691ccc6032aaedc392",
+      "source": "scripts/build-lc39-temperature.sh"
+    },
+    {
+      "path": "lc44/integration/scripts/build-lc42-ft.sh",
+      "sha256": "a86f867dd312b091d9c889897103e9f0238f7a2d98c0304138f9b4ed3343756b",
+      "source": "scripts/build-lc42-ft.sh"
+    },
+    {
+      "path": "lc44/integration/scripts/early-adb/lc24-bootinfo/Makefile",
+      "sha256": "4054166a09f27c75d8b72be76f692268ea5146b029be0b33552aaf7026bc0f24",
+      "source": "scripts/early-adb/lc24-bootinfo/Makefile"
+    },
+    {
+      "path": "lc44/integration/scripts/early-adb/lc24-bootinfo/lancelot_bootinfo.c",
+      "sha256": "8d7f5ab459467ae71df88d6b0b2014e46310eadf2b1836e4510cf9229635f4b0",
+      "source": "scripts/early-adb/lc24-bootinfo/lancelot_bootinfo.c"
+    },
+    {
+      "path": "lc44/integration/scripts/early-adb/lc24-storage-prerequisites.rc",
+      "sha256": "948505273c1ecdf1b4f3fdf68b9107acc637629dde6fcec2705c438061ad9622",
+      "source": "scripts/early-adb/lc24-storage-prerequisites.rc"
+    },
+    {
+      "path": "lc44/integration/scripts/early-adb/lc25-keystore-prerequisites.rc",
+      "sha256": "cebe23ecf40b49fea19a8316068c36447c3c9a293d34a70ee3942af55665ecc6",
+      "source": "scripts/early-adb/lc25-keystore-prerequisites.rc"
+    },
+    {
+      "path": "lc44/integration/scripts/early-adb/lc25-tee-prerequisites.rc",
+      "sha256": "b7311ad08df894913e5a59af5d7ada343db7421bb05ba699c63436c3249df00c",
+      "source": "scripts/early-adb/lc25-tee-prerequisites.rc"
+    },
+    {
+      "path": "lc44/integration/scripts/early-adb/lc30-composer-ready.c",
+      "sha256": "0ff059722faf51c423bc60574280ed01105afdd4f4c1b1b147844e6015a95d52",
+      "source": "scripts/early-adb/lc30-composer-ready.c"
+    },
+    {
+      "path": "lc44/integration/scripts/early-adb/usb-bind.c",
+      "sha256": "e6d5adf2c34555bbf5298b29b144fe8fd3eeccc936a5a45256fbe86c203f8963",
+      "source": "scripts/early-adb/usb-bind.c"
+    },
+    {
+      "path": "lc44/integration/scripts/inspect-android-inputs.py",
+      "sha256": "8896f716a2963fce294cfaa40064f174a71d389fca6d12ab09762f930c94515d",
+      "source": "scripts/inspect-android-inputs.py"
+    },
+    {
+      "path": "lc44/integration/scripts/lc39-light-cooling.py",
+      "sha256": "5428da89bda20df1e2b0448e2f46a1c749b01f088c5c7e71bdd506ec131048e8",
+      "source": "scripts/lc39-light-cooling.py"
+    },
+    {
+      "path": "lc44/integration/scripts/pack-dtbo-diagnostic.py",
+      "sha256": "1f3395a75c5977f164c0a940a938e192024f5eafb0a3af162835b210355e09da",
+      "source": "scripts/pack-dtbo-diagnostic.py"
+    },
+    {
+      "path": "lc44/integration/scripts/package-lc39.py",
+      "sha256": "af15e440591ed385a520a6841b1617d1f654815b24ae523fcddf3426e8341221",
+      "source": "scripts/package-lc39.py"
+    },
+    {
+      "path": "lc44/integration/scripts/package-lc42.py",
+      "sha256": "22d2ede050e4d3ea642e447f6a268a97a5bd19d4ca53bf46e9924c8eb351024b",
+      "source": "scripts/package-lc42.py"
+    },
+    {
+      "path": "lc44/integration/scripts/package-lc44.py",
+      "sha256": "f8b71e5c26724e33c9daf6397914435bb05d30da55a9a36aab3943a6beb47077",
+      "source": "scripts/package-lc44.py"
+    },
+    {
+      "path": "lc44/integration/scripts/prepare-lc42-touch-dt.py",
+      "sha256": "5ec80514828d3261bd52af382b5bd2ae3bf36a475bd0abee87437f266e4380eb",
+      "source": "scripts/prepare-lc42-touch-dt.py"
+    },
+    {
+      "path": "lc44/integration/scripts/prepare-lc42-touch.py",
+      "sha256": "faba752d9cb2a985371f4a1866d78e316eccaa4fb9d73822bf8ea24580ce42ea",
+      "source": "scripts/prepare-lc42-touch.py"
+    },
+    {
+      "path": "lc44/integration/scripts/prepare-lc44-spi0-dt.py",
+      "sha256": "8c89ca5b5bfa6f20c45df407d0d01b45bc42d160b1695257df897df1bc3ad1dd",
+      "source": "scripts/prepare-lc44-spi0-dt.py"
+    },
+    {
+      "path": "lc44/integration/scripts/spec-lc39.py",
+      "sha256": "7ce66ed98e7096a26f1fda64421d9de7149ee9ec1839f132e6d4400de2cfda8c",
+      "source": "scripts/spec-lc39.py"
+    },
+    {
+      "path": "lc44/integration/scripts/validate-lancelot-dt.py",
+      "sha256": "d4f448073e89d4901e4d392a59db74fbd2a66703ea01b309bc97da1de95bf77f",
+      "source": "scripts/validate-lancelot-dt.py"
+    },
+    {
+      "path": "lc44/patches/lc25-ft8719p-notifier-lifecycle-20261212.patch",
+      "sha256": "6a983bc45430236dda46ad7a12083e693c9fbc2a009300a6e014ecdb35e38167",
+      "source": "patches/lc25-ft8719p-notifier-lifecycle-20261212.patch"
+    },
+    {
+      "path": "lc44/patches/lc28-drm-legacy-alpha-properties-20261212.patch",
+      "sha256": "24d9e1222151b7c6295eee98dce96c9aa68620fb7cc5c29e8431641ed768903a",
+      "source": "patches/lc28-drm-legacy-alpha-properties-20261212.patch"
+    },
+    {
+      "path": "lc44/patches/lc28-lm3697-enable-register-20261212.patch",
+      "sha256": "074babab593fef912f6c95155afa7323618f02ca9d8d0d6ee705b9394f7ed947",
+      "source": "patches/lc28-lm3697-enable-register-20261212.patch"
+    },
+    {
+      "path": "lc44/patches/lc28-panel-backlight-measured-identity-20261212.patch",
+      "sha256": "49065bca79f954fda7c815a145b434edd4e543916f616877ca257ecdb44fb3bc",
+      "source": "patches/lc28-panel-backlight-measured-identity-20261212.patch"
+    },
+    {
+      "path": "lc44/patches/lc29-backlight-from-lc28-20261212.patch",
+      "sha256": "c3e09367075c68b5de7b58ead2cbf19bd9a9fa7e327ebb156a54c0fc7821e545",
+      "source": "patches/lc29-backlight-from-lc28-20261212.patch"
+    },
+    {
+      "path": "lc44/patches/lc29-backlight-power-admission-20261212.patch",
+      "sha256": "ff1f733803a5bf254343a6a08259727d2dc8e052d6c9a382deefbee539c403ab",
+      "source": "patches/lc29-backlight-power-admission-20261212.patch"
+    },
+    {
+      "path": "lc44/patches/lc30-backlight-from-lc29-20261212.patch",
+      "sha256": "0229304edf47a4964d9df3237911a718d27bb97f5076289168d0d4cca564773e",
+      "source": "patches/lc30-backlight-from-lc29-20261212.patch"
+    },
+    {
+      "path": "lc44/patches/lc30-backlight-state-20261212.patch",
+      "sha256": "cc49c1e6fc43cfa78eae1133b63caa4f6df3e3099191c0e99db32c969962fe76",
+      "source": "patches/lc30-backlight-state-20261212.patch"
+    },
+    {
+      "path": "lc44/patches/lc31-led-signed-defer-20261213.patch",
+      "sha256": "61e66b5fb3c9da6c5d3fa9e367e732d2d37e2cb16b9bf1b4850bb1475af1d6b1",
+      "source": "patches/lc31-led-signed-defer-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc31-panel-20261213.patch",
+      "sha256": "000e96233944b8b229d708cb0dc4c313eeb847394a3c02a163090986d07f1b94",
+      "source": "patches/lc31-panel-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc31-session-power-20261213.patch",
+      "sha256": "1b3d1210f9eeec8114dd8385ac42fbcbad0a0e8b86d0eb22298dd64de4853d7e",
+      "source": "patches/lc31-session-power-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc32-drm-20261213.patch",
+      "sha256": "de379869bf915da86a007cce3f440ad1529e22ab10f3330670516076f69933b3",
+      "source": "patches/lc32-drm-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc32-led-20261213.patch",
+      "sha256": "7846ed5d1cc4b57a3245a067b2fe7952000be9f8771c7e9444e57ce59d257193",
+      "source": "patches/lc32-led-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc34-pin-sample-20261213.patch",
+      "sha256": "9dc65d945c1f1da89859d56d48abc1e504a45e989f0fbfc500057e2ab8351bfd",
+      "source": "patches/lc34-pin-sample-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc34-pin-sample-cumulative-20261213.patch",
+      "sha256": "196963d1e9a68c1a14de01f71ac39185553c91fbe68c12d869d2114fa4a6a8e9",
+      "source": "patches/lc34-pin-sample-cumulative-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc39-backlight-passive-clocks-20261213.patch",
+      "sha256": "988e4a06176a7d991ecd438dd5fa0f93d166b4d664b82994e9a0ccaee8914eb9",
+      "source": "patches/lc39-backlight-passive-clocks-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc39-backlight-target-20261213.patch",
+      "sha256": "cbd34881248a878356600d2702dbaf48758cfb88f0b448cb7c8267cd1025b877",
+      "source": "patches/lc39-backlight-target-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc39-battery-20261213.patch",
+      "sha256": "4406cc9837d6bc1184b6983d77210764f85dc6dbc99483b7aa08a94b6bda0ebb",
+      "source": "patches/lc39-battery-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc39-battery-temperature-20261213.patch",
+      "sha256": "7d36dd507d3c51e043ddd8db68154bffae84d0fe5783115416c278bdeb400753",
+      "source": "patches/lc39-battery-temperature-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc39-gpio43-board-default-20261213.patch",
+      "sha256": "50b7ee160b081994a1a09688021b0d37961321d3e292854e79036f5c982493fb",
+      "source": "patches/lc39-gpio43-board-default-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc39-light-cooling-20261213.patch",
+      "sha256": "e696605027fbd2f67226035b7ac02316a7dd6c37f26a3816f95b94d796692093",
+      "source": "patches/lc39-light-cooling-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc40-mdp-access-20261213.patch",
+      "sha256": "9d0e01bde5efd4fda8035286055f952145ce8a87e204e6ebfdd054d9920a4e0b",
+      "source": "patches/lc40-mdp-access-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc41-usb-pmic-20261213.patch",
+      "sha256": "48a5272cc98569ba83a2933f0ada41e01f4299875491609d5c89e8a90e25e7d2",
+      "source": "patches/lc41-usb-pmic-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc42-touch-20261213.patch",
+      "sha256": "24da3c6e3a6fd10c31fa5c9da339b19e8bf07a1a63f2d884a8d0a26cb558aa86",
+      "source": "patches/lc42-touch-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc42-touch-dt-20261213.patch",
+      "sha256": "c37096690e9322c6a4a1d1f35fa2f9441bca856978185b907c36c5f03b15393b",
+      "source": "patches/lc42-touch-dt-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc43-ft-rom-trace-20261213.patch",
+      "sha256": "1c38a1492ca016ad54e10ab51b5874e982e066cb5b9c3246f1c513e6009b8f77",
+      "source": "patches/lc43-ft-rom-trace-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc43-keypad-loaders-20261213.patch",
+      "sha256": "2dca53a2605146f56b5f8dfbbe69c65ea9ca80a7b336c506ac2ac92a39b5db13",
+      "source": "patches/lc43-keypad-loaders-20261213.patch"
+    },
+    {
+      "path": "lc44/patches/lc43-session-power-20261214.patch",
+      "sha256": "0f6bd47cd5c93f7db9ad3f4d319cfe834bcc578e737104e4c100f59509699dea",
+      "source": "patches/lc43-session-power-20261214.patch"
+    },
+    {
+      "path": "lc44/patches/lc44-spi0-20261214.patch",
+      "sha256": "1c5d4e7823bb1a08e4873b3f1372100c74e821bfe842b8233fdd1bcb802bd80f",
+      "source": "patches/lc44-spi0-20261214.patch"
+    },
+    {
+      "source": "scripts/build-vendor-integration.py",
+      "path": "lc44/integration/scripts/build-vendor-integration.py",
+      "sha256": "4bb0b060427ea7019aaa712c91ea8ed703c6d3fc1d7e80d1aabbeb90490447d9"
+    },
+    {
+      "source": "scripts/package-development-files.py",
+      "path": "lc44/integration/scripts/package-development-files.py",
+      "sha256": "f828b3b885212adf06fd23bdbb1fb967a1886afdcfc68bcea099890bb4e5f41a"
+    },
+    {
+      "source": "scripts/sign-integration-candidate.py",
+      "path": "lc44/integration/scripts/sign-integration-candidate.py",
+      "sha256": "31c973caa0820371dd6311e6172f624a932951dff2ce7766022d6cf04448910b"
+    },
+    {
+      "source": "scripts/package-integration-review.py",
+      "path": "lc44/integration/scripts/package-integration-review.py",
+      "sha256": "94fe22955b29348e0ee4c23a55cf9a8b79e3629ab89262791d0028651ba1fc8a"
+    },
+    {
+      "source": "scripts/lc39-pq-tinyxml.py",
+      "path": "lc44/integration/scripts/lc39-pq-tinyxml.py",
+      "sha256": "423efbe4ce15f88e51af68a21ff820bfd3473e4b14ddea4dc27e6e9677859214"
+    },
+    {
+      "source": "scripts/lc34-ged.py",
+      "path": "lc44/integration/scripts/lc34-ged.py",
+      "sha256": "8b6c47ef460b2a8d639b72a186205437592c861cf515a048cd02f88d7a7f3766"
+    },
+    {
+      "source": "scripts/lc34-pq.py",
+      "path": "lc44/integration/scripts/lc34-pq.py",
+      "sha256": "7db3ea87124fc46e6b7666b1eee2382de6d348f640e4ac428914312abd73463d"
+    },
+    {
+      "source": "scripts/lc34-composer.py",
+      "path": "lc44/integration/scripts/lc34-composer.py",
+      "sha256": "0f0ce83bd4b844a95d9760a1c694513898351e999ea6969a9bd101978ba1a289"
+    },
+    {
+      "source": "scripts/lc29-graphics-packed-relocation-repair.py",
+      "path": "lc44/integration/scripts/lc29-graphics-packed-relocation-repair.py",
+      "sha256": "ab6e01179fc1b4f1ba2b33db5adfa3363bb6fafd4f2726e1ddfe4900199e0df4"
+    },
+    {
+      "source": "scripts/prepare-lc41-usb-pmic.py",
+      "path": "lc44/integration/scripts/prepare-lc41-usb-pmic.py",
+      "sha256": "5fc7e608f78dcc25912a26696983d5a75fdd8de60b2f2197fded5ec66635b81b"
+    }
+  ],
+  "exclusions": [
+    "private keys and credentials",
+    "device identifiers and raw runtime logs",
+    "partition dumps and userdata",
+    "build caches",
+    "donor binaries and firmware"
+  ],
+  "limitations": [
+    "Source consolidation has not been rebuilt or flashed. LC44 running artifacts remain unchanged.",
+    "Byte-identical complete Android image reconstruction requires locally retained donor inputs, original build paths and private signing material; these are not published.",
+    "Per-module Makefiles, flags and provider symbols in retained build records govern the mixed build; a generic full-tree rebuild is not a validated LC44 recipe."
+  ]
+}
