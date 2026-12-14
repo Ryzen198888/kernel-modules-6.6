@@ -1,0 +1,744 @@
+diff --git a/drivers/iio/adc/mt635x-auxadc.c b/drivers/iio/adc/mt635x-auxadc.c
+index 4a79dbc05c28..71a43684e210 100644
+--- a/drivers/iio/adc/mt635x-auxadc.c
++++ b/drivers/iio/adc/mt635x-auxadc.c
+@@ -786,9 +786,17 @@ static int get_auxadc_out(struct mt635x_auxadc_device *adc_dev,
+ 	if (auxadc_chan->convert_fn)
+ 		auxadc_chan->convert_fn(adc_dev, 1);
+ #endif
+-	regmap_write(adc_dev->regmap,
+-		     auxadc_chan->regs->rqst_reg,
+-		     BIT(auxadc_chan->regs->rqst_shift));
++	ret = regmap_write(adc_dev->regmap, auxadc_chan->regs->rqst_reg,
++			   BIT(auxadc_chan->regs->rqst_shift));
++	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) && ret &&
++	    (auxadc_chan == &auxadc_chans[AUXADC_BAT_TEMP] ||
++	     auxadc_chan == &auxadc_chans[AUXADC_VBIF])) {
++#if AUXADC_DEBUG
++		if (auxadc_chan->convert_fn)
++			auxadc_chan->convert_fn(adc_dev, 0);
++#endif
++		return ret;
++	}
+ 	usleep_range(auxadc_chan->avg_num * AUXADC_AVG_TIME_US,
+ 		     (auxadc_chan->avg_num + 1) * AUXADC_AVG_TIME_US);
+ 
+@@ -850,6 +858,10 @@ static int mt635x_auxadc_read_raw(struct iio_dev *indio_dev,
+ 
+ 	pm_relax(adc_dev->dev);
+ 	mutex_unlock(&adc_dev->lock);
++	/* Never convert stale BAT_TEMP/VBIF data into a successful sample. */
++	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) && ret < 0 &&
++	    (chan->channel == AUXADC_BAT_TEMP || chan->channel == AUXADC_VBIF))
++		return ret;
+ 	if (ret != -ETIMEDOUT && ret < 0)
+ 		goto err;
+ 
+diff --git a/drivers/power/supply/mt6358-gauge.c b/drivers/power/supply/mt6358-gauge.c
+index 60a064c1f9eb..1bd9ad4598d3 100644
+--- a/drivers/power/supply/mt6358-gauge.c
++++ b/drivers/power/supply/mt6358-gauge.c
+@@ -2268,6 +2268,15 @@ static int psy_gauge_get_property(struct power_supply *psy,
+ 		return 0;
+ 	case POWER_SUPPLY_PROP_TEMP:
+ 		gm = gauge->gm;
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++		if (!gm || !gm->is_probe_done || gm->disableGM30 || gm->bat_plug_out)
++			return -ENODATA;
++		value = force_get_tbat_internal(gm);
++		if (value == -EHOSTDOWN)
++			return -EIO;
++		gm->battery_temp = value;
++		gm->cur_bat_temp = value;
++#endif
+ 		if (gm)
+ 			val->intval = gm->battery_temp * 10;
+ 		return 0;
+@@ -4086,15 +4095,6 @@ static int adc_cali_cdev_init(struct mtk_battery *gm, struct platform_device *pd
+ static int mt6358_gauge_probe(struct platform_device *pdev)
+ {
+ 	struct mtk_gauge *gauge;
+-	int ret;
+-	struct iio_channel *chan_bat_temp;
+-
+-	chan_bat_temp = devm_iio_channel_get(
+-		&pdev->dev, "pmic_battery_temp");
+-	if (IS_ERR(chan_bat_temp)) {
+-		dev_err(&pdev->dev, "mt6358 requests probe deferral\n");
+-		return -EPROBE_DEFER;
+-	}
+ 
+ 	gauge = devm_kzalloc(&pdev->dev, sizeof(*gauge), GFP_KERNEL);
+ 	if (!gauge)
+@@ -4131,40 +4131,33 @@ static int mt6358_gauge_probe(struct platform_device *pdev)
+ 
+ 	gauge->chan_bat_temp = devm_iio_channel_get(
+ 		&pdev->dev, "pmic_battery_temp");
+-	if (IS_ERR(gauge->chan_bat_temp)) {
+-		ret = PTR_ERR(gauge->chan_bat_temp);
+-		dev_err(&pdev->dev,  "pmic_battery_temp auxadc get fail, ret=%d\n", ret);
+-	}
++	if (IS_ERR(gauge->chan_bat_temp))
++		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->chan_bat_temp),
++				     "missing chan_bat_temp\n");
+ 
+ 	gauge->chan_bat_voltage = devm_iio_channel_get(
+ 		&pdev->dev, "pmic_battery_voltage");
+-	if (IS_ERR(gauge->chan_bat_voltage)) {
+-		ret = PTR_ERR(gauge->chan_bat_voltage);
+-		dev_err(&pdev->dev,  "chan_bat_voltage auxadc get fail, ret=%d\n", ret);
+-	}
++	if (IS_ERR(gauge->chan_bat_voltage))
++		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->chan_bat_voltage),
++				     "missing chan_bat_voltage\n");
+ 
+ 	gauge->chan_bif = devm_iio_channel_get(
+ 		&pdev->dev, "pmic_bif_voltage");
+-	if (IS_ERR(gauge->chan_bif)) {
+-		ret = PTR_ERR(gauge->chan_bif);
+-		dev_err(&pdev->dev,  "pmic_bif_voltage auxadc get fail, ret=%d\n", ret);
+-	}
++	if (IS_ERR(gauge->chan_bif))
++		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->chan_bif),
++				     "missing chan_bif\n");
+ 
+ 	gauge->chan_ptim_bat_voltage = devm_iio_channel_get(
+ 		&pdev->dev, "pmic_ptim_voltage");
+-	if (IS_ERR(gauge->chan_ptim_bat_voltage)) {
+-		ret = PTR_ERR(gauge->chan_ptim_bat_voltage);
+-		dev_err(&pdev->dev,  "chan_ptim_bat_voltage auxadc get fail, ret=%d\n",
+-			ret);
+-	}
++	if (IS_ERR(gauge->chan_ptim_bat_voltage))
++		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->chan_ptim_bat_voltage),
++				     "missing chan_ptim_bat_voltage\n");
+ 
+ 	gauge->chan_ptim_r = devm_iio_channel_get(
+ 		&pdev->dev, "pmic_ptim_r");
+-	if (IS_ERR(gauge->chan_ptim_r)) {
+-		ret = PTR_ERR(gauge->chan_ptim_r);
+-		dev_err(&pdev->dev,  "chan_ptim_r auxadc get fail, ret=%d\n",
+-			ret);
+-	}
++	if (IS_ERR(gauge->chan_ptim_r))
++		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->chan_ptim_r),
++				     "missing chan_ptim_r\n");
+ 
+ 	gauge->hw_status.car_tune_value = 1000;
+ 	gauge->hw_status.r_fg_value = 50;
+@@ -4185,6 +4178,9 @@ static int mt6358_gauge_probe(struct platform_device *pdev)
+ 	gauge->psy_cfg.drv_data = gauge;
+ 	gauge->psy = power_supply_register(&pdev->dev, &gauge->psy_desc,
+ 			&gauge->psy_cfg);
++	if (IS_ERR(gauge->psy))
++		return dev_err_probe(&pdev->dev, PTR_ERR(gauge->psy),
++				     "gauge registration failed\n");
+ 	mt6358_sysfs_create_group(gauge);
+ 	initial_set(gauge, 0, 0);
+ 	battery_init(pdev);
+diff --git a/drivers/power/supply/mtk-battery-manager.c b/drivers/power/supply/mtk-battery-manager.c
+index 20f8d025122d..5ad96a225d94 100644
+--- a/drivers/power/supply/mtk-battery-manager.c
++++ b/drivers/power/supply/mtk-battery-manager.c
+@@ -23,6 +23,7 @@
+ #include <linux/sched/clock.h>
+ #include <linux/reboot.h>	/*kernel_power_off*/
+ #include <linux/suspend.h>
++#include <linux/thermal.h>
+ #include <net/sock.h>
+ 
+ #include "mtk_battery.h"
+@@ -1214,7 +1215,10 @@ static int bs_psy_get_property(struct power_supply *psy,
+ 		ret = 0;
+ 		break;
+ 	case POWER_SUPPLY_PROP_TEMP:
+-
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++		if (bm->gm_no == 1)
++			return power_supply_get_property(bm->gm1->gauge->psy, psp, val);
++#endif
+ 		count = 0;
+ 		if (bm->gm1 != NULL)
+ 			if(!bm->gm1->bat_plug_out) {
+@@ -1458,7 +1462,7 @@ static void mtk_battery_external_power_changed(struct power_supply *psy)
+ 	bm->chr_type = cur_chr_type;
+ }
+ 
+-void bm_battery_service_init(struct mtk_battery_manager *bm)
++static int bm_battery_service_init(struct mtk_battery_manager *bm)
+ {
+ 	struct battery_data *bs_data;
+ 
+@@ -1485,13 +1489,13 @@ void bm_battery_service_init(struct mtk_battery_manager *bm)
+ 	power_supply_register(
+ 		bm->dev, &bm->bs_data.psd, &bm->bs_data.psy_cfg);
+ 	if (IS_ERR(bm->bs_data.psy))
+-		pr_err("[BAT_probe] power_supply_register Battery Fail !!\n");
++		return PTR_ERR(bm->bs_data.psy);
+ 
+ 	bm->gm1->fixed_uisoc = 0xffff;
+ 	if (bm->gm_no == 2)
+ 		bm->gm2->fixed_uisoc = 0xffff;
+ 
+-	mtk_battery_external_power_changed(bm->bs_data.psy);
++	return 0;
+ }
+ 
+ void mtk_bm_send_to_user(struct mtk_battery_manager *bm, u32 pid,
+@@ -1808,12 +1812,57 @@ void bm_custom_init_from_dts(struct platform_device *pdev, struct mtk_battery_ma
+ 		bm->disable_quick_shutdown, bm->vsys_det_voltage1, bm->vsys_det_voltage2);
+ }
+ 
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++static int lancelot_get_max(struct thermal_cooling_device *cdev, unsigned long *state)
++{
++	union power_supply_propval val;
++	int ret = power_supply_get_property(cdev->devdata,
++			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX, &val);
++
++	if (!ret)
++		*state = val.intval;
++	return ret;
++}
++
++static int lancelot_get_state(struct thermal_cooling_device *cdev, unsigned long *state)
++{
++	union power_supply_propval val;
++	int ret = power_supply_get_property(cdev->devdata,
++			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
++
++	if (!ret)
++		*state = val.intval;
++	return ret;
++}
++
++static int lancelot_set_state(struct thermal_cooling_device *cdev, unsigned long state)
++{
++	union power_supply_propval val;
++
++	if (state > INT_MAX)
++		return -EINVAL;
++	val.intval = state;
++	return power_supply_set_property(cdev->devdata,
++			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
++}
++
++static const struct thermal_cooling_device_ops lancelot_battery_ops = {
++	.get_max_state = lancelot_get_max,
++	.get_cur_state = lancelot_get_state,
++	.set_cur_state = lancelot_set_state,
++};
++#endif
++
+ static int mtk_bm_probe(struct platform_device *pdev)
+ {
+ 	struct mtk_battery_manager *bm;
+ 	struct power_supply *psy;
+ 	struct mtk_gauge *gauge;
+ 	int ret = 0;
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++	struct thermal_cooling_device *cdev;
++	union power_supply_propval val;
++#endif
+ 
+ 	pr_err("[%s] 20231205-1\n", __func__);
+ 	bm = devm_kzalloc(&pdev->dev, sizeof(*bm), GFP_KERNEL);
+@@ -1829,6 +1878,25 @@ static int mtk_bm_probe(struct platform_device *pdev)
+ 	psy = devm_power_supply_get_by_phandle(&pdev->dev,
+ 								 "gauge1");
+ 
++	bm->bs_data.chg_psy = devm_power_supply_get_by_phandle(&pdev->dev, "charger");
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++	if (IS_ERR_OR_NULL(psy) || IS_ERR_OR_NULL(bm->bs_data.chg_psy))
++		return dev_err_probe(&pdev->dev, -EPROBE_DEFER, "waiting for gauge/charger\n");
++	gauge = power_supply_get_drvdata(psy);
++	if (!gauge || !gauge->gm || !gauge->gm->is_probe_done)
++		return -EPROBE_DEFER;
++	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_TEMP, &val);
++	if (ret)
++		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
++				     "no battery temperature: %d\n", ret);
++	dev_info(&pdev->dev, "initial battery temperature %d deci-C\n", val.intval);
++	ret = power_supply_get_property(bm->bs_data.chg_psy,
++					POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
++	if (ret)
++		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
++				     "charger control unavailable: %d\n", ret);
++#endif
++
+ 	/*
+ 	 * The gauge may probe after us (it waits for its ADC channels). Without
+ 	 * it the manager disables itself and never registers the "battery"
+@@ -1898,6 +1966,17 @@ static int mtk_bm_probe(struct platform_device *pdev)
+ 	init_waitqueue_head(&bm->wait_que);
+ 
+ 
++	ret = bm_battery_service_init(bm);
++	if (ret) {
++		bm->gm1->bm = NULL;
++		bm->gm1->netlink_send = NULL;
++		if (bm->gm2) {
++			bm->gm2->bm = NULL;
++			bm->gm2->netlink_send = NULL;
++		}
++		return dev_err_probe(&pdev->dev, ret, "battery supply registration failed\n");
++	}
++
+ 	bm->bm_wakelock = wakeup_source_register(NULL, "battery_manager_wakelock");
+ 	spin_lock_init(&bm->slock);
+ 
+@@ -1919,18 +1998,22 @@ static int mtk_bm_probe(struct platform_device *pdev)
+ 
+ 	kthread_run(battery_manager_routine_thread, bm, "battery_manager_thread");
+ 
+-	bm->bs_data.chg_psy = devm_power_supply_get_by_phandle(&pdev->dev, "charger");
+-	if (IS_ERR_OR_NULL(bm->bs_data.chg_psy))
+-		pr_err("[%s]Fail to get chg_psy!\n", __func__);
+-
+-	bm_battery_service_init(bm);
+ 	mtk_bm_create_netlink(pdev);
+ 
+-	mtk_power_misc_init(bm, &bm->sdc);
+-
+ 	bm->sdc.sdc_wakelock = wakeup_source_register(NULL, "battery_manager_sdc_wakelock");
+ 	spin_lock_init(&bm->sdc.slock);
++	mtk_power_misc_init(bm, &bm->sdc);
++	mtk_battery_external_power_changed(bm->bs_data.psy);
+ 
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++	/* Keep battery monitoring and shutdown active even on CDEV failure. */
++	cdev = devm_thermal_of_cooling_device_register(&pdev->dev, NULL, "battery",
++				bm->bs_data.chg_psy, &lancelot_battery_ops);
++	if (IS_ERR(cdev))
++		dev_err(&pdev->dev, "battery cooling registration failed: %ld\n", PTR_ERR(cdev));
++	else
++		dev_info(&pdev->dev, "battery cooling via %s\n", bm->bs_data.chg_psy->desc->name);
++#endif
+ 	return 0;
+ }
+ 
+diff --git a/drivers/power/supply/mtk_battery.c b/drivers/power/supply/mtk_battery.c
+index 5ecbfcb2ce7d..02d7300cc94f 100644
+--- a/drivers/power/supply/mtk_battery.c
++++ b/drivers/power/supply/mtk_battery.c
+@@ -670,13 +670,13 @@ int adc_battemp(struct mtk_battery *gm, int res)
+ 	ptable = gm->tmp_table;
+ 	if (res >= ptable[0].TemperatureR) {
+ 		tbatt_value = -40;
+-	} else if (res <= ptable[20].TemperatureR) {
+-		tbatt_value = 60;
++	} else if (res <= ptable[ARRAY_SIZE(fg_temp_table) - 1].TemperatureR) {
++		tbatt_value = ptable[ARRAY_SIZE(fg_temp_table) - 1].BatteryTemp;
+ 	} else {
+ 		res1 = ptable[0].TemperatureR;
+ 		tmp1 = ptable[0].BatteryTemp;
+ 
+-		for (i = 0; i <= 20; i++) {
++		for (i = 0; i < ARRAY_SIZE(fg_temp_table); i++) {
+ 			if (res >= ptable[i].TemperatureR) {
+ 				res2 = ptable[i].TemperatureR;
+ 				tmp2 = ptable[i].BatteryTemp;
+@@ -713,6 +713,11 @@ int volttotemp(struct mtk_battery *gm, int dwVolt, int volt_cali)
+ 	ret = gauge_get_property(gm, GAUGE_PROP_BIF_VOLTAGE,
+ 		&vbif28_raw);
+ 
++	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) &&
++	    (ret < 0 || vbif28_raw < 2500 || vbif28_raw > 3000 ||
++	     dwVolt <= 0 || dwVolt >= vbif28_raw + volt_cali))
++		return -EHOSTDOWN;
++
+ 	if (ret != -ENOTSUPP) {
+ 		vbif28 = vbif28_raw + volt_cali;
+ 		delta_v = abs(vbif28 - dwVolt);
+@@ -763,6 +768,9 @@ int force_get_tbat_internal(struct mtk_battery *gm)
+ 	ret = gauge_get_property(gm, GAUGE_PROP_BATTERY_TEMPERATURE_ADC,
+ 		&bat_temperature_volt);
+ 
++	if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) &&
++	    (ret < 0 || bat_temperature_volt <= 0))
++		return -EHOSTDOWN;
+ 	if (ret == -EHOSTDOWN)
+ 		return ret;
+ 
+@@ -776,8 +784,10 @@ int force_get_tbat_internal(struct mtk_battery *gm)
+ 		else
+ 			fg_meter_res_value = 0;
+ 
+-		gauge_get_property_control(gm, GAUGE_PROP_BATTERY_CURRENT,
++		ret = gauge_get_property_control(gm, GAUGE_PROP_BATTERY_CURRENT,
+ 			&fg_current_temp, 0);
++		if (IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) && ret < 0)
++			return -EHOSTDOWN;
+ 
+ 		gm->ibat = fg_current_temp;
+ 
+@@ -815,6 +825,8 @@ int force_get_tbat_internal(struct mtk_battery *gm)
+ 			volttotemp(gm,
+ 			bat_temperature_volt,
+ 			vol_cali);
++		if (bat_temperature_val == -EHOSTDOWN)
++			return -EHOSTDOWN;
+ 	}
+ 
+ 	bm_notice(gm, "[%s] %d,%d,%d,%d,%d,%d r:%d %d %d\n",
+@@ -1442,7 +1454,7 @@ void fg_custom_init_from_header(struct mtk_battery *gm)
+ 	}
+ 
+ 	/* init battery temperature table */
+-	gm->rbat.type = 10;
++	gm->rbat.type = IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) ? 100 : 10;
+ 	gm->rbat.rbat_pull_up_r = RBAT_PULL_UP_R;
+ 	gm->rbat.rbat_pull_up_volt = RBAT_PULL_UP_VOLT;
+ 	gm->rbat.bif_ntc_r = BIF_NTC_R;
+diff --git a/drivers/power/supply/mtk_battery_daemon.c b/drivers/power/supply/mtk_battery_daemon.c
+index 409df794524f..9f889264f6ce 100644
+--- a/drivers/power/supply/mtk_battery_daemon.c
++++ b/drivers/power/supply/mtk_battery_daemon.c
+@@ -4661,21 +4661,21 @@ unsigned int TempConverBattThermistor(struct mtk_battery *gm, int temp)
+ {
+ 	int RES1 = 0, RES2 = 0;
+ 	int TMP1 = 0, TMP2 = 0;
+-	int i;
++	int i, last = IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT) ? 26 : 20;
+ 	unsigned int TBatt_R_Value = 0xffff;
+ 	struct fg_temp *ptable;
+ 	ptable = gm->tmp_table;
+ 
+ 
+-	if (temp >= ptable[20].BatteryTemp) {
+-		TBatt_R_Value = ptable[20].TemperatureR;
++	if (temp >= ptable[last].BatteryTemp) {
++		TBatt_R_Value = ptable[last].TemperatureR;
+ 	} else if (temp <= ptable[0].BatteryTemp) {
+ 		TBatt_R_Value = ptable[0].TemperatureR;
+ 	} else {
+ 		RES1 = ptable[0].TemperatureR;
+ 		TMP1 = ptable[0].BatteryTemp;
+ 
+-		for (i = 0; i <= 20; i++) {
++		for (i = 0; i <= last; i++) {
+ 			if (temp <= ptable[i].BatteryTemp) {
+ 				RES2 = ptable[i].TemperatureR;
+ 				TMP2 = ptable[i].BatteryTemp;
+diff --git a/drivers/power/supply/mtk_battery_table.h b/drivers/power/supply/mtk_battery_table.h
+index 7034d298961f..2b8c121d9110 100644
+--- a/drivers/power/supply/mtk_battery_table.h
++++ b/drivers/power/supply/mtk_battery_table.h
+@@ -202,6 +202,44 @@ int g_temperature[MAX_TABLE] = {
+ };
+ 
+ 
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++/* MT6768 4.19 mtk_battery_table.h, TARGET_PRODUCT_LANCELOT. */
++#define BAT_NTC_10 0
++#define BAT_NTC_47 0
++#define BAT_NTC_100 1
++#define RBAT_PULL_UP_R 100000
++#define RBAT_PULL_UP_VOLT 2800
++#define BIF_NTC_R 16000
++struct fg_temp fg_temp_table[27] = {
++		{-40, 4251000},
++		{-35, 3005000},
++		{-30, 2149000},
++		{-25, 1554000},
++		{-20, 1135000},
++		{-15, 837800},
++		{-10, 624100},
++		{-5, 469100},
++		{0, 355600},
++		{5, 271800},
++		{10, 209400},
++		{15, 162500},
++		{20, 127000},
++		{25, 100000},
++		{30, 79230},
++		{35, 63180},
++		{40, 50680},
++		{45, 40900},
++		{50, 33190},
++		{55, 27090},
++		{60, 22220},
++		{65, 18320},
++		{70, 15180},
++		{75, 12640},
++		{80, 10580},
++		{85, 8887},
++		{90, 7500}
++};
++#else
+ #define BAT_NTC_10 1
+ #define BAT_NTC_47 0
+ 
+@@ -268,6 +306,7 @@ struct fg_temp fg_temp_table[21] = {
+ 		{60, 11210}
+ };
+ #endif
++#endif /* CONFIG_MATCH_XIAOMI_LANCELOT */
+ 
+ 
+ 
+diff --git a/drivers/power/supply/smb1351-charger.c b/drivers/power/supply/smb1351-charger.c
+index f0e113c0255c..689d23b7968a 100644
+--- a/drivers/power/supply/smb1351-charger.c
++++ b/drivers/power/supply/smb1351-charger.c
+@@ -190,6 +190,14 @@ struct smb1351_charger {
+ 	unsigned int precharge_current_ua;
+ 	unsigned int charge_term_current_ua;
+ 	unsigned int input_current_limit_ua;
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++	unsigned int requested_ua;
++	unsigned int board_limit_ua;
++	unsigned int cooling_state;
++	bool own_suspend;
++	bool fault_suspend;
++	bool ready;
++#endif
+ 	struct gpio_desc *enable_gpio;
+ };
+ 
+@@ -247,6 +255,113 @@ static int smb1351_set_fast_charge_current(struct smb1351_charger *chip,
+ 				   FIELD_PREP(SMB1351_FAST_CHG_CURRENT_MASK, i));
+ }
+ 
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++/* Cumulative minimum of the six MT6768 4.19 DCP/QC2/QC3 mitigation
++ * curves. No reliable QC classification here. Never raise the board limit
++ * (500 mA), nor round a sub-minimum request up to the first AC step.
++ */
++static const unsigned int lancelot_icl_ua[] = {
++	UINT_MAX, 1400000, 1400000, 1300000, 1200000, 1200000,
++	1100000, 1000000, 900000, 900000, 900000, 900000,
++	500000, 500000, 500000, 500000, 500000, 500000,
++	500000, 500000, 500000, 500000, 500000, 400000, 300000,
++};
++
++static int lancelot_check_input(struct smb1351_charger *chip, bool suspend)
++{
++	unsigned int ctrl, cmd, config;
++	int ret;
++
++	ret = regmap_read(chip->regmap, SMB1351_VARIOUS_FUNC_REG, &config);
++	if (ret)
++		return ret;
++	if (!(config & SMB1351_SUSPEND_MODE_CTRL_BY_I2C))
++		return -EIO;
++	ret = regmap_read(chip->regmap, SMB1351_CMD_INPUT_LIMIT_REG, &cmd);
++	if (ret)
++		return ret;
++	if (cmd & SMB1351_CMD_SUSPEND_MODE_BIT)
++		return suspend ? 0 : -EIO;
++	if (suspend || !(cmd & SMB1351_CMD_INPUT_CURRENT_MODE_BIT) ||
++	    (cmd & SMB1351_CMD_USB_2_3_SEL_BIT) ||
++	    (cmd & SMB1351_CMD_USB_1_5_AC_CTRL_MASK) != SMB1351_CMD_USB_500_MODE)
++		return -EIO;
++	ret = regmap_read(chip->regmap, SMB1351_CHG_CURRENT_CTRL_REG, &ctrl);
++	if (ret)
++		return ret;
++	return (ctrl & SMB1351_AC_INPUT_CURRENT_LIMIT_MASK) ? -EIO : 0;
++}
++
++/* Latch until reprobe so IRQ replay cannot release a failed vote. */
++static int lancelot_fail_safe(struct smb1351_charger *chip, int error)
++{
++	int ret;
++
++	chip->fault_suspend = true;
++	ret = smb1351_masked_write(chip, SMB1351_CMD_INPUT_LIMIT_REG,
++				   SMB1351_CMD_SUSPEND_MODE_BIT, SMB1351_CMD_SUSPEND_MODE_BIT);
++	if (ret || lancelot_check_input(chip, true)) {
++		dev_err_ratelimited(chip->dev, "input suspend unconfirmed after I/O error\n");
++	} else {
++		chip->input_current_limit_ua = 0;
++	}
++	return error;
++}
++
++/* Caller serializes ordinary requests, cooling votes and IRQ replay. */
++static int lancelot_apply_input(struct smb1351_charger *chip, unsigned int request,
++				unsigned int state)
++{
++	unsigned int limit, cmd, mask, value;
++	bool suspend, inherited;
++	int ret;
++
++	if (state >= ARRAY_SIZE(lancelot_icl_ua))
++		return -EINVAL;
++	limit = min3(request, chip->board_limit_ua, lancelot_icl_ua[state]);
++	suspend = chip->fault_suspend || limit < input_current_table[0];
++	ret = regmap_read(chip->regmap, SMB1351_CMD_INPUT_LIMIT_REG, &cmd);
++	if (ret)
++		goto fail;
++	inherited = (cmd & SMB1351_CMD_SUSPEND_MODE_BIT) && !chip->own_suspend;
++	if (suspend) {
++		mask = value = SMB1351_CMD_SUSPEND_MODE_BIT;
++	} else {
++		ret = smb1351_masked_write(chip, SMB1351_CHG_CURRENT_CTRL_REG,
++					   SMB1351_AC_INPUT_CURRENT_LIMIT_MASK, 0);
++		if (ret)
++			goto fail;
++		mask = SMB1351_CMD_INPUT_CURRENT_MODE_BIT | SMB1351_CMD_USB_2_3_SEL_BIT |
++			SMB1351_CMD_USB_1_5_AC_CTRL_MASK;
++		if (chip->own_suspend)
++			mask |= SMB1351_CMD_SUSPEND_MODE_BIT;
++		value = SMB1351_CMD_INPUT_CURRENT_MODE_BIT | SMB1351_CMD_USB_500_MODE;
++	}
++	ret = smb1351_masked_write(chip, SMB1351_CMD_INPUT_LIMIT_REG, mask, value);
++	if (!ret)
++		ret = lancelot_check_input(chip, suspend || inherited);
++	if (ret)
++		goto fail;
++	if (chip->fault_suspend) {
++		chip->input_current_limit_ua = 0;
++		return -EIO;
++	}
++	chip->own_suspend = suspend && !inherited;
++	chip->requested_ua = request;
++	chip->cooling_state = state;
++	chip->input_current_limit_ua = (suspend || inherited) ? 0 : input_current_table[0];
++	return 0;
++
++fail:
++	return lancelot_fail_safe(chip, ret);
++}
++
++static int smb1351_set_input_current_limit(struct smb1351_charger *chip,
++					   unsigned int current_ua)
++{
++	return lancelot_apply_input(chip, current_ua, chip->cooling_state);
++}
++#else
+ static int smb1351_set_input_current_limit(struct smb1351_charger *chip,
+ 					   unsigned int current_ua)
+ {
+@@ -283,6 +398,8 @@ static int smb1351_set_input_current_limit(struct smb1351_charger *chip,
+ 				   SMB1351_CMD_INPUT_CURRENT_MODE_BIT | cmd_mode);
+ }
+ 
++#endif
++
+ static int smb1351_set_float_voltage(struct smb1351_charger *chip,
+ 				     unsigned int voltage_uv)
+ {
+@@ -348,12 +465,14 @@ static int smb1351_hw_init(struct smb1351_charger *chip)
+ {
+ 	int ret;
+ 
+-	/* Disable watchdog timer */
++	/* Preserve the watchdog configuration inherited on Lancelot. */
++#ifndef CONFIG_MATCH_XIAOMI_LANCELOT
+ 	ret = smb1351_masked_write(chip, SMB1351_WDOG_SAFETY_TIMER_CTRL_REG,
+ 				   SMB1351_WDOG_TIMER_EN_BIT, 0);
+ 	if (ret)
+ 		return ret;
+ 
++#endif
+ 	/* Set minimum system voltage to 3.15V */
+ 	ret = smb1351_masked_write(chip, SMB1351_THERM_A_CTRL_REG,
+ 				   SMB1351_MIN_SYS_VOLTAGE_MASK, 0);
+@@ -536,6 +655,23 @@ static int smb1351_usb_get_property(struct power_supply *psy,
+ 			val->intval = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+ 		return 0;
+ 
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX:
++		val->intval = ARRAY_SIZE(lancelot_icl_ua) - 1;
++		return 0;
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT: {
++		guard(mutex)(&chip->lock);
++		if (!chip->ready)
++			return -ENODATA;
++		ret = lancelot_check_input(chip, !chip->input_current_limit_ua);
++		if (ret)
++			return lancelot_fail_safe(chip, ret);
++		if (chip->fault_suspend)
++			return -EIO;
++		val->intval = chip->cooling_state;
++		return 0;
++	}
++#endif
+ 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		val->intval = chip->input_current_limit_ua;
+@@ -571,6 +707,14 @@ static int smb1351_usb_set_property(struct power_supply *psy,
+ 
+ 	guard(mutex)(&chip->lock);
+ 
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++	if (!chip->ready)
++		return -EAGAIN;
++	if (val->intval < 0)
++		return -EINVAL;
++	if (psp == POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT)
++		return lancelot_apply_input(chip, chip->requested_ua, val->intval);
++#endif
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+@@ -608,6 +752,10 @@ static enum power_supply_property smb1351_usb_properties[] = {
+ 	POWER_SUPPLY_PROP_STATUS,
+ 	POWER_SUPPLY_PROP_CHARGE_TYPE,
+ 	POWER_SUPPLY_PROP_USB_TYPE,
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT,
++	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX,
++#endif
+ 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+ 	POWER_SUPPLY_PROP_CURRENT_MAX,
+ 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+@@ -688,7 +836,9 @@ static irqreturn_t smb1351_irq_handler(int irq, void *data)
+ {
+ 	struct smb1351_charger *chip = data;
+ 	u8 irq_stat[SMB1351_IRQ_NUM_REGS];
++#ifndef CONFIG_MATCH_XIAOMI_LANCELOT
+ 	unsigned int stat1;
++#endif
+ 	int ret;
+ 
+ 	/* Reading IRQ registers clears them */
+@@ -697,6 +847,14 @@ static irqreturn_t smb1351_irq_handler(int irq, void *data)
+ 	if (ret)
+ 		dev_err(chip->dev, "Failed to read IRQ status: %d\n", ret);
+ 
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++	{
++		guard(mutex)(&chip->lock);
++		ret = smb1351_set_input_current_limit(chip, chip->requested_ua);
++		if (ret)
++			dev_err_ratelimited(chip->dev, "input limit replay: %d\n", ret);
++	}
++#else
+ 	regmap_read(chip->regmap, SMB1351_STATUS_1_REG, &stat1);
+ 
+ 	if (stat1 & SMB1351_STATUS_INPUT_USB_BIT) {
+@@ -707,6 +865,7 @@ static irqreturn_t smb1351_irq_handler(int irq, void *data)
+ 				     SMB1351_CMD_CHG_EN_BIT);
+ 	}
+ 
++#endif
+ 	power_supply_changed(chip->usb_psy);
+ 
+ 	return IRQ_HANDLED;
+@@ -779,6 +938,11 @@ static int smb1351_probe(struct i2c_client *client)
+ 		/* 500mA safe limit */
+ 		chip->input_current_limit_ua = 500000;
+ 
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++	chip->board_limit_ua = min(chip->input_current_limit_ua, input_current_table[0]);
++	chip->requested_ua = chip->input_current_limit_ua;
++	chip->cooling_state = 0;
++#endif
+ 	chip->enable_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(chip->enable_gpio))
+ 		return dev_err_probe(dev, PTR_ERR(chip->enable_gpio),
+@@ -806,6 +970,11 @@ static int smb1351_probe(struct i2c_client *client)
+ 			return ret;
+ 	}
+ 
++#ifdef CONFIG_MATCH_XIAOMI_LANCELOT
++	mutex_lock(&chip->lock);
++	chip->ready = true;
++	mutex_unlock(&chip->lock);
++#endif
+ 	return 0;
+ }
+ 

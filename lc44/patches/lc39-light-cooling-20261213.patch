@@ -1,0 +1,1444 @@
+diff --git a/drivers/misc/mediatek/flashlight/flashlight-core.c b/drivers/misc/mediatek/flashlight/flashlight-core.c
+index 1328cb6f84c0..4927edaa08e7 100644
+--- a/drivers/misc/mediatek/flashlight/flashlight-core.c
++++ b/drivers/misc/mediatek/flashlight/flashlight-core.c
+@@ -116,7 +116,11 @@ static int fl_enable(struct flashlight_dev *fdev, int enable)
+ 
+ 	/* consider pt status */
+ #ifdef CONFIG_MTK_FLASHLIGHT_DLPT
+-	kicker_pbm_by_flash(enable);
++	/* The shared J19 emitter accounts for all paths, including hardware
++	 * error, thermal cutoff, timeout, strobe, release and suspend.
++	 */
++	if (strcmp(fdev->dev_id.name, "flashlights_led191"))
++		kicker_pbm_by_flash(enable);
+ #endif
+ #ifdef CONFIG_MTK_FLASHLIGHT_PT
+ 	if (pt_is_low(pt_low_vol, pt_low_bat, pt_over_cur) == 2)
+@@ -1076,8 +1080,11 @@ static ssize_t flashlight_strobe_store(struct device *dev,
+ 			fl_arg.channel, fl_arg.decouple);
+ 
+ 	if (fdev->ops) {
+-		fdev->ops->flashlight_strobe_store(fl_arg);
+-		ret = size;
++		if (fdev->sw_disable_status == FLASHLIGHT_SW_DISABLE_ON)
++			return -EPERM;
++		ret = fdev->ops->flashlight_strobe_store(fl_arg);
++		if (ret >= 0)
++			ret = size;
+ 	} else {
+ 		pr_info("Failed with no flashlight ops\n");
+ 		ret = -1;
+diff --git a/drivers/misc/mediatek/flashlight/flashlights-led191.c b/drivers/misc/mediatek/flashlight/flashlights-led191.c
+index 2126a78e7690..91b72f8832b0 100644
+--- a/drivers/misc/mediatek/flashlight/flashlights-led191.c
++++ b/drivers/misc/mediatek/flashlight/flashlights-led191.c
+@@ -1,673 +1,410 @@
+ // SPDX-License-Identifier: GPL-2.0
+ /*
+  * Copyright (c) 2019 MediaTek Inc.
++ *
++ * Lancelot LED191. The two camera IDs share one enable line. This board's
++ * 4.19 driver never drives HWSEL high and its duty-count ioctl is absent.
++ * Use the two proven electrical states only. No continuous flash request.
+  */
+-
+-#define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__
+-
+-#include <linux/types.h>
+-#include <linux/init.h>
+-#include <linux/module.h>
+-#include <linux/device.h>
+-#include <linux/platform_device.h>
++#include <linux/gpio/consumer.h>
+ #include <linux/hrtimer.h>
+-#include <linux/ktime.h>
+-#include <linux/workqueue.h>
++#include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+-#include <linux/list.h>
+-#include <linux/delay.h>
+-#include <linux/pinctrl/consumer.h>
+-
+-#define LED191_SYSTEM_NODE
+-#ifdef LED191_SYSTEM_NODE
+-#include <linux/leds.h>
+-#include <linux/sysfs.h>
+-
+-static char node_one_buf[20] = "0";
+-static unsigned int flash_enable;
+-static int flash_is_use;
+-#endif
+-
++#include <linux/platform_device.h>
++#include <linux/power_supply.h>
++#include <linux/workqueue.h>
+ #include "flashlight-core.h"
+-#include "flashlight-dt.h"
+-
+-/* define device tree */
+-#ifndef LED191_DTNAME
+-#define LED191_DTNAME "mediatek,flashlights_led191"
+-#endif
+ 
+-#define LED191_NAME "flashlights_led191"
+-
+-/* define registers */
+-
+-/* define mutex and work queue */
+-static DEFINE_MUTEX(led191_mutex);
+-static struct work_struct led191_work;
+-
+-/* define pinctrl */
+-enum {
+-	LED191_PIN_HWEN = 0,
+-	LED191_PIN_HWSEL,
++#define LED191_TIMEOUT_MS 100
++#define LED191_MAX_DURATION_MS LED191_TIMEOUT_MS
++#define LED191_CHANNELS 2
++
++struct led191 {
++	struct gpio_desc *en;
++	struct gpio_desc *sel;
++	struct flashlight_device_id id[LED191_CHANNELS];
++	struct thermal_cooling_device *cooler;
++	struct hrtimer cutoff;
++	struct work_struct finish;
++	unsigned int timeout;
++	unsigned long cap;
++	bool active;
++	bool stopped;
++	int fault;
+ };
+-#define LED191_PINSTATE_LOW  0
+-#define LED191_PINSTATE_HIGH 1
+ 
+-#define LED191_STATE_HWEN_HIGH  "hwen_high"
+-#define LED191_STATE_HWEN_LOW   "hwen_low"
+-#define LED191_STATE_HWSEL_HIGH "hwsel_high"
+-#define LED191_STATE_HWSEL_LOW  "hwsel_low"
+-/*
+- * selene's stock 4.19 dtbo, which LK applies over the kernel dtb, renames the
+- * states: channel 0 (GPIO152) is the enable pin, channel 1 (GPIO153) the select.
+- */
+-#define LED191_STATE_CH0_HIGH "hw_ch0_high"
+-#define LED191_STATE_CH0_LOW  "hw_ch0_low"
+-#define LED191_STATE_CH1_HIGH "hw_ch1_high"
+-#define LED191_STATE_CH1_LOW  "hw_ch1_low"
+-
+-static struct pinctrl *led191_pinctrl;
+-static struct pinctrl_state *led191_hwen_high;
+-static struct pinctrl_state *led191_hwen_low;
+-static struct pinctrl_state *led191_hwsel_high;
+-static struct pinctrl_state *led191_hwsel_low;
+-
+-/* define usage count */
+-static int use_count;
+-
+-static int g_flash_duty = -1;
+-
+-/* platform data */
+-struct led191_platform_data {
+-	int channel_num;
+-	struct flashlight_device_id *dev_id;
+-};
++/* The MTK callback API has no private pointer. Only this board may bind. */
++static DEFINE_MUTEX(led191_lock);
++static struct led191 *led191_chip;
+ 
++static int led191_drive(struct gpio_desc *gpio, int level)
++{
++	int value;
++
++	gpiod_set_value(gpio, level);
++	value = gpiod_get_value(gpio);
++	return value < 0 ? value : value == level ? 0 : -EIO;
++}
+ 
+-/******************************************************************************
+- * Pinctrl configuration
+- *****************************************************************************/
+-static int led191_pinctrl_init(struct platform_device *pdev)
++/* All non-timer callers hold led191_lock. A running timer never takes it. */
++static int led191_off(struct led191 *chip)
+ {
+-	led191_pinctrl = devm_pinctrl_get(&pdev->dev);
+-	if (IS_ERR(led191_pinctrl)) {
+-		pr_info("Failed to get flashlight pinctrl\n");
+-		return PTR_ERR(led191_pinctrl);
+-	}
++	int ret;
+ 
+-	led191_hwen_high = pinctrl_lookup_state(led191_pinctrl,
+-			LED191_STATE_HWEN_HIGH);
+-	if (IS_ERR(led191_hwen_high))
+-		led191_hwen_high = pinctrl_lookup_state(led191_pinctrl,
+-				LED191_STATE_CH0_HIGH);
+-	led191_hwen_low = pinctrl_lookup_state(led191_pinctrl,
+-			LED191_STATE_HWEN_LOW);
+-	if (IS_ERR(led191_hwen_low))
+-		led191_hwen_low = pinctrl_lookup_state(led191_pinctrl,
+-				LED191_STATE_CH0_LOW);
+-	if (IS_ERR(led191_hwen_high) || IS_ERR(led191_hwen_low)) {
+-		pr_info("Missing hwen flashlight pinctrl state(s)\n");
+-		return -EINVAL;
++	hrtimer_cancel(&chip->cutoff);
++	ret = led191_drive(chip->en, 0);
++	if (ret)
++		ret = led191_drive(chip->en, 0);
++	if (!ret)
++		ret = led191_drive(chip->sel, 0);
++	chip->fault = ret;
++	if (ret) {
++		pr_err_ratelimited("LED191 off readback failed %d\n", ret);
++		return ret;
+ 	}
+-
+-	led191_hwsel_high = pinctrl_lookup_state(led191_pinctrl,
+-			LED191_STATE_HWSEL_HIGH);
+-	if (IS_ERR(led191_hwsel_high))
+-		led191_hwsel_high = pinctrl_lookup_state(led191_pinctrl,
+-				LED191_STATE_CH1_HIGH);
+-	led191_hwsel_low = pinctrl_lookup_state(led191_pinctrl,
+-			LED191_STATE_HWSEL_LOW);
+-	if (IS_ERR(led191_hwsel_low))
+-		led191_hwsel_low = pinctrl_lookup_state(led191_pinctrl,
+-				LED191_STATE_CH1_LOW);
+-	if (IS_ERR(led191_hwsel_high) || IS_ERR(led191_hwsel_low)) {
+-		pr_info("No hwsel pinctrl state(s), using hwen only\n");
+-		led191_hwsel_high = NULL;
+-		led191_hwsel_low = NULL;
++	if (chip->active) {
++		flashlight_kicker_pbm(false);
++		chip->active = false;
+ 	}
+-
+ 	return 0;
+ }
+ 
+-static int led191_pinctrl_set(int pin, int state)
++static enum hrtimer_restart led191_timeout(struct hrtimer *timer)
+ {
+-	struct pinctrl_state *s;
++	struct led191 *chip = container_of(timer, struct led191, cutoff);
+ 
+-	if (IS_ERR_OR_NULL(led191_pinctrl))
+-		return -ENODEV;
++	/* Only the non-sleeping SoC controller is admitted at probe. */
++	gpiod_set_value(chip->en, 0);
++	schedule_work(&chip->finish);
++	return HRTIMER_NORESTART;
++}
+ 
+-	switch (pin) {
+-	case LED191_PIN_HWEN:
+-		s = (state == LED191_PINSTATE_HIGH) ?
+-			led191_hwen_high : led191_hwen_low;
+-		break;
+-	case LED191_PIN_HWSEL:
+-		s = (state == LED191_PINSTATE_HIGH) ?
+-			led191_hwsel_high : led191_hwsel_low;
+-		if (!s)
+-			return 0;
+-		break;
+-	default:
+-		return -EINVAL;
+-	}
++static void led191_finish(struct work_struct *work)
++{
++	struct led191 *chip = container_of(work, struct led191, finish);
+ 
+-	return pinctrl_select_state(led191_pinctrl, s);
++	mutex_lock(&led191_lock);
++	if (chip->active && !hrtimer_active(&chip->cutoff))
++		led191_off(chip);
++	mutex_unlock(&led191_lock);
+ }
+ 
+-
+-/******************************************************************************
+- * led191 operations
+- *****************************************************************************/
+-/* flashlight enable function */
+-static int led191_enable(void)
++static int led191_power_ok(void)
+ {
+-	/* HWSEL low = flash, high = torch (g_flash_duty == 1) */
+-	led191_pinctrl_set(LED191_PIN_HWSEL,
+-			(g_flash_duty == 1) ? LED191_PINSTATE_HIGH :
+-					      LED191_PINSTATE_LOW);
++	struct power_supply *psy;
++	union power_supply_propval soc, temp;
++	int ret;
+ 
+-	return led191_pinctrl_set(LED191_PIN_HWEN, LED191_PINSTATE_HIGH);
++	psy = power_supply_get_by_name("battery");
++	if (!psy)
++		return -ENODEV;
++	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_CAPACITY, &soc);
++	/* LC39's single-cell battery supply requests a fresh gauge sample. */
++	if (!ret)
++		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_TEMP, &temp);
++	power_supply_put(psy);
++	if (ret)
++		return ret;
++	if (soc.intval <= 15 || soc.intval > 100 ||
++	    temp.intval < 0 || temp.intval >= 450 || flashlight_pt_is_low())
++		return -EAGAIN;
++	return 0;
+ }
+ 
+-
+-/* flashlight disable function */
+-static int led191_disable(void)
++static int led191_on(struct led191 *chip, unsigned int ms)
+ {
+-	led191_pinctrl_set(LED191_PIN_HWEN, LED191_PINSTATE_LOW);
+-	led191_pinctrl_set(LED191_PIN_HWSEL, LED191_PINSTATE_LOW);
++	int ret;
+ 
+-	return 0;
++	if (!chip->cap || chip->fault || chip->stopped || !ms || ms > LED191_MAX_DURATION_MS)
++		return -EPERM;
++	if (chip->active)
++		return -EBUSY;
++	ret = led191_power_ok();
++	if (ret)
++		return ret;
++	ret = led191_drive(chip->sel, 0);
++	if (ret)
++		return ret;
++	flashlight_kicker_pbm(true);
++	chip->active = true;
++	ret = led191_drive(chip->en, 1);
++	hrtimer_start(&chip->cutoff, ms_to_ktime(ms), HRTIMER_MODE_REL);
++	if (ret)
++		led191_off(chip);
++	return ret;
+ }
+ 
+-/* set flashlight level */
+-static int led191_set_level(int level)
++static int led191_get_max(struct thermal_cooling_device *cdev, unsigned long *state)
+ {
+-	g_flash_duty = level;
++	*state = 1;
+ 	return 0;
+ }
+ 
+-/* flashlight init */
+-static int led191_init(void)
++static int led191_get_limit(struct thermal_cooling_device *cdev, unsigned long *state)
+ {
+-	return led191_pinctrl_set(LED191_PIN_HWEN, LED191_PINSTATE_LOW);
++	struct led191 *chip = cdev->devdata;
++	int ret;
++
++	mutex_lock(&led191_lock);
++	*state = chip->cap;
++	ret = chip->fault;
++	mutex_unlock(&led191_lock);
++	return ret;
+ }
+ 
+-/* flashlight uninit */
+-static int led191_uninit(void)
++/* Xiaomi cooler levels are permitted duty, not a command to emit light. */
++static int led191_set_limit(struct thermal_cooling_device *cdev, unsigned long state)
+ {
+-	return led191_pinctrl_set(LED191_PIN_HWEN, LED191_PINSTATE_LOW);
++	struct led191 *chip = cdev->devdata;
++	int ret = 0;
++
++	if (state > 1)
++		return -EINVAL;
++	mutex_lock(&led191_lock);
++	if (!state || chip->fault)
++		ret = led191_off(chip);
++	chip->cap = ret ? 0 : state;
++	mutex_unlock(&led191_lock);
++	pr_info_ratelimited("LED191 duty cap=%lu ret=%d\n", state, ret);
++	return ret;
+ }
+ 
+-/******************************************************************************
+- * Timer and work queue
+- *****************************************************************************/
+-static struct hrtimer led191_timer;
+-static unsigned int led191_timeout_ms;
++static const struct thermal_cooling_device_ops led191_cooling = {
++	.get_max_state = led191_get_max,
++	.get_cur_state = led191_get_limit,
++	.set_cur_state = led191_set_limit,
++};
+ 
+-static void led191_work_disable(struct work_struct *data)
++static int led191_open(void)
+ {
+-	pr_debug("work queue callback\n");
+-	led191_disable();
++	return 0;
+ }
+ 
+-static enum hrtimer_restart led191_timer_func(struct hrtimer *timer)
++static int led191_release(void)
+ {
+-	schedule_work(&led191_work);
+-	return HRTIMER_NORESTART;
++	int ret;
++
++	mutex_lock(&led191_lock);
++	ret = led191_chip ? led191_off(led191_chip) : -ENODEV;
++	mutex_unlock(&led191_lock);
++	return ret;
+ }
+ 
++static int led191_set_driver(int set)
++{
++	return set ? 0 : led191_release();
++}
+ 
+-/******************************************************************************
+- * Flashlight operations
+- *****************************************************************************/
+ static int led191_ioctl(unsigned int cmd, unsigned long arg)
+ {
+-	struct flashlight_dev_arg *fl_arg;
+-	int channel;
+-	ktime_t ktime;
+-	unsigned int s;
+-	unsigned int ns;
+-
+-	fl_arg = (struct flashlight_dev_arg *)arg;
+-	channel = fl_arg->channel;
++	struct flashlight_dev_arg *req = (void *)arg;
++	struct led191 *chip;
++	int ret = 0;
+ 
++	mutex_lock(&led191_lock);
++	chip = led191_chip;
++	if (!chip || !req || req->channel < 0 || req->channel >= LED191_CHANNELS) {
++		ret = -ENODEV;
++		goto out;
++	}
+ 	switch (cmd) {
+ 	case FLASH_IOC_SET_TIME_OUT_TIME_MS:
+-		pr_debug("FLASH_IOC_SET_TIME_OUT_TIME_MS(%d): %d\n",
+-				channel, (int)fl_arg->arg);
+-		led191_timeout_ms = fl_arg->arg;
++		if (req->arg <= 0 || req->arg > LED191_MAX_DURATION_MS)
++			ret = -ERANGE;
++		else
++			chip->timeout = req->arg;
+ 		break;
+-
+ 	case FLASH_IOC_SET_DUTY:
+-		pr_debug("FLASH_IOC_SET_DUTY(%d): %d\n",
+-				channel, (int)fl_arg->arg);
+-		led191_set_level(fl_arg->arg);
++		/* Both original selectors drive the same GPIO pair on this board. */
++		if (req->arg != 0)
++			ret = -EINVAL;
++		break;
++	case FLASH_IOC_GET_DUTY_NUMBER:
++		req->arg = 1;
+ 		break;
+-
+ 	case FLASH_IOC_SET_ONOFF:
+-		pr_debug("FLASH_IOC_SET_ONOFF(%d): %d\n",
+-				channel, (int)fl_arg->arg);
+-		if (fl_arg->arg == 1) {
+-			if (led191_timeout_ms) {
+-				s = led191_timeout_ms / 1000;
+-				ns = led191_timeout_ms % 1000 * 1000000;
+-				ktime = ktime_set(s, ns);
+-				hrtimer_start(&led191_timer, ktime,
+-						HRTIMER_MODE_REL);
+-			}
+-			led191_enable();
+-		} else {
+-			led191_disable();
+-			hrtimer_cancel(&led191_timer);
+-		}
++		if (req->arg == 1)
++			ret = led191_on(chip, chip->timeout);
++		else
++			ret = led191_off(chip);
+ 		break;
+ 	default:
+-		pr_info("No such command and arg(%d): (%d, %d)\n",
+-				channel, _IOC_NR(cmd), (int)fl_arg->arg);
+-		return -ENOTTY;
+-	}
+-
+-	return 0;
+-}
+-
+-static int led191_open(void)
+-{
+-	/* Move to set driver for saving power */
+-	return 0;
+-}
+-
+-static int led191_release(void)
+-{
+-	/* Move to set driver for saving power */
+-	return 0;
+-}
+-
+-static int led191_set_driver(int set)
+-{
+-	int ret = 0;
+-
+-	/* set chip and usage count */
+-	mutex_lock(&led191_mutex);
+-	if (set) {
+-		if (!use_count)
+-			ret = led191_init();
+-		use_count++;
+-		pr_debug("Set driver: %d\n", use_count);
+-	} else {
+-		use_count--;
+-		if (!use_count)
+-			ret = led191_uninit();
+-		if (use_count < 0)
+-			use_count = 0;
+-		pr_debug("Unset driver: %d\n", use_count);
++		ret = -ENOTTY;
+ 	}
+-	mutex_unlock(&led191_mutex);
+-
++out:
++	mutex_unlock(&led191_lock);
+ 	return ret;
+ }
+ 
+-static ssize_t led191_strobe_store(struct flashlight_arg arg)
++static ssize_t led191_strobe_store(struct flashlight_arg req)
+ {
+-	led191_set_driver(1);
+-	led191_set_level(arg.level);
+-	led191_timeout_ms = 0;
+-	led191_enable();
+-	msleep(arg.dur);
+-	led191_disable();
+-	led191_set_driver(0);
++	int ret;
+ 
+-	return 0;
++	if (req.level != 0 || req.dur <= 0 || req.dur > LED191_MAX_DURATION_MS)
++		return -EINVAL;
++	mutex_lock(&led191_lock);
++	ret = led191_chip ? led191_on(led191_chip, req.dur) : -ENODEV;
++	mutex_unlock(&led191_lock);
++	return ret;
+ }
+ 
+ static struct flashlight_operations led191_ops = {
+-	led191_open,
+-	led191_release,
+-	led191_ioctl,
+-	led191_strobe_store,
+-	led191_set_driver
++	.flashlight_open = led191_open,
++	.flashlight_release = led191_release,
++	.flashlight_ioctl = led191_ioctl,
++	.flashlight_strobe_store = led191_strobe_store,
++	.flashlight_set_driver = led191_set_driver,
+ };
+ 
+-
+-/******************************************************************************
+- * Platform device and driver
+- *****************************************************************************/
+-static int led191_chip_init(void)
++static int led191_suspend(struct device *dev)
+ {
+-	/* NOTE: Chip initialication move to "set driver" for power saving.
+-	 * led191_init();
+-	 */
+-
+-	return 0;
+-}
+-
+-static int led191_parse_dt(struct device *dev,
+-		struct led191_platform_data *pdata)
+-{
+-	struct device_node *np, *cnp;
+-	u32 decouple = 0;
+-	int i = 0;
+-
+-	if (!dev || !dev->of_node || !pdata)
+-		return -ENODEV;
+-
+-	np = dev->of_node;
+-
+-	pdata->channel_num = of_get_child_count(np);
+-	if (!pdata->channel_num) {
+-		pr_info("Parse no dt, node.\n");
+-		return 0;
+-	}
+-	pr_info("Channel number(%d).\n", pdata->channel_num);
+-
+-	if (of_property_read_u32(np, "decouple", &decouple))
+-		pr_info("Parse no dt, decouple.\n");
+-
+-	pdata->dev_id = devm_kzalloc(dev,
+-			pdata->channel_num *
+-			sizeof(struct flashlight_device_id),
+-			GFP_KERNEL);
+-	if (!pdata->dev_id)
+-		return -ENOMEM;
+-
+-	for_each_child_of_node(np, cnp) {
+-		if (of_property_read_u32(cnp, "type", &pdata->dev_id[i].type))
+-			goto err_node_put;
+-		if (of_property_read_u32(cnp, "ct", &pdata->dev_id[i].ct))
+-			goto err_node_put;
+-		if (of_property_read_u32(cnp, "part", &pdata->dev_id[i].part))
+-			goto err_node_put;
+-		snprintf(pdata->dev_id[i].name, FLASHLIGHT_NAME_SIZE,
+-				LED191_NAME);
+-		pdata->dev_id[i].channel = i;
+-		pdata->dev_id[i].decouple = decouple;
+-
+-		pr_info("Parse dt (type,ct,part,name,channel,decouple)=(%d,%d,%d,%s,%d,%d).\n",
+-				pdata->dev_id[i].type, pdata->dev_id[i].ct,
+-				pdata->dev_id[i].part, pdata->dev_id[i].name,
+-				pdata->dev_id[i].channel,
+-				pdata->dev_id[i].decouple);
+-		i++;
+-	}
+-
+-	return 0;
++	struct led191 *chip = dev_get_drvdata(dev);
++	int ret;
+ 
+-err_node_put:
+-	of_node_put(cnp);
+-	return -EINVAL;
++	mutex_lock(&led191_lock);
++	chip->stopped = true;
++	ret = led191_off(chip);
++	mutex_unlock(&led191_lock);
++	cancel_work_sync(&chip->finish);
++	return ret;
+ }
+ 
+-#ifdef LED191_SYSTEM_NODE
+-static ssize_t att_store(struct device *dev,
+-		struct device_attribute *attr, const char *buf, size_t count)
++static int led191_resume(struct device *dev)
+ {
+-	strscpy(node_one_buf, buf, sizeof(node_one_buf));
+-
+-	if (sysfs_streq(buf, "0")) {
+-		pr_debug("led191_FLASH 0\n");
+-		led191_disable();
+-		led191_set_driver(0);
+-	} else {
+-		pr_debug("led191_FLASH 1\n");
+-		led191_set_driver(1);
+-		led191_set_level(0);
+-		led191_timeout_ms = 0;
+-		led191_enable();
+-	}
+-
+-	return count;
+-}
++	struct led191 *chip = dev_get_drvdata(dev);
++	int ret;
+ 
+-static ssize_t att_show(struct device *dev,
+-		struct device_attribute *attr, char *buf)
+-{
+-	return sysfs_emit(buf, "%s", node_one_buf);
++	mutex_lock(&led191_lock);
++	ret = led191_off(chip);
++	chip->stopped = !!ret;
++	mutex_unlock(&led191_lock);
++	return ret;
+ }
+ 
+-static DEVICE_ATTR(led191_FLASH, 0664, att_show, att_store);
+-
+-static struct led_classdev pmic_flashlight_led;
+-static struct led_classdev pmic_torch_led;
++static DEFINE_SIMPLE_DEV_PM_OPS(led191_pm_ops, led191_suspend, led191_resume);
+ 
+-static void mtk_flashlight_brightness_set(struct led_classdev *led_cdev,
+-		enum led_brightness value)
++static void led191_shutdown(struct platform_device *pdev)
+ {
+-	if (value == LED_OFF) {
+-		pr_debug("disable flashlight\n");
+-		led191_disable();
+-		if (flash_is_use) {
+-			led191_set_driver(0);
+-			flash_is_use = 0;
+-		}
+-		flash_enable = LED_OFF;
+-	} else if (value > 0 && value <= 255) {
+-		if (!flash_is_use) {
+-			led191_set_driver(1);
+-			flash_is_use = 1;
+-		}
+-		led191_set_level((led_cdev == &pmic_torch_led) ? 1 : 0);
+-		led191_timeout_ms = 0;
+-		led191_enable();
+-		flash_enable = value;
+-	} else {
+-		pr_err("invalid value %d or enabled %d\n",
+-				value, flash_enable);
+-	}
++	led191_suspend(&pdev->dev);
+ }
+ 
+-static enum led_brightness mtk_flashlight_brightness_get(
+-		struct led_classdev *led_cdev)
++static void led191_unregister(struct platform_device *pdev, int count)
+ {
+-	return flash_enable;
++	struct led191 *chip = platform_get_drvdata(pdev);
++
++	led191_shutdown(pdev);
++	mutex_lock(&led191_lock);
++	led191_chip = NULL;
++	mutex_unlock(&led191_lock);
++	while (count)
++		flashlight_dev_unregister_by_device_id(&chip->id[--count]);
+ }
+ 
+-static struct led_classdev pmic_flashlight_led = {
+-	.name           = "flashlight",
+-	.brightness_set = mtk_flashlight_brightness_set,
+-	.brightness_get = mtk_flashlight_brightness_get,
+-	.brightness     = LED_OFF,
+-};
+-
+-static struct led_classdev pmic_torch_led = {
+-	.name           = "torch-light0",
+-	.brightness_set = mtk_flashlight_brightness_set,
+-	.brightness_get = mtk_flashlight_brightness_get,
+-	.brightness     = LED_OFF,
+-};
+-
+-static int mtk_flashlight_create_classdev(struct platform_device *pdev)
+-{
+-	int rc;
+-
+-	rc = devm_led_classdev_register(&pdev->dev, &pmic_flashlight_led);
+-	if (rc)
+-		pr_err("Failed to register flashlight led dev: %d\n", rc);
+-
+-	return rc;
+-}
+-
+-static int mtk_torch_create_classdev(struct platform_device *pdev)
+-{
+-	int rc;
+-
+-	rc = devm_led_classdev_register(&pdev->dev, &pmic_torch_led);
+-	if (rc)
+-		pr_err("Failed to register torch led dev: %d\n", rc);
+-
+-	return rc;
+-}
+-#endif
+-
+ static int led191_probe(struct platform_device *pdev)
+ {
+-	struct led191_platform_data *pdata = dev_get_platdata(&pdev->dev);
+-	int err;
+-	int i;
+-
+-	pr_debug("Probe start.\n");
+-
+-	/* init pinctrl */
+-	if (led191_pinctrl_init(pdev)) {
+-		pr_debug("Failed to init pinctrl.\n");
+-		err = -EFAULT;
+-		goto err;
+-	}
++	struct device *dev = &pdev->dev;
++	struct led191 *chip;
++	struct device_node *node;
++	u32 ct;
++	int i = 0, ret;
++
++	chip = devm_kzalloc(dev, sizeof(*chip), GFP_KERNEL);
++	if (!chip)
++		return -ENOMEM;
++	if (of_get_available_child_count(dev->of_node) != LED191_CHANNELS)
++		return -EINVAL;
++	for_each_available_child_of_node(dev->of_node, node) {
++		struct flashlight_device_id *id;
+ 
+-	/* init platform data */
+-	if (!pdata) {
+-		pdata = devm_kzalloc(&pdev->dev, sizeof(*pdata), GFP_KERNEL);
+-		if (!pdata) {
+-			err = -ENOMEM;
+-			goto err;
++		/* Applying a DT overlay can reverse the child iteration order. */
++		if (of_property_read_u32(node, "ct", &ct) || ct >= LED191_CHANNELS) {
++			of_node_put(node);
++			return -EINVAL;
+ 		}
+-		pdev->dev.platform_data = pdata;
+-		err = led191_parse_dt(&pdev->dev, pdata);
+-		if (err)
+-			goto err;
+-	}
+-
+-	/* init work queue */
+-	INIT_WORK(&led191_work, led191_work_disable);
+-
+-	/* init timer */
+-	hrtimer_init(&led191_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	led191_timer.function = led191_timer_func;
+-	led191_timeout_ms = 100;
+-
+-	/* init chip hw */
+-	led191_chip_init();
+-
+-	/* clear usage count */
+-	use_count = 0;
+-
+-	/* register flashlight device */
+-	if (pdata->channel_num) {
+-		for (i = 0; i < pdata->channel_num; i++)
+-			if (flashlight_dev_register_by_device_id(
+-						&pdata->dev_id[i],
+-						&led191_ops)) {
+-				err = -EFAULT;
+-				goto err;
+-			}
+-	} else {
+-		if (flashlight_dev_register(LED191_NAME, &led191_ops)) {
+-			err = -EFAULT;
+-			goto err;
++		id = &chip->id[ct];
++		if (id->name[0] || of_property_read_u32(node, "type", &id->type) || id->type ||
++		    of_property_read_u32(node, "part", &id->part) || id->part) {
++			of_node_put(node);
++			return -EINVAL;
+ 		}
++		strscpy(id->name, "flashlights_led191", sizeof(id->name));
++		id->ct = ct;
++		id->channel = ct;
+ 	}
+ 
+-#ifdef LED191_SYSTEM_NODE
+-	err = device_create_file(&pdev->dev, &dev_attr_led191_FLASH);
+-	if (err)
+-		pr_err("Failed to create led191_FLASH sysfs file: %d\n", err);
+-	mtk_flashlight_create_classdev(pdev);
+-	mtk_torch_create_classdev(pdev);
+-#endif
+-
+-	pr_debug("Probe done.\n");
++	chip->en = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
++	if (IS_ERR(chip->en))
++		return dev_err_probe(dev, PTR_ERR(chip->en), "LED191 HWEN unavailable\n");
++	chip->sel = devm_gpiod_get(dev, "select", GPIOD_OUT_LOW);
++	if (IS_ERR(chip->sel))
++		return dev_err_probe(dev, PTR_ERR(chip->sel), "LED191 HWSEL unavailable\n");
++	if (gpiod_cansleep(chip->en) || gpiod_cansleep(chip->sel) ||
++	    gpiod_get_direction(chip->en) || gpiod_get_direction(chip->sel) ||
++	    gpiod_get_value(chip->en) || gpiod_get_value(chip->sel))
++		return dev_err_probe(dev, -EIO, "LED191 GPIO off check failed\n");
++
++	INIT_WORK(&chip->finish, led191_finish);
++	hrtimer_init(&chip->cutoff, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++	chip->cutoff.function = led191_timeout;
++	chip->timeout = LED191_TIMEOUT_MS;
++	chip->cap = 1;
++	chip->stopped = true;
++	platform_set_drvdata(pdev, chip);
++	mutex_lock(&led191_lock);
++	if (led191_chip) {
++		mutex_unlock(&led191_lock);
++		return -EBUSY;
++	}
++	led191_chip = chip;
++	mutex_unlock(&led191_lock);
+ 
++	for (i = 0; i < LED191_CHANNELS; i++) {
++		ret = flashlight_dev_register_by_device_id(&chip->id[i], &led191_ops);
++		if (ret)
++			goto fail;
++	}
++	chip->cooler = thermal_cooling_device_register("mtk-cl-flashlight", chip,
++						     &led191_cooling);
++	if (IS_ERR(chip->cooler)) {
++		ret = PTR_ERR(chip->cooler);
++		goto fail;
++	}
++	mutex_lock(&led191_lock);
++	chip->stopped = false;
++	mutex_unlock(&led191_lock);
++	dev_info(dev, "mtk-cl-flashlight registered, HWEN=0 HWSEL=0, 100 ms maximum\n");
+ 	return 0;
+-err:
+-	return err;
++fail:
++	led191_unregister(pdev, i);
++	return dev_err_probe(dev, ret, "LED191 registration failed\n");
+ }
+ 
+-static int led191_remove(struct platform_device *pdev)
++static void led191_remove(struct platform_device *pdev)
+ {
+-	struct led191_platform_data *pdata = dev_get_platdata(&pdev->dev);
+-	int i;
+-
+-	pr_debug("Remove start.\n");
+-
+-#ifdef LED191_SYSTEM_NODE
+-	device_remove_file(&pdev->dev, &dev_attr_led191_FLASH);
+-#endif
+-	pdev->dev.platform_data = NULL;
+-
+-	/* unregister flashlight device */
+-	if (pdata && pdata->channel_num)
+-		for (i = 0; i < pdata->channel_num; i++)
+-			flashlight_dev_unregister_by_device_id(
+-					&pdata->dev_id[i]);
+-	else
+-		flashlight_dev_unregister(LED191_NAME);
+-
+-	/* cancel timer and flush work queue */
+-	hrtimer_cancel(&led191_timer);
+-	flush_work(&led191_work);
+-	led191_disable();
++	struct led191 *chip = platform_get_drvdata(pdev);
+ 
+-	pr_debug("Remove done.\n");
+-
+-	return 0;
++	thermal_cooling_device_unregister(chip->cooler);
++	led191_unregister(pdev, LED191_CHANNELS);
+ }
+ 
+-#ifdef CONFIG_OF
+-static const struct of_device_id led191_gpio_of_match[] = {
+-	{.compatible = LED191_DTNAME},
+-	{},
+-};
+-MODULE_DEVICE_TABLE(of, led191_gpio_of_match);
+-#else
+-static struct platform_device led191_gpio_platform_device[] = {
+-	{
+-		.name = LED191_NAME,
+-		.id = 0,
+-		.dev = {}
+-	},
++static const struct of_device_id led191_of_match[] = {
++	{ .compatible = "xiaomi,lancelot-led191" },
+ 	{}
+ };
+-MODULE_DEVICE_TABLE(platform, led191_gpio_platform_device);
+-#endif
++MODULE_DEVICE_TABLE(of, led191_of_match);
+ 
+ static struct platform_driver led191_platform_driver = {
+ 	.probe = led191_probe,
+-	.remove = led191_remove,
++	.remove_new = led191_remove,
++	.shutdown = led191_shutdown,
+ 	.driver = {
+-		.name = LED191_NAME,
+-		.owner = THIS_MODULE,
+-#ifdef CONFIG_OF
+-		.of_match_table = led191_gpio_of_match,
+-#endif
++		.name = "flashlights_led191",
++		.pm = pm_sleep_ptr(&led191_pm_ops),
++		.of_match_table = led191_of_match,
+ 	},
+ };
++module_platform_driver(led191_platform_driver);
+ 
+-static int __init flashlight_led191_init(void)
+-{
+-	int ret;
+-
+-	pr_debug("Init start.\n");
+-
+-#ifndef CONFIG_OF
+-	ret = platform_device_register(&led191_gpio_platform_device);
+-	if (ret) {
+-		pr_info("Failed to register platform device\n");
+-		return ret;
+-	}
+-#endif
+-
+-	ret = platform_driver_register(&led191_platform_driver);
+-	if (ret) {
+-		pr_info("Failed to register platform driver\n");
+-		return ret;
+-	}
+-
+-	pr_debug("Init done.\n");
+-
+-	return 0;
+-}
+-
+-static void __exit flashlight_led191_exit(void)
+-{
+-	pr_debug("Exit start.\n");
+-
+-	platform_driver_unregister(&led191_platform_driver);
+-
+-	pr_debug("Exit done.\n");
+-}
+-
+-module_init(flashlight_led191_init);
+-module_exit(flashlight_led191_exit);
+-
++MODULE_DESCRIPTION("Lancelot shared LED191 flashlight with thermal duty limit");
+ MODULE_LICENSE("GPL");
+-MODULE_AUTHOR("Simon Wang <Simon-TCH.Wang@mediatek.com>");
+-MODULE_DESCRIPTION("MTK Flashlight LED191 GPIO Driver");
+-
+diff --git a/drivers/video/backlight/lm3697.c b/drivers/video/backlight/lm3697.c
+index 244c7d730eb5..53f632022af4 100644
+--- a/drivers/video/backlight/lm3697.c
++++ b/drivers/video/backlight/lm3697.c
+@@ -13,13 +13,16 @@
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/regmap.h>
++#include <linux/thermal.h>
+ #include "lm3697.h"
+ #include "mtk_disp_notify.h"
+ #if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+ #include "../../oem/misc.h"
+ #endif
+ 
+-#define LM3697_REG_ENABLE		0x10
++/* J19 donor: output-bank assignment is 0x10; bank enable is 0x24. */
++#define LM3697_REG_OUTPUT_CFG		0x10
++#define LM3697_REG_ENABLE		0x24
+ #define LM3697_REG_HVLED_CFG		0x13
+ #define LM3697_REG_BOOST_CTRL		0x16
+ #define LM3697_REG_CURRENT		0x18
+@@ -28,7 +31,6 @@
+ #define LM3697_REG_BOOST_CFG		0x1c
+ #define LM3697_REG_BRIGHTNESS_LSB	0x22
+ #define LM3697_REG_BRIGHTNESS_MSB	0x23
+-#define LM3697_REG_BRIGHTNESS_CFG	0x24
+ 
+ /* Former vendor HBM level 2, now Selene's fixed full-scale current. */
+ #if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+@@ -46,30 +48,89 @@ struct lm3697 {
+ 	struct notifier_block disp_nb;
+ 	/* Last requested level, applied again when the display turns on */
+ 	unsigned int brightness;
++	unsigned int limit_pct;
++	int limit_error;
++	struct thermal_cooling_device *cooler;
++	unsigned int logged_requests;
+ 	bool blanked;
++	bool logged_nonzero_request;
+ };
+ 
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++/* MT6768 pinctrl debug provider in the early ramdisk. Read only. */
++extern void gpio_dump_regs_range(int start, int end);
++
++static void j19_log_pins(struct lm3697 *chip, const char *stage)
++{
++	/* PWM candidate, reset, HWEN, ENN, ENP. No mux or GPIO requests. */
++	static const int pins[] = { 43, 45, 160, 165, 169 };
++	unsigned int i;
++
++	dev_info(chip->dev, "J19 pin sample %s\n", stage);
++	for (i = 0; i < ARRAY_SIZE(pins); ++i)
++		gpio_dump_regs_range(pins[i], pins[i]);
++}
++#endif
++
+ static struct lm3697 *lm3697_chip;
+ 
+ static const struct regmap_config lm3697_regmap_config = {
+ 	.reg_bits = 8,
+ 	.val_bits = 8,
+-	.max_register = LM3697_REG_BRIGHTNESS_CFG,
++	.max_register = LM3697_REG_ENABLE,
+ };
+ 
+ static const struct reg_sequence lm3697_init_seq[] = {
+-	{ .reg = LM3697_REG_ENABLE, .def = 0x03 },
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++	/* GPIO43 may already admit light. Wait for a genuine display request. */
++	{ .reg = LM3697_REG_ENABLE, .def = LM3697_ENABLE_OFF },
++#endif
++	{ .reg = LM3697_REG_OUTPUT_CFG, .def = 0x03 },
+ 	{ .reg = LM3697_REG_HVLED_CFG, .def = LM3697_HVLED_CFG_VAL },
+ 	{ .reg = LM3697_REG_BOOST_CTRL, .def = 0x00 },
+ 	{ .reg = LM3697_REG_PWM_CFG, .def = 0x03 },
+ 	{ .reg = LM3697_REG_CURRENT, .def = LM3697_CURRENT_DEFAULT },
+ 	{ .reg = LM3697_REG_RAMP, .def = 0x0c },
+ 	{ .reg = LM3697_REG_BOOST_CFG, .def = 0x0e },
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++	{ .reg = LM3697_REG_BRIGHTNESS_LSB, .def = 0x00 },
++	{ .reg = LM3697_REG_BRIGHTNESS_MSB, .def = 0x00 },
++#else
+ 	{ .reg = LM3697_REG_BRIGHTNESS_LSB, .def = 0x07 },
+ 	{ .reg = LM3697_REG_BRIGHTNESS_MSB, .def = 0xff },
+-	{ .reg = LM3697_REG_BRIGHTNESS_CFG, .def = 0x02 },
++	{ .reg = LM3697_REG_ENABLE, .def = LM3697_ENABLE_ON },
++#endif
+ };
+ 
++/*
++ * Read actual controller state, never infer LED output from successful writes.
++ * Keep the original J19 electrical settings, including bank-B PWM (0x1c=0x0e).
++ * Call at admission and for the first few real requests only; no polling/work.
++ * The legacy symbolic names above do not match all TI register names, so log
++ * numeric addresses. These configuration registers have no read-clear effects.
++ */
++static void lm3697_log_state(struct lm3697 *lm3697, const char *reason)
++{
++	unsigned int value;
++	size_t i;
++	int ret;
++
++	ret = gpiod_get_value_cansleep(lm3697->enable_gpio);
++	dev_info(lm3697->dev, "%s: HWEN sampled=%d requested=%u blanked=%d\n",
++		 reason, ret, lm3697->brightness, lm3697->blanked);
++	for (i = 0; i < ARRAY_SIZE(lm3697_init_seq); i++) {
++		unsigned int reg = lm3697_init_seq[i].reg;
++
++		ret = regmap_read(lm3697->regmap, reg, &value);
++		if (ret) {
++			dev_warn(lm3697->dev, "%s: reg0x%02x read failed: %d\n",
++				 reason, reg, ret);
++			break;
++		}
++		dev_info(lm3697->dev, "%s: reg0x%02x=0x%02x\n", reason, reg, value);
++	}
++}
++
+ /* Caller must hold lm3697->lock. */
+ static int __lm3697_set_brightness(struct lm3697 *lm3697,
+ 				   unsigned int brightness)
+@@ -77,27 +138,26 @@ static int __lm3697_set_brightness(struct lm3697 *lm3697,
+ 	u16 code;
+ 	int ret;
+ 
+-	brightness = min(brightness, (unsigned int)LM3697_MAX_BRT);
++	/* The LED class, direct J19 requests and unblank all converge here. */
++	brightness = min(brightness, LM3697_MAX_BRT * lm3697->limit_pct / 100);
+ 	code = lm3697_brightness_lut[brightness];
+ 
+-	ret = regmap_write(lm3697->regmap, LM3697_REG_ENABLE,
+-			   brightness ? LM3697_ENABLE_ON : LM3697_ENABLE_OFF);
+-	if (ret)
+-		return ret;
+-
++	/* Disable first on blank. Enable only after the limited code is set. */
++	if (!brightness) {
++		ret = regmap_write(lm3697->regmap, LM3697_REG_ENABLE, LM3697_ENABLE_OFF);
++		if (ret)
++			return ret;
++	}
+ 	ret = regmap_write(lm3697->regmap, LM3697_REG_HVLED_CFG,
+ 			   LM3697_HVLED_CFG_VAL);
+-	if (ret)
+-		return ret;
+-
+-	ret = regmap_update_bits(lm3697->regmap, LM3697_REG_BRIGHTNESS_LSB,
+-				 LM3697_BANK_LSB_MASK,
+-				 code & LM3697_BANK_LSB_MASK);
+-	if (ret)
+-		return ret;
+-
+-	return regmap_write(lm3697->regmap, LM3697_REG_BRIGHTNESS_MSB,
+-			    code >> 3);
++	if (!ret)
++		ret = regmap_update_bits(lm3697->regmap, LM3697_REG_BRIGHTNESS_LSB,
++					 LM3697_BANK_LSB_MASK, code & LM3697_BANK_LSB_MASK);
++	if (!ret)
++		ret = regmap_write(lm3697->regmap, LM3697_REG_BRIGHTNESS_MSB, code >> 3);
++	if (!ret && brightness)
++		ret = regmap_write(lm3697->regmap, LM3697_REG_ENABLE, LM3697_ENABLE_ON);
++	return ret;
+ }
+ 
+ int lm3697_set_brightness(int brightness, int div)
+@@ -117,12 +177,112 @@ int lm3697_set_brightness(int brightness, int div)
+ 	lm3697->brightness = brightness;
+ 	/* While the display is off, keep the level for when it turns on */
+ 	ret = lm3697->blanked ? 0 : __lm3697_set_brightness(lm3697, brightness);
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++	if (!ret && !lm3697->blanked && brightness && !lm3697->logged_nonzero_request) {
++		lm3697->logged_nonzero_request = true;
++		j19_log_pins(lm3697, "first nonzero brightness write");
++	}
++#endif
++	if (lm3697->logged_requests++ < 8) {
++		dev_info(lm3697->dev, "brightness request=%d div=%d result=%d deferred=%d\n",
++			 brightness, div, ret, lm3697->blanked);
++		lm3697_log_state(lm3697, "brightness");
++	} else if (ret) {
++		dev_err_ratelimited(lm3697->dev, "brightness request=%d failed: %d\n",
++				    brightness, ret);
++	}
+ 	mutex_unlock(&lm3697->lock);
+ 
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(lm3697_set_brightness);
+ 
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++/* Xiaomi's thermal policy writes an allowed brightness percentage. */
++static int j19_bl_get_max(struct thermal_cooling_device *cdev, unsigned long *state)
++{
++	*state = 100;
++	return 0;
++}
++
++static int j19_bl_get_limit(struct thermal_cooling_device *cdev, unsigned long *state)
++{
++	struct lm3697 *chip = cdev->devdata;
++	int ret;
++
++	mutex_lock(&chip->lock);
++	*state = chip->limit_pct;
++	ret = chip->limit_error;
++	mutex_unlock(&chip->lock);
++	return ret;
++}
++
++static int j19_bl_apply_limit(struct lm3697 *chip, unsigned int request)
++{
++	unsigned int enabled, lsb, msb;
++	unsigned int applied = chip->blanked ? 0 :
++		min(request, LM3697_MAX_BRT * chip->limit_pct / 100);
++	u16 code = lm3697_brightness_lut[applied];
++	int ret;
++
++	ret = __lm3697_set_brightness(chip, applied);
++	if (!ret)
++		ret = regmap_read(chip->regmap, LM3697_REG_ENABLE, &enabled);
++	if (!ret && enabled != (applied ? LM3697_ENABLE_ON : LM3697_ENABLE_OFF))
++		ret = -EIO;
++	if (!ret)
++		ret = regmap_read(chip->regmap, LM3697_REG_BRIGHTNESS_LSB, &lsb);
++	if (!ret && (lsb & LM3697_BANK_LSB_MASK) != (code & LM3697_BANK_LSB_MASK))
++		ret = -EIO;
++	if (!ret)
++		ret = regmap_read(chip->regmap, LM3697_REG_BRIGHTNESS_MSB, &msb);
++	if (!ret && msb != (code >> 3))
++		ret = -EIO;
++	return ret;
++}
++
++static int j19_bl_set_limit(struct thermal_cooling_device *cdev, unsigned long state)
++{
++	struct lm3697 *chip = cdev->devdata;
++	unsigned int old;
++	int ret = 0;
++
++	if (state > 100)
++		return -EINVAL;
++
++	mutex_lock(&chip->lock);
++	old = chip->limit_pct;
++	if (state == old && state && !chip->limit_error)
++		goto out;
++	chip->limit_pct = state;
++	/* Never wake the panel to update the cap. Zero always disables bank B. */
++	if (!chip->blanked || !state || chip->limit_error)
++		ret = j19_bl_apply_limit(chip, chip->brightness);
++	if (ret) {
++		int off;
++
++		/* Keep the tighter limit for subsequent requests and try bank off. */
++		chip->limit_pct = min(chip->limit_pct, old);
++		off = regmap_write(chip->regmap, LM3697_REG_ENABLE, LM3697_ENABLE_OFF);
++		dev_err_ratelimited(chip->dev, "backlight cap failed %d, bank off result %d\n",
++				    ret, off);
++	}
++	chip->limit_error = ret;
++	dev_info_ratelimited(chip->dev, "J19 backlight cap=%lu request=%u blanked=%d ret=%d\n",
++			     state, chip->brightness, chip->blanked, ret);
++out:
++	mutex_unlock(&chip->lock);
++	return ret;
++}
++
++static const struct thermal_cooling_device_ops j19_bl_ops = {
++	.get_max_state = j19_bl_get_max,
++	.get_cur_state = j19_bl_get_limit,
++	.set_cur_state = j19_bl_set_limit,
++};
++
++#endif
++
+ /*
+  * The level is set through lm3697_set_brightness() by leds-mtk-disp, which
+  * stops calling it once the display is off; in charger mode nothing ever
+@@ -134,6 +294,7 @@ static int lm3697_disp_notify(struct notifier_block *nb, unsigned long event,
+ {
+ 	struct lm3697 *lm3697 = container_of(nb, struct lm3697, disp_nb);
+ 	int *blank = data;
++	int ret;
+ 
+ 	if (!blank)
+ 		return NOTIFY_DONE;
+@@ -142,11 +303,16 @@ static int lm3697_disp_notify(struct notifier_block *nb, unsigned long event,
+ 	if (event == MTK_DISP_EARLY_EVENT_BLANK &&
+ 	    *blank == MTK_DISP_BLANK_POWERDOWN && !lm3697->blanked) {
+ 		lm3697->blanked = true;
+-		__lm3697_set_brightness(lm3697, 0);
++		ret = __lm3697_set_brightness(lm3697, 0);
++		dev_info(lm3697->dev, "display powerdown: brightness0 result=%d\n", ret);
++		lm3697_log_state(lm3697, "powerdown");
+ 	} else if (event == MTK_DISP_EVENT_BLANK &&
+ 		   *blank == MTK_DISP_BLANK_UNBLANK && lm3697->blanked) {
+ 		lm3697->blanked = false;
+-		__lm3697_set_brightness(lm3697, lm3697->brightness);
++		ret = __lm3697_set_brightness(lm3697, lm3697->brightness);
++		dev_info(lm3697->dev, "display unblank: restore%u result=%d\n",
++			 lm3697->brightness, ret);
++		lm3697_log_state(lm3697, "unblank");
+ 	}
+ 	mutex_unlock(&lm3697->lock);
+ 
+@@ -158,10 +324,14 @@ static int lm3697_probe(struct i2c_client *client)
+ 	struct device *dev = &client->dev;
+ 	struct lm3697 *lm3697;
+ 	int ret;
++	int enable_direction = -1, enable_level = 0;
+ 
+ #if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+-	/* KTD3137 also responds at 0x36: never initialise it as an LM3697. */
+-	if (get_bklic() != 1)
++	int bklic = get_bklic();
++	unsigned int chip_id;
++
++	/* Preserve known non-TI identities and missing/malformed LK metadata. */
++	if (bklic != 0 && bklic != 1)
+ 		return -ENODEV;
+ #endif
+ 	lm3697 = devm_kzalloc(dev, sizeof(*lm3697), GFP_KERNEL);
+@@ -175,21 +345,79 @@ static int lm3697_probe(struct i2c_client *client)
+ 		return dev_err_probe(dev, PTR_ERR(lm3697->regmap),
+ 				     "failed to initialise regmap\n");
+ 
+-	lm3697->enable_gpio = devm_gpiod_get_optional(dev, "enable",
+-						       GPIOD_OUT_HIGH);
++	/*
++	 * HWEN is a prerequisite for register access, not evidence of chip ID.
++	 * Match the exact Lancelot LK and 4.19 GPIO160 high + 1ms sequence.
++	 * Capture direction and sampled pin level for failure unwind.
++	 */
++	lm3697->enable_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_ASIS);
+ 	if (IS_ERR(lm3697->enable_gpio))
+ 		return dev_err_probe(dev, PTR_ERR(lm3697->enable_gpio),
+ 				     "failed to get enable gpio\n");
+-	if (lm3697->enable_gpio)
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++	if (!lm3697->enable_gpio || client->addr != 0x36)
++		return dev_err_probe(dev, -EINVAL, "missing Lancelot HWEN/address contract\n");
++#endif
++	if (lm3697->enable_gpio) {
++		enable_direction = gpiod_get_direction(lm3697->enable_gpio);
++		if (enable_direction < 0)
++			return dev_err_probe(dev, enable_direction, "cannot read HWEN direction\n");
++		enable_level = gpiod_get_value_cansleep(lm3697->enable_gpio);
++		if (enable_level < 0)
++			return dev_err_probe(dev, enable_level, "cannot read HWEN level\n");
++		dev_info(dev, "HWEN before admission: %s sampled level %d; enabling for identity\n",
++			 enable_direction ? "input" : "output", enable_level);
++		ret = gpiod_direction_output(lm3697->enable_gpio, 1);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to assert HWEN\n");
+ 		usleep_range(1000, 1500);
++	}
++
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++	/* No controller configuration or brightness writes before real TI ID 1. */
++	ret = regmap_read(lm3697->regmap, 0, &chip_id);
++	if (ret) {
++		dev_err_probe(dev, ret, "LK bklic=%d; identity unreadable after HWEN\n", bklic);
++		goto restore_enable;
++	}
++	if (chip_id != 1) {
++		ret = -ENODEV;
++		dev_err_probe(dev, ret, "LK bklic=%d; refusing register-0 identity 0x%02x\n",
++			      bklic, chip_id);
++		goto restore_enable;
++	}
++	dev_info(dev, "LK bklic=%d; measured TI identity 0x%02x after HWEN (prior %s level %d)\n",
++		 bklic, chip_id, enable_direction ? "input" : "output", enable_level);
++#endif
+ 
+ 	ret = regmap_multi_reg_write(lm3697->regmap, lm3697_init_seq,
+ 				     ARRAY_SIZE(lm3697_init_seq));
+-	if (ret)
+-		return dev_err_probe(dev, ret, "failed to initialise controller\n");
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to initialise controller\n");
++		goto restore_enable;
++	}
+ 
+-	/* The init sequence leaves the backlight at full scale */
++#if !IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+ 	lm3697->brightness = LM3697_MAX_BRT;
++#endif
++	lm3697->limit_pct = 100;
++	lm3697_log_state(lm3697, "initialized");
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++	j19_log_pins(lm3697, "initialized");
++	ret = j19_bl_apply_limit(lm3697, 0);
++	if (ret) {
++		dev_err_probe(dev, ret, "cannot verify initial bank-off state\n");
++		goto restore_enable;
++	}
++	lm3697->cooler = thermal_cooling_device_register("mtk-cl-backlight", lm3697,
++						       &j19_bl_ops);
++	if (IS_ERR(lm3697->cooler)) {
++		ret = PTR_ERR(lm3697->cooler);
++		dev_err_probe(dev, ret, "cannot register mtk-cl-backlight\n");
++		goto restore_enable;
++	}
++	dev_info(dev, "mtk-cl-backlight registered, 0..100 percent\n");
++#endif
+ 
+ 	i2c_set_clientdata(client, lm3697);
+ 	WRITE_ONCE(lm3697_chip, lm3697);
+@@ -202,6 +430,19 @@ static int lm3697_probe(struct i2c_client *client)
+ 		 LM3697_CURRENT_DEFAULT);
+ 
+ 	return 0;
++
++restore_enable:
++	if (lm3697->enable_gpio) {
++		int restore_ret;
++
++		if (enable_direction)
++			restore_ret = gpiod_direction_input(lm3697->enable_gpio);
++		else
++			restore_ret = gpiod_direction_output(lm3697->enable_gpio, enable_level);
++		if (restore_ret)
++			dev_err(dev, "failed to restore prior HWEN state: %d\n", restore_ret);
++	}
++	return ret;
+ }
+ 
+ static void lm3697_remove(struct i2c_client *client)
+@@ -209,6 +450,8 @@ static void lm3697_remove(struct i2c_client *client)
+ 	struct lm3697 *lm3697 = i2c_get_clientdata(client);
+ 
+ 	mtk_disp_notifier_unregister(&lm3697->disp_nb);
++	if (lm3697->cooler)
++		thermal_cooling_device_unregister(lm3697->cooler);
+ 	if (READ_ONCE(lm3697_chip) == lm3697)
+ 		WRITE_ONCE(lm3697_chip, NULL);
+ 

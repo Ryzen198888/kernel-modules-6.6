@@ -1,0 +1,86 @@
+diff --git a/drivers/misc/mediatek/thermal/common/thermal_zones/mtk_ts_battery.c b/drivers/misc/mediatek/thermal/common/thermal_zones/mtk_ts_battery.c
+index 5b9a2771d88c..c0f486ebd1a2 100644
+--- a/drivers/misc/mediatek/thermal/common/thermal_zones/mtk_ts_battery.c
++++ b/drivers/misc/mediatek/thermal/common/thermal_zones/mtk_ts_battery.c
+@@ -128,67 +128,25 @@ pr_debug("[Thermal/TZ/BATTERY]" fmt, ##args)
+  *    return sys_open(fname, flag, 0);
+  *}
+  */
+-static int get_hw_battery_temp(void)
++static int mtktsbattery_get_temp(struct thermal_zone_device *thermal, int *t)
+ {
+ 	union power_supply_propval prop;
+ 	struct power_supply *psy;
+-	int ret = 0;
++	int ret;
+ 
++	/* A missing gauge cannot be treated as a cold cell. */
+ 	psy = power_supply_get_by_name("battery");
+-	if (psy == NULL)
+-		return -1270;
+-	ret = power_supply_get_property(psy,
+-		POWER_SUPPLY_PROP_TEMP, &prop);
+-		mtktsbattery_dprintk("%s %d\n", __func__, prop.intval);
+-	if (ret != 0)
+-		return -1270;
+-
+-	return prop.intval;
+-}
+-
+-static DEFINE_MUTEX(Battery_lock);
+-int ts_battery_at_boot_time = 1;
+-static int mtktsbattery_get_hw_temp(void)
+-{
+-	int t_ret = 0;
+-	static int battery[60] = { 0 };
+-	static int counter = 0, first_time;
+-
+-
+-	if (ts_battery_at_boot_time == 1) {
+-		ts_battery_at_boot_time = 0;
+-		mtktsbattery_dprintk(
+-			"[%s] at boot time, return 25000 as default\n",
+-			__func__);
+-		battery[counter] = 25000;
+-		counter++;
+-		return 25000;
+-	}
+-
+-	mutex_lock(&Battery_lock);
+-
+-	/* get HW battery temp (TSBATTERY) */
+-	/* cat /sys/class/power_supply/battery/batt_temp */
+-	t_ret = get_hw_battery_temp();
+-	t_ret = t_ret * 100;
+-
+-	mutex_unlock(&Battery_lock);
+-
+-	if (t_ret)
+-
+-		mtktsbattery_dprintk(
+-				"[%s] counter=%d, first_time =%d\n", __func__,
+-				counter, first_time);
+-
+-	mtktsbattery_dprintk("[%s] T_Battery, %d\n", __func__,
+-									t_ret);
+-	return t_ret;
+-}
+-
+-static int mtktsbattery_get_temp(struct thermal_zone_device *thermal, int *t)
+-{
+-
+-	*t = mtktsbattery_get_hw_temp();
++	if (!psy)
++		return -EAGAIN;
++	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_TEMP, &prop);
++	power_supply_put(psy);
++	if (ret)
++		return ret;
++
++	/* POWER_SUPPLY_PROP_TEMP uses tenths of a degree. */
++	if (check_mul_overflow(prop.intval, 100, t))
++		return -ERANGE;
++	pr_info_once("LC39 mtktsbattery first sample %d mC\n", *t);
+ 
+ 	if ((int)*t >= polling_trip_temp1)
+ 		thermal->polling_delay_jiffies = interval * 1000;

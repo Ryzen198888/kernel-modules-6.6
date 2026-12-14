@@ -1,0 +1,10 @@
+--- a/product/etc/build.prop
++++ b/product/etc/build.prop
+@@ -61,7 +61,6 @@
+ # from device/xiaomi/mt6768-common/product.prop
+ ####################################
+ # eBPF
+-ro.bpf.kver_override=5.10.239
+ # FM Radio
+ ro.fm.chip=0x6631
+ ro.fm.band=1

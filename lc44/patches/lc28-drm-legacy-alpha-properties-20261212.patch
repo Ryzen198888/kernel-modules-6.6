@@ -1,0 +1,180 @@
+diff --git a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl.c b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl.c
+index c286daf027b0..c369c7e51bd0 100644
+--- a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl.c
++++ b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl.c
+@@ -2835,6 +2835,8 @@ static void mtk_ovl_layer_config(struct mtk_ddp_comp *comp, unsigned int idx,
+ 	mtk_ovl_color_manage(comp, idx, state, handle);
+ 
+ 	alpha = 0xFF & (state->base.alpha >> 8);
++	if (state->legacy_alpha_enable_set)
++		alpha_con = state->legacy_alpha_enable;
+ 
+ 	DDPINFO("Blending: state->base.alpha =0x%x, alpha = 0x%x\n", state->base.alpha, alpha);
+ 	if (state->base.fb) {
+diff --git a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_blender.c b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_blender.c
+index 2c40bcc06de3..53c7c087a7a9 100644
+--- a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_blender.c
++++ b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_blender.c
+@@ -1052,6 +1052,8 @@ static void mtk_ovl_blender_layer_config(struct mtk_ddp_comp *comp, unsigned int
+ 		mtk_ovl_blender_layer_off(comp, lye_idx, ext_lye_idx, handle);
+ 
+ 	alpha = 0xFF & (state->base.alpha >> 8);
++	if (state->legacy_alpha_enable_set)
++		alpha_con = state->legacy_alpha_enable;
+ 
+ 	if (state->base.fb) {
+ 		if (state->base.fb->format->has_alpha)
+diff --git a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_exdma.c b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_exdma.c
+index eef7cb1f455b..c70b8fba6084 100644
+--- a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_exdma.c
++++ b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_disp_ovl_exdma.c
+@@ -2382,6 +2382,8 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
+ 	mtk_ovl_color_manage(comp, idx, state, handle);
+ 
+ 	alpha = 0xFF & (state->base.alpha >> 8);
++	if (state->legacy_alpha_enable_set)
++		alpha_con = state->legacy_alpha_enable;
+ 
+ 	DDPDBG("Blending: state->base.alpha =0x%x, alpha = 0x%x\n", state->base.alpha, alpha);
+ 	if (state->base.fb) {
+diff --git a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c
+index 549b8f734e73..32a550c52e4a 100644
+--- a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c
++++ b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c
+@@ -32,6 +32,7 @@
+ #include <linux/scmi_protocol.h>
+ #undef NONE
+ #include <soc/mediatek/dramc.h>
++#include <soc/mediatek/smi.h>
+ 
+ #include "tinysys-scmi.h"
+ #include "drm_internal.h"
+diff --git a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.c b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.c
+index e4570ef787d4..575998301a16 100644
+--- a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.c
++++ b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.c
+@@ -195,6 +195,7 @@ static void mtk_plane_reset(struct drm_plane *plane)
+ 
+ 	/* Linux alpha property use 16 bit to convey alpha value, so set default to 0xFFFF */
+ 	plane->state->alpha = DRM_BLEND_ALPHA_OPAQUE;
++	state->legacy_alpha_enable = true;
+ #if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
+ 	plane->state->pixel_blend_mode = DRM_MODE_BLEND_PIXEL_NONE;
+ #else
+@@ -238,6 +239,8 @@ mtk_plane_duplicate_state(struct drm_plane *plane)
+ 	}
+ 
+ 	state->base.alpha = old_state->base.alpha;
++	state->legacy_alpha_enable = old_state->legacy_alpha_enable;
++	state->legacy_alpha_enable_set = old_state->legacy_alpha_enable_set;
+ 
+ 	state->prop_val[PLANE_PROP_OVL_CSC_SET_BRIGHTNESS] =
+ 		old_state->prop_val[PLANE_PROP_OVL_CSC_SET_BRIGHTNESS];
+@@ -275,6 +278,21 @@ static int mtk_plane_atomic_set_property(struct drm_plane *plane,
+ 		return -EINVAL;
+ 	}
+ 
++	if (property == mtk_plane->legacy_alpha_property) {
++		if (val > 0xff)
++			return -EINVAL;
++		/* Preserve both endpoints and every 8-bit alpha after >> 8. */
++		state->alpha = val * 0x101;
++		return 0;
++	}
++	if (property == mtk_plane->legacy_alpha_enable_property) {
++		if (val > 1)
++			return -EINVAL;
++		plane_state->legacy_alpha_enable = val;
++		plane_state->legacy_alpha_enable_set = true;
++		return 0;
++	}
++
+ 	for (i = 0; i < PLANE_PROP_MAX; i++) {
+ 		if (mtk_plane->plane_property[i] == property) {
+ 			plane_state->prop_val[i] = val;
+@@ -303,6 +321,15 @@ static int mtk_plane_atomic_get_property(struct drm_plane *plane,
+ 		return -EINVAL;
+ 	}
+ 
++	if (property == mtk_plane->legacy_alpha_property) {
++		*val = state->alpha >> 8;
++		return 0;
++	}
++	if (property == mtk_plane->legacy_alpha_enable_property) {
++		*val = plane_state->legacy_alpha_enable;
++		return 0;
++	}
++
+ 	for (i = 0; i < PLANE_PROP_MAX; i++) {
+ 		if (mtk_plane->plane_property[i] == property) {
+ 			*val = plane_state->prop_val[i];
+@@ -786,7 +813,7 @@ static const struct drm_plane_helper_funcs mtk_plane_helper_funcs = {
+ 	.atomic_disable = mtk_plane_atomic_disable,
+ };
+ 
+-static void mtk_plane_attach_property(struct mtk_drm_plane *plane)
++static int mtk_plane_attach_property(struct mtk_drm_plane *plane)
+ {
+ 	struct drm_device *dev = plane->base.dev;
+ 	struct drm_property *prop;
+@@ -804,7 +831,7 @@ static void mtk_plane_attach_property(struct mtk_drm_plane *plane)
+ 			if (!mtk_prop[i]) {
+ 				DDPPR_ERR("fail to create property:%s\n",
+ 					  plane_prop->name);
+-				return;
++				return -ENOMEM;
+ 			}
+ 			DDPINFO("create property:%s, flags:0x%x\n",
+ 				plane_prop->name, mtk_prop[i]->flags);
+@@ -822,6 +849,19 @@ static void mtk_plane_attach_property(struct mtk_drm_plane *plane)
+ 						   plane_prop->val);
+ 		}
+ 	}
++
++	/* Keep the existing vendor property indices and state arrays unchanged. */
++	plane->legacy_alpha_property = drm_property_create_range(dev,
++		DRM_MODE_PROP_ATOMIC, "PLANE_PROP_PLANE_ALPHA", 0, 0xff);
++	plane->legacy_alpha_enable_property = drm_property_create_range(dev,
++		DRM_MODE_PROP_ATOMIC, "PLANE_PROP_ALPHA_CON", 0, 1);
++	if (!plane->legacy_alpha_property || !plane->legacy_alpha_enable_property)
++		return -ENOMEM;
++	drm_object_attach_property(&plane->base.base,
++		plane->legacy_alpha_property, 0xff);
++	drm_object_attach_property(&plane->base.base,
++		plane->legacy_alpha_enable_property, 1);
++	return 0;
+ }
+ 
+ int mtk_plane_init(struct drm_device *dev, struct mtk_drm_plane *plane,
+@@ -859,7 +899,5 @@ int mtk_plane_init(struct drm_device *dev, struct mtk_drm_plane *plane,
+ 		return err;
+ 	}
+ 
+-	mtk_plane_attach_property(plane);
+-
+-	return 0;
++	return mtk_plane_attach_property(plane);
+ }
+diff --git a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.h b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.h
+index 29e23229f89e..6228ed3ef117 100644
+--- a/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.h
++++ b/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_plane.h
+@@ -132,6 +132,8 @@ struct mtk_crtc_ovl_csc_config {
+ struct mtk_drm_plane {
+ 	struct drm_plane base;
+ 	struct drm_property *plane_property[PLANE_PROP_MAX];
++	struct drm_property *legacy_alpha_property;
++	struct drm_property *legacy_alpha_enable_property;
+ };
+ 
+ #define to_mtk_plane(x) container_of(x, struct mtk_drm_plane, base)
+@@ -225,6 +227,9 @@ struct mtk_plane_state {
+ 	uint64_t prop_val[PLANE_PROP_MAX];
+ 	enum mml_mode mml_mode;
+ 	struct mml_submit *mml_cfg;
++	/* The legacy alpha-enable bit controls constant alpha, not pixel blending. */
++	bool legacy_alpha_enable;
++	bool legacy_alpha_enable_set;
+ };
+ 
+ #define to_mtk_plane_state(x) container_of(x, struct mtk_plane_state, base)

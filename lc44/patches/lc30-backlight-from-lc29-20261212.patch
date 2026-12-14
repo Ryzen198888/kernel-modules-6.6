@@ -1,0 +1,96 @@
+--- a/drivers/video/backlight/lm3697.c
++++ b/drivers/video/backlight/lm3697.c
+@@ -47,6 +47,7 @@
+ 	struct notifier_block disp_nb;
+ 	/* Last requested level, applied again when the display turns on */
+ 	unsigned int brightness;
++	unsigned int logged_requests;
+ 	bool blanked;
+ };
+ 
+@@ -71,6 +72,35 @@
+ 	{ .reg = LM3697_REG_ENABLE, .def = LM3697_ENABLE_ON },
+ };
+ 
++/*
++ * Read actual controller state, never infer LED output from successful writes.
++ * Keep the original J19 electrical settings, including bank-B PWM (0x1c=0x0e).
++ * Call at admission and for the first few real requests only; no polling/work.
++ * The legacy symbolic names above do not match all TI register names, so log
++ * numeric addresses. These configuration registers have no read-clear effects.
++ */
++static void lm3697_log_state(struct lm3697 *lm3697, const char *reason)
++{
++	unsigned int value;
++	size_t i;
++	int ret;
++
++	ret = gpiod_get_value_cansleep(lm3697->enable_gpio);
++	dev_info(lm3697->dev, "%s: HWEN sampled=%d requested=%u blanked=%d\n",
++		 reason, ret, lm3697->brightness, lm3697->blanked);
++	for (i = 0; i < ARRAY_SIZE(lm3697_init_seq); i++) {
++		unsigned int reg = lm3697_init_seq[i].reg;
++
++		ret = regmap_read(lm3697->regmap, reg, &value);
++		if (ret) {
++			dev_warn(lm3697->dev, "%s: reg0x%02x read failed: %d\n",
++				 reason, reg, ret);
++			break;
++		}
++		dev_info(lm3697->dev, "%s: reg0x%02x=0x%02x\n", reason, reg, value);
++	}
++}
++
+ /* Caller must hold lm3697->lock. */
+ static int __lm3697_set_brightness(struct lm3697 *lm3697,
+ 				   unsigned int brightness)
+@@ -118,6 +148,14 @@
+ 	lm3697->brightness = brightness;
+ 	/* While the display is off, keep the level for when it turns on */
+ 	ret = lm3697->blanked ? 0 : __lm3697_set_brightness(lm3697, brightness);
++	if (lm3697->logged_requests++ < 8) {
++		dev_info(lm3697->dev, "brightness request=%d div=%d result=%d deferred=%d\n",
++			 brightness, div, ret, lm3697->blanked);
++		lm3697_log_state(lm3697, "brightness");
++	} else if (ret) {
++		dev_err_ratelimited(lm3697->dev, "brightness request=%d failed: %d\n",
++				    brightness, ret);
++	}
+ 	mutex_unlock(&lm3697->lock);
+ 
+ 	return ret;
+@@ -135,6 +173,7 @@
+ {
+ 	struct lm3697 *lm3697 = container_of(nb, struct lm3697, disp_nb);
+ 	int *blank = data;
++	int ret;
+ 
+ 	if (!blank)
+ 		return NOTIFY_DONE;
+@@ -143,11 +182,16 @@
+ 	if (event == MTK_DISP_EARLY_EVENT_BLANK &&
+ 	    *blank == MTK_DISP_BLANK_POWERDOWN && !lm3697->blanked) {
+ 		lm3697->blanked = true;
+-		__lm3697_set_brightness(lm3697, 0);
++		ret = __lm3697_set_brightness(lm3697, 0);
++		dev_info(lm3697->dev, "display powerdown: brightness0 result=%d\n", ret);
++		lm3697_log_state(lm3697, "powerdown");
+ 	} else if (event == MTK_DISP_EVENT_BLANK &&
+ 		   *blank == MTK_DISP_BLANK_UNBLANK && lm3697->blanked) {
+ 		lm3697->blanked = false;
+-		__lm3697_set_brightness(lm3697, lm3697->brightness);
++		ret = __lm3697_set_brightness(lm3697, lm3697->brightness);
++		dev_info(lm3697->dev, "display unblank: restore%u result=%d\n",
++			 lm3697->brightness, ret);
++		lm3697_log_state(lm3697, "unblank");
+ 	}
+ 	mutex_unlock(&lm3697->lock);
+ 
+@@ -234,6 +278,7 @@
+ 
+ 	/* The init sequence leaves the backlight at full scale */
+ 	lm3697->brightness = LM3697_MAX_BRT;
++	lm3697_log_state(lm3697, "initialized");
+ 
+ 	i2c_set_clientdata(client, lm3697);
+ 	WRITE_ONCE(lm3697_chip, lm3697);

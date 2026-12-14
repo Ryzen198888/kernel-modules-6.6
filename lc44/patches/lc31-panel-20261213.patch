@@ -1,0 +1,12 @@
+--- a/drivers/gpu/drm/panel/panel-xiaomi-lancelot-j19.c
++++ b/drivers/gpu/drm/panel/panel-xiaomi-lancelot-j19.c
+@@ -273,6 +273,9 @@
+ 	if (ctx->error)
+ 		goto fail;
+ 	ctx->prepared = true;
++	dev_info(&ctx->dsi->dev,
++		 "J19 normal prepare %s completed with no GPIO or DCS API errors\n",
++		 ctx->variant->name);
+ 	return 0;
+ fail:
+ 	ret = ctx->error;

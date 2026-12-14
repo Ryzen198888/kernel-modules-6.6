@@ -1,0 +1,14 @@
+--- a/arch/arm64/boot/dts/mediatek/lancelot/sysirq.dtsi
++++ b/arch/arm64/boot/dts/mediatek/lancelot/sysirq.dtsi
+@@ -243,3 +243,11 @@
+ 	interrupt-parent = <&sysirq>;
+ 	interrupts = <GIC_SPI 159 IRQ_TYPE_LEVEL_LOW>;
+ };
++
++/* Match the retained Lancelot 4.19 active-low BTIF and DMA routes. */
++&{/btif@1100c000} {
++	interrupt-parent = <&sysirq>;
++	interrupts = <GIC_SPI 133 IRQ_TYPE_LEVEL_LOW>,
++		     <GIC_SPI 115 IRQ_TYPE_LEVEL_LOW>,
++		     <GIC_SPI 141 IRQ_TYPE_LEVEL_LOW>;
++};

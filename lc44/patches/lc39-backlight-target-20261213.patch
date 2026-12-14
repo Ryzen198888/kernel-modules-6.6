@@ -1,0 +1,11 @@
+--- a/etc/thermald-devices.conf
++++ b/etc/thermald-devices.conf
+@@ -21,7 +21,7 @@
+ [
+ name:mtk-cl-backlight
+ cooling_name:mtk-cl-backlight
+-def_target:2047
++def_target:100
+ select_higher:0
+ ]
+ 

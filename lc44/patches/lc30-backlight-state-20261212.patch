@@ -1,0 +1,231 @@
+diff --git a/drivers/video/backlight/lm3697.c b/drivers/video/backlight/lm3697.c
+index 244c7d730eb5..d118ec45eb66 100644
+--- a/drivers/video/backlight/lm3697.c
++++ b/drivers/video/backlight/lm3697.c
+@@ -19,7 +19,9 @@
+ #include "../../oem/misc.h"
+ #endif
+ 
+-#define LM3697_REG_ENABLE		0x10
++/* J19 donor: output-bank assignment is 0x10; bank enable is 0x24. */
++#define LM3697_REG_OUTPUT_CFG		0x10
++#define LM3697_REG_ENABLE		0x24
+ #define LM3697_REG_HVLED_CFG		0x13
+ #define LM3697_REG_BOOST_CTRL		0x16
+ #define LM3697_REG_CURRENT		0x18
+@@ -28,7 +30,6 @@
+ #define LM3697_REG_BOOST_CFG		0x1c
+ #define LM3697_REG_BRIGHTNESS_LSB	0x22
+ #define LM3697_REG_BRIGHTNESS_MSB	0x23
+-#define LM3697_REG_BRIGHTNESS_CFG	0x24
+ 
+ /* Former vendor HBM level 2, now Selene's fixed full-scale current. */
+ #if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+@@ -46,6 +47,7 @@ struct lm3697 {
+ 	struct notifier_block disp_nb;
+ 	/* Last requested level, applied again when the display turns on */
+ 	unsigned int brightness;
++	unsigned int logged_requests;
+ 	bool blanked;
+ };
+ 
+@@ -54,11 +56,11 @@ static struct lm3697 *lm3697_chip;
+ static const struct regmap_config lm3697_regmap_config = {
+ 	.reg_bits = 8,
+ 	.val_bits = 8,
+-	.max_register = LM3697_REG_BRIGHTNESS_CFG,
++	.max_register = LM3697_REG_ENABLE,
+ };
+ 
+ static const struct reg_sequence lm3697_init_seq[] = {
+-	{ .reg = LM3697_REG_ENABLE, .def = 0x03 },
++	{ .reg = LM3697_REG_OUTPUT_CFG, .def = 0x03 },
+ 	{ .reg = LM3697_REG_HVLED_CFG, .def = LM3697_HVLED_CFG_VAL },
+ 	{ .reg = LM3697_REG_BOOST_CTRL, .def = 0x00 },
+ 	{ .reg = LM3697_REG_PWM_CFG, .def = 0x03 },
+@@ -67,9 +69,38 @@ static const struct reg_sequence lm3697_init_seq[] = {
+ 	{ .reg = LM3697_REG_BOOST_CFG, .def = 0x0e },
+ 	{ .reg = LM3697_REG_BRIGHTNESS_LSB, .def = 0x07 },
+ 	{ .reg = LM3697_REG_BRIGHTNESS_MSB, .def = 0xff },
+-	{ .reg = LM3697_REG_BRIGHTNESS_CFG, .def = 0x02 },
++	{ .reg = LM3697_REG_ENABLE, .def = LM3697_ENABLE_ON },
+ };
+ 
++/*
++ * Read actual controller state, never infer LED output from successful writes.
++ * Keep the original J19 electrical settings, including bank-B PWM (0x1c=0x0e).
++ * Call at admission and for the first few real requests only; no polling/work.
++ * The legacy symbolic names above do not match all TI register names, so log
++ * numeric addresses. These configuration registers have no read-clear effects.
++ */
++static void lm3697_log_state(struct lm3697 *lm3697, const char *reason)
++{
++	unsigned int value;
++	size_t i;
++	int ret;
++
++	ret = gpiod_get_value_cansleep(lm3697->enable_gpio);
++	dev_info(lm3697->dev, "%s: HWEN sampled=%d requested=%u blanked=%d\n",
++		 reason, ret, lm3697->brightness, lm3697->blanked);
++	for (i = 0; i < ARRAY_SIZE(lm3697_init_seq); i++) {
++		unsigned int reg = lm3697_init_seq[i].reg;
++
++		ret = regmap_read(lm3697->regmap, reg, &value);
++		if (ret) {
++			dev_warn(lm3697->dev, "%s: reg0x%02x read failed: %d\n",
++				 reason, reg, ret);
++			break;
++		}
++		dev_info(lm3697->dev, "%s: reg0x%02x=0x%02x\n", reason, reg, value);
++	}
++}
++
+ /* Caller must hold lm3697->lock. */
+ static int __lm3697_set_brightness(struct lm3697 *lm3697,
+ 				   unsigned int brightness)
+@@ -117,6 +148,14 @@ int lm3697_set_brightness(int brightness, int div)
+ 	lm3697->brightness = brightness;
+ 	/* While the display is off, keep the level for when it turns on */
+ 	ret = lm3697->blanked ? 0 : __lm3697_set_brightness(lm3697, brightness);
++	if (lm3697->logged_requests++ < 8) {
++		dev_info(lm3697->dev, "brightness request=%d div=%d result=%d deferred=%d\n",
++			 brightness, div, ret, lm3697->blanked);
++		lm3697_log_state(lm3697, "brightness");
++	} else if (ret) {
++		dev_err_ratelimited(lm3697->dev, "brightness request=%d failed: %d\n",
++				    brightness, ret);
++	}
+ 	mutex_unlock(&lm3697->lock);
+ 
+ 	return ret;
+@@ -134,6 +173,7 @@ static int lm3697_disp_notify(struct notifier_block *nb, unsigned long event,
+ {
+ 	struct lm3697 *lm3697 = container_of(nb, struct lm3697, disp_nb);
+ 	int *blank = data;
++	int ret;
+ 
+ 	if (!blank)
+ 		return NOTIFY_DONE;
+@@ -142,11 +182,16 @@ static int lm3697_disp_notify(struct notifier_block *nb, unsigned long event,
+ 	if (event == MTK_DISP_EARLY_EVENT_BLANK &&
+ 	    *blank == MTK_DISP_BLANK_POWERDOWN && !lm3697->blanked) {
+ 		lm3697->blanked = true;
+-		__lm3697_set_brightness(lm3697, 0);
++		ret = __lm3697_set_brightness(lm3697, 0);
++		dev_info(lm3697->dev, "display powerdown: brightness0 result=%d\n", ret);
++		lm3697_log_state(lm3697, "powerdown");
+ 	} else if (event == MTK_DISP_EVENT_BLANK &&
+ 		   *blank == MTK_DISP_BLANK_UNBLANK && lm3697->blanked) {
+ 		lm3697->blanked = false;
+-		__lm3697_set_brightness(lm3697, lm3697->brightness);
++		ret = __lm3697_set_brightness(lm3697, lm3697->brightness);
++		dev_info(lm3697->dev, "display unblank: restore%u result=%d\n",
++			 lm3697->brightness, ret);
++		lm3697_log_state(lm3697, "unblank");
+ 	}
+ 	mutex_unlock(&lm3697->lock);
+ 
+@@ -158,10 +203,14 @@ static int lm3697_probe(struct i2c_client *client)
+ 	struct device *dev = &client->dev;
+ 	struct lm3697 *lm3697;
+ 	int ret;
++	int enable_direction = -1, enable_level = 0;
+ 
+ #if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+-	/* KTD3137 also responds at 0x36: never initialise it as an LM3697. */
+-	if (get_bklic() != 1)
++	int bklic = get_bklic();
++	unsigned int chip_id;
++
++	/* Preserve known non-TI identities and missing/malformed LK metadata. */
++	if (bklic != 0 && bklic != 1)
+ 		return -ENODEV;
+ #endif
+ 	lm3697 = devm_kzalloc(dev, sizeof(*lm3697), GFP_KERNEL);
+@@ -175,21 +224,61 @@ static int lm3697_probe(struct i2c_client *client)
+ 		return dev_err_probe(dev, PTR_ERR(lm3697->regmap),
+ 				     "failed to initialise regmap\n");
+ 
+-	lm3697->enable_gpio = devm_gpiod_get_optional(dev, "enable",
+-						       GPIOD_OUT_HIGH);
++	/*
++	 * HWEN is a prerequisite for register access, not evidence of chip ID.
++	 * Match the exact Lancelot LK and 4.19 GPIO160 high + 1ms sequence.
++	 * Capture direction and sampled pin level for failure unwind.
++	 */
++	lm3697->enable_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_ASIS);
+ 	if (IS_ERR(lm3697->enable_gpio))
+ 		return dev_err_probe(dev, PTR_ERR(lm3697->enable_gpio),
+ 				     "failed to get enable gpio\n");
+-	if (lm3697->enable_gpio)
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++	if (!lm3697->enable_gpio || client->addr != 0x36)
++		return dev_err_probe(dev, -EINVAL, "missing Lancelot HWEN/address contract\n");
++#endif
++	if (lm3697->enable_gpio) {
++		enable_direction = gpiod_get_direction(lm3697->enable_gpio);
++		if (enable_direction < 0)
++			return dev_err_probe(dev, enable_direction, "cannot read HWEN direction\n");
++		enable_level = gpiod_get_value_cansleep(lm3697->enable_gpio);
++		if (enable_level < 0)
++			return dev_err_probe(dev, enable_level, "cannot read HWEN level\n");
++		dev_info(dev, "HWEN before admission: %s sampled level %d; enabling for identity\n",
++			 enable_direction ? "input" : "output", enable_level);
++		ret = gpiod_direction_output(lm3697->enable_gpio, 1);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to assert HWEN\n");
+ 		usleep_range(1000, 1500);
++	}
++
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++	/* No controller configuration or brightness writes before real TI ID 1. */
++	ret = regmap_read(lm3697->regmap, 0, &chip_id);
++	if (ret) {
++		dev_err_probe(dev, ret, "LK bklic=%d; identity unreadable after HWEN\n", bklic);
++		goto restore_enable;
++	}
++	if (chip_id != 1) {
++		ret = -ENODEV;
++		dev_err_probe(dev, ret, "LK bklic=%d; refusing register-0 identity 0x%02x\n",
++			      bklic, chip_id);
++		goto restore_enable;
++	}
++	dev_info(dev, "LK bklic=%d; measured TI identity 0x%02x after HWEN (prior %s level %d)\n",
++		 bklic, chip_id, enable_direction ? "input" : "output", enable_level);
++#endif
+ 
+ 	ret = regmap_multi_reg_write(lm3697->regmap, lm3697_init_seq,
+ 				     ARRAY_SIZE(lm3697_init_seq));
+-	if (ret)
+-		return dev_err_probe(dev, ret, "failed to initialise controller\n");
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to initialise controller\n");
++		goto restore_enable;
++	}
+ 
+ 	/* The init sequence leaves the backlight at full scale */
+ 	lm3697->brightness = LM3697_MAX_BRT;
++	lm3697_log_state(lm3697, "initialized");
+ 
+ 	i2c_set_clientdata(client, lm3697);
+ 	WRITE_ONCE(lm3697_chip, lm3697);
+@@ -202,6 +291,19 @@ static int lm3697_probe(struct i2c_client *client)
+ 		 LM3697_CURRENT_DEFAULT);
+ 
+ 	return 0;
++
++restore_enable:
++	if (lm3697->enable_gpio) {
++		int restore_ret;
++
++		if (enable_direction)
++			restore_ret = gpiod_direction_input(lm3697->enable_gpio);
++		else
++			restore_ret = gpiod_direction_output(lm3697->enable_gpio, enable_level);
++		if (restore_ret)
++			dev_err(dev, "failed to restore prior HWEN state: %d\n", restore_ret);
++	}
++	return ret;
+ }
+ 
+ static void lm3697_remove(struct i2c_client *client)

@@ -1,0 +1,26 @@
+diff --git a/arch/arm64/boot/dts/mediatek/lancelot.dts b/arch/arm64/boot/dts/mediatek/lancelot.dts
+index 0c936072ebae..5eba5f295cf2 100644
+--- a/arch/arm64/boot/dts/mediatek/lancelot.dts
++++ b/arch/arm64/boot/dts/mediatek/lancelot.dts
+@@ -442,3 +442,21 @@ &dsi_te {
+ #include "mediatek/lancelot/touch.dtsi"
+ #include "mediatek/lancelot/sysirq.dtsi"
+ #include "mediatek/lancelot/battery.dtsi"
++
++/*
++ * Restore the fitted board's original GPIO43 boot default from Lancelot
++ * cust.dtsi (<43 0 1 1 1 1 0>). LK cannot apply the old gpio_init_default
++ * table to this overlay. Preserve GPIO mode; DISP_PWM routing is unproven.
++ * A pinctrl default belongs to the controller, not a fabricated PWM consumer.
++ */
++&pio {
++	pinctrl-names = "default";
++	pinctrl-0 = <&lancelot_gpio43_boot_default>;
++
++	lancelot_gpio43_boot_default: lancelot-gpio43-boot-default {
++		pins {
++			pinmux = <PINMUX_GPIO43__FUNC_GPIO43>;
++			output-high;
++		};
++	};
++};

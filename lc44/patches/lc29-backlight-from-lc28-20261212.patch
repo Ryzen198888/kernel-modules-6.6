@@ -1,0 +1,117 @@
+diff --git a/active/lc28-panel/kernel_device_modules-6.6/drivers/video/backlight/lm3697.c b/active/lc29-backlight/kernel_device_modules-6.6/drivers/video/backlight/lm3697.c
+index a6d5b99..550ec61 100644
+--- a/active/lc28-panel/kernel_device_modules-6.6/drivers/video/backlight/lm3697.c
++++ b/active/lc29-backlight/kernel_device_modules-6.6/drivers/video/backlight/lm3697.c
+@@ -159,6 +159,7 @@ static int lm3697_probe(struct i2c_client *client)
+ 	struct device *dev = &client->dev;
+ 	struct lm3697 *lm3697;
+ 	int ret;
++	int enable_direction = -1, enable_level = 0;
+ 
+ #if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+ 	int bklic = get_bklic();
+@@ -179,40 +180,57 @@ static int lm3697_probe(struct i2c_client *client)
+ 		return dev_err_probe(dev, PTR_ERR(lm3697->regmap),
+ 				     "failed to initialise regmap\n");
+ 
+-#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
+-	if (!bklic) {
+-		/*
+-		 * LK reads I2C0/0x36 register 0 and selects TI only for ID 1.
+-		 * Unknown boot-path metadata permits only the same identity read:
+-		 * do not acquire/drive enable GPIO or write any controller setting
+-		 * before a real response. An unpowered chip remains unavailable.
+-		 */
+-		if (client->addr != 0x36)
+-			return -ENODEV;
+-		ret = regmap_read(lm3697->regmap, 0, &chip_id);
+-		if (ret)
+-			return dev_err_probe(dev, ret,
+-					     "LK bklic=0; controller identity unreadable without enabling\n");
+-		if (chip_id != 1)
+-			return dev_err_probe(dev, -ENODEV,
+-					     "LK bklic=0; refusing non-TI register-0 identity 0x%02x\n",
+-					     chip_id);
+-		dev_info(dev, "LK bklic=0; measured TI register-0 identity 0x%02x before enable\n",
+-			 chip_id);
+-	}
+-#endif
+-	lm3697->enable_gpio = devm_gpiod_get_optional(dev, "enable",
+-						       GPIOD_OUT_HIGH);
++	/*
++	 * HWEN is a prerequisite for register access, not evidence of chip ID.
++	 * Match the exact Lancelot LK and 4.19 GPIO160 high + 1ms sequence.
++	 * Capture direction and sampled pin level for failure unwind.
++	 */
++	lm3697->enable_gpio = devm_gpiod_get_optional(dev, "enable", GPIOD_ASIS);
+ 	if (IS_ERR(lm3697->enable_gpio))
+ 		return dev_err_probe(dev, PTR_ERR(lm3697->enable_gpio),
+ 				     "failed to get enable gpio\n");
+-	if (lm3697->enable_gpio)
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++	if (!lm3697->enable_gpio || client->addr != 0x36)
++		return dev_err_probe(dev, -EINVAL, "missing Lancelot HWEN/address contract\n");
++#endif
++	if (lm3697->enable_gpio) {
++		enable_direction = gpiod_get_direction(lm3697->enable_gpio);
++		if (enable_direction < 0)
++			return dev_err_probe(dev, enable_direction, "cannot read HWEN direction\n");
++		enable_level = gpiod_get_value_cansleep(lm3697->enable_gpio);
++		if (enable_level < 0)
++			return dev_err_probe(dev, enable_level, "cannot read HWEN level\n");
++		dev_info(dev, "HWEN before admission: %s sampled level %d; enabling for identity\n",
++			 enable_direction ? "input" : "output", enable_level);
++		ret = gpiod_direction_output(lm3697->enable_gpio, 1);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to assert HWEN\n");
+ 		usleep_range(1000, 1500);
++	}
++
++#if IS_ENABLED(CONFIG_MATCH_XIAOMI_LANCELOT)
++	/* No controller configuration or brightness writes before real TI ID 1. */
++	ret = regmap_read(lm3697->regmap, 0, &chip_id);
++	if (ret) {
++		dev_err_probe(dev, ret, "LK bklic=%d; identity unreadable after HWEN\n", bklic);
++		goto restore_enable;
++	}
++	if (chip_id != 1) {
++		ret = -ENODEV;
++		dev_err_probe(dev, ret, "LK bklic=%d; refusing register-0 identity 0x%02x\n",
++			      bklic, chip_id);
++		goto restore_enable;
++	}
++	dev_info(dev, "LK bklic=%d; measured TI identity 0x%02x after HWEN (prior %s level %d)\n",
++		 bklic, chip_id, enable_direction ? "input" : "output", enable_level);
++#endif
+ 
+ 	ret = regmap_multi_reg_write(lm3697->regmap, lm3697_init_seq,
+ 				     ARRAY_SIZE(lm3697_init_seq));
+-	if (ret)
+-		return dev_err_probe(dev, ret, "failed to initialise controller\n");
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to initialise controller\n");
++		goto restore_enable;
++	}
+ 
+ 	/* The init sequence leaves the backlight at full scale */
+ 	lm3697->brightness = LM3697_MAX_BRT;
+@@ -228,6 +246,19 @@ static int lm3697_probe(struct i2c_client *client)
+ 		 LM3697_CURRENT_DEFAULT);
+ 
+ 	return 0;
++
++restore_enable:
++	if (lm3697->enable_gpio) {
++		int restore_ret;
++
++		if (enable_direction)
++			restore_ret = gpiod_direction_input(lm3697->enable_gpio);
++		else
++			restore_ret = gpiod_direction_output(lm3697->enable_gpio, enable_level);
++		if (restore_ret)
++			dev_err(dev, "failed to restore prior HWEN state: %d\n", restore_ret);
++	}
++	return ret;
+ }
+ 
+ static void lm3697_remove(struct i2c_client *client)
