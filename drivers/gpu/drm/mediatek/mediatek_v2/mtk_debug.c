@@ -695,10 +695,88 @@ int __mtkfb_set_backlight_level(unsigned int level, unsigned int panel_ext_param
 	return ret;
 }
 
+/*
+ * disp_dbg_init() runs in an asynchronous worker. Its debug device pointer
+ * can be visible before CRTCs are enabled, or even before registration.
+ * Serialize the primary backlight's use of KMS objects with their teardown.
+ * The first-enable worker never takes this mutex.
+ */
+static DEFINE_MUTEX(primary_bl_lock);
+static struct drm_crtc *primary_bl_crtc;
+
+void mtk_drm_backlight_bind(struct drm_device *dev, bool bound)
+{
+	mutex_lock(&primary_bl_lock);
+	if (bound)
+		primary_bl_crtc = list_first_entry_or_null(&dev->mode_config.crtc_list,
+							 struct drm_crtc, head);
+	else if (primary_bl_crtc && primary_bl_crtc->dev == dev)
+		primary_bl_crtc = NULL;
+	mutex_unlock(&primary_bl_lock);
+}
+
+/* Sleepable, for the primary display LED probe only. */
+int mtk_drm_get_primary_backlight_id(void)
+{
+	struct mtk_drm_crtc *mtk_crtc;
+	struct mtk_ddp_comp *comp;
+	struct mtk_panel_ext *ext;
+	struct mtk_dsi *dsi;
+	struct drm_crtc *crtc;
+	long left;
+	int ret = -EPROBE_DEFER;
+
+	mutex_lock(&primary_bl_lock);
+	crtc = primary_bl_crtc;
+	if (!crtc)
+		goto out;
+
+	/* Do not hold a CRTC or commit lock while waiting for first enable. */
+	left = mtk_crtc_wait_status(crtc, true, msecs_to_jiffies(1000));
+	if (left <= 0) {
+		ret = left ? (int)left : -ETIMEDOUT;
+		goto out;
+	}
+
+	mtk_crtc = to_mtk_crtc(crtc);
+	mutex_lock(&mtk_crtc->lock);
+	ret = -ENODEV;
+	if (drm_crtc_index(crtc) || !crtc->state || !mtk_crtc->enabled) {
+		pr_warn("primary backlight missing live CRTC0 state\n");
+		goto unlock;
+	}
+	comp = mtk_ddp_comp_request_output(mtk_crtc);
+	if (!comp || comp->mtk_crtc != mtk_crtc || !comp->funcs ||
+	    !comp->funcs->io_cmd || mtk_ddp_comp_get_type(comp->id) != MTK_DSI) {
+		pr_warn("primary backlight missing attached DSI output\n");
+		goto unlock;
+	}
+	dsi = container_of(comp, struct mtk_dsi, ddp_comp);
+	ext = mtk_dsi_get_panel_ext(comp);
+	if (dsi->conn.dev != crtc->dev || !dsi->conn.base.id || !ext ||
+	    !ext->params || !ext->funcs || !ext->funcs->set_backlight_cmdq) {
+		pr_warn("primary backlight missing DSI connector or panel callback\n");
+		goto unlock;
+	}
+	ret = dsi->conn.base.id;
+unlock:
+	mutex_unlock(&mtk_crtc->lock);
+out:
+	mutex_unlock(&primary_bl_lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mtk_drm_get_primary_backlight_id);
+
 int mtkfb_set_backlight_level(unsigned int level, unsigned int panel_ext_param,
 				 unsigned int cfg_flag)
 {
-	return __mtkfb_set_backlight_level(level, panel_ext_param, cfg_flag, false);
+	int ret = -EINVAL;
+
+	mutex_lock(&primary_bl_lock);
+	if (primary_bl_crtc)
+		ret = mtk_drm_setbacklight(primary_bl_crtc, level, panel_ext_param, cfg_flag, 1);
+	mutex_unlock(&primary_bl_lock);
+	return ret;
 }
 EXPORT_SYMBOL(mtkfb_set_backlight_level);
 

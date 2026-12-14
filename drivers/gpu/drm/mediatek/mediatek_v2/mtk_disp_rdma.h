@@ -28,4 +28,5 @@ struct mtk_disp_rdma_data {
 	bool disable_underflow;
 };
 extern int polling_rdma_output_line_enable;
+void mtk_rdma_note_primary_commit(u32 fence);
 #endif

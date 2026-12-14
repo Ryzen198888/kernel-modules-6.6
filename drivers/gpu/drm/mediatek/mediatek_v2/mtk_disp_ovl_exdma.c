@@ -2382,6 +2382,8 @@ static void mtk_ovl_exdma_layer_config(struct mtk_ddp_comp *comp, unsigned int i
 	mtk_ovl_color_manage(comp, idx, state, handle);
 
 	alpha = 0xFF & (state->base.alpha >> 8);
+	if (state->legacy_alpha_enable_set)
+		alpha_con = state->legacy_alpha_enable;
 
 	DDPDBG("Blending: state->base.alpha =0x%x, alpha = 0x%x\n", state->base.alpha, alpha);
 	if (state->base.fb) {

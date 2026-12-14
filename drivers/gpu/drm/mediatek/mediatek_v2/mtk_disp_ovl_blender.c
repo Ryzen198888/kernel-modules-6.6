@@ -1052,6 +1052,8 @@ static void mtk_ovl_blender_layer_config(struct mtk_ddp_comp *comp, unsigned int
 		mtk_ovl_blender_layer_off(comp, lye_idx, ext_lye_idx, handle);
 
 	alpha = 0xFF & (state->base.alpha >> 8);
+	if (state->legacy_alpha_enable_set)
+		alpha_con = state->legacy_alpha_enable;
 
 	if (state->base.fb) {
 		if (state->base.fb->format->has_alpha)

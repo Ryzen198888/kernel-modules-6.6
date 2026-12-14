@@ -263,6 +263,19 @@ static inline struct mtk_disp_rdma *comp_to_rdma(struct mtk_ddp_comp *comp)
 }
 
 int disp_met_set(void *data, u64 val);
+/* Bounded bring-up evidence. Keep the handoff and Linux commits distinct. */
+static atomic_t primary_commits = ATOMIC_INIT(0);
+
+void mtk_rdma_note_primary_commit(u32 fence)
+{
+	int n;
+
+	if (atomic_read(&primary_commits) >= 4)
+		return;
+	n = atomic_inc_return(&primary_commits);
+	pr_info("LC32 CRTC0 CMDQ complete n=%d present_fence=%u\n", n, fence);
+}
+
 static irqreturn_t mtk_disp_rdma_irq_handler(int irq, void *dev_id)
 {
 	struct mtk_disp_rdma *priv = dev_id;
@@ -333,6 +346,14 @@ static irqreturn_t mtk_disp_rdma_irq_handler(int irq, void *dev_id)
 			}
 			if (rdma->id == DDP_COMPONENT_RDMA0) {
 				unsigned long long rdma_end_time = sched_clock();
+				static int last_commit = -1;
+				int n = atomic_read(&primary_commits);
+
+				if (unlikely(!mtk_crtc->base.index && n != last_commit)) {
+					last_commit = n;
+					pr_info("LC32 RDMA0 EOF CRTC0 completed=%d status=%#x\n",
+						n, val);
+				}
 
 				lcm_fps_ctx_update(rdma_end_time,
 						   mtk_crtc->base.index, 1);

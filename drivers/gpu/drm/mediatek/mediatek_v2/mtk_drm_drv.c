@@ -32,6 +32,7 @@
 #include <linux/scmi_protocol.h>
 #undef NONE
 #include <soc/mediatek/dramc.h>
+#include <soc/mediatek/smi.h>
 
 #include "tinysys-scmi.h"
 #include "drm_internal.h"
@@ -10376,6 +10377,7 @@ static int mtk_drm_bind(struct device *dev)
 		goto err_deinit;
 
 	mtk_layering_rule_init(drm);
+	mtk_drm_backlight_bind(drm, true);
 #ifdef DRM_OVL_SELF_PATTERN
 	mtk_drm_disp_test_init(drm);
 	mtk_drm_disp_test_show(test_crtc, 1);
@@ -10396,6 +10398,7 @@ static void mtk_drm_unbind(struct device *dev)
 {
 	struct mtk_drm_private *private = dev_get_drvdata(dev);
 
+	mtk_drm_backlight_bind(private->drm, false);
 	drm_dev_unregister(private->drm);
 	drm_dev_put(private->drm);
 	private->drm = NULL;
@@ -12067,6 +12070,7 @@ static int mtk_drm_remove(struct platform_device *pdev)
 	struct drm_device *drm = private->drm;
 	int i;
 
+	mtk_drm_backlight_bind(drm, false);
 	drm_dev_unregister(drm);
 	mtk_drm_kms_deinit(drm);
 	drm_dev_put(drm);

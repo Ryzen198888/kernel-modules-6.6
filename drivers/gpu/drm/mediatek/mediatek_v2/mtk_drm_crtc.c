@@ -39,6 +39,7 @@
 #include "mtk_drm_arr.h"
 #include "mtk_drm_drv.h"
 #include "mtk_drm_crtc.h"
+#include "mtk_disp_rdma.h"
 #include "mtk_drm_ddp.h"
 #include "mtk_drm_ddp_comp.h"
 #include "mtk_drm_gem.h"
@@ -2339,51 +2340,43 @@ int mtk_drm_setbacklight(struct drm_crtc *crtc, unsigned int level,
 		DDPPR_ERR("%s:%d NULL Pointer\n", __func__, __LINE__);
 		return -EINVAL;
 	}
-	panel_ext = mtk_drm_get_lcm_ext_params(crtc);
-
 	mtk_crtc = to_mtk_crtc(crtc);
 	if (!mtk_crtc) {
 		DDPPR_ERR("%s:%d NULL Pointer\n", __func__, __LINE__);
 		return -EINVAL;
 	}
-	pq_data = mtk_crtc->pq_data;
 
 	CRTC_MMP_EVENT_START(index, backlight, (unsigned long)crtc,
 			level);
 
 	if (lock)
 		DDP_MUTEX_LOCK(&mtk_crtc->lock, __func__, __LINE__);
-	if (pq_data->new_persist_property[DISP_PQ_CCORR_SILKY_BRIGHTNESS])
-		sb_backlight = level;
 
-	if (crtc->state == NULL){
-		DDPINFO("Sleep State set backlight stop --crtc not ebable\n");
+	if (!crtc->state) {
+		pr_warn_once("backlight CRTC%d level=%u missing state\n", index, level);
 		CRTC_MMP_EVENT_END(index, backlight, 0, 0);
 		if (lock)
 			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 		return -EINVAL;
 	}
+	if (!mtk_crtc->enabled) {
+		pr_warn_once("backlight CRTC%d level=%u disabled\n", index, level);
+		CRTC_MMP_EVENT_END(index, backlight, 0, 0);
+		if (lock)
+			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
+		return -EINVAL;
+	}
+
 	comp = mtk_ddp_comp_request_output(mtk_crtc);
-	pq_data = mtk_crtc->pq_data;
-	if (pq_data && pq_data->new_persist_property[DISP_PQ_CCORR_SILKY_BRIGHTNESS])
-		sb_backlight = level;
-
-	if (!(mtk_crtc->enabled)) {
-		DDPINFO("Sleep State set backlight stop --crtc not ebable\n");
-		CRTC_MMP_EVENT_END(index, backlight, 0, 0);
-		if (lock)
-			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
-		return -EINVAL;
-	}
-
 	if (!comp) {
-		DDPINFO("%s no output comp\n", __func__);
+		pr_warn_once("backlight CRTC%d level=%u missing output\n", index, level);
 		CRTC_MMP_EVENT_END(index, backlight, 0, 1);
 		if (lock)
 			DDP_MUTEX_UNLOCK(&mtk_crtc->lock, __func__, __LINE__);
 		return -EINVAL;
 	}
 
+	panel_ext = mtk_drm_get_lcm_ext_params(crtc);
 	if (unlikely(!panel_ext)) {
 		DDPPR_ERR("%s:can't find panel_ext handle\n", __func__);
 		CRTC_MMP_EVENT_END(index, backlight, 0, 1);
@@ -2392,6 +2385,9 @@ int mtk_drm_setbacklight(struct drm_crtc *crtc, unsigned int level,
 		return -EINVAL;
 	}
 
+	pq_data = mtk_crtc->pq_data;
+	if (pq_data && pq_data->new_persist_property[DISP_PQ_CCORR_SILKY_BRIGHTNESS])
+		sb_backlight = level;
 	mtk_drm_idlemgr_kick(__func__, crtc, 0);
 
 	cb_data = kmalloc(sizeof(*cb_data), GFP_KERNEL);
@@ -2458,8 +2454,13 @@ int mtk_drm_setbacklight(struct drm_crtc *crtc, unsigned int level,
 		&& !(cfg_flag & (0x1<<DISABLE_DYN_ELVSS))) {
 
 		DDPINFO("%s cfg_flag = %d,level=%d\n", __func__, cfg_flag, level);
-		if (comp && comp->funcs && comp->funcs->io_cmd)
-			comp->funcs->io_cmd(comp, cmdq_handle, DSI_SET_BL, &level);
+		if (comp->funcs && comp->funcs->io_cmd)
+			ret = comp->funcs->io_cmd(comp, cmdq_handle, DSI_SET_BL, &level);
+		else
+			ret = -ENODEV;
+		if (ret < 0)
+			pr_warn_once("backlight CRTC%d level=%u DSI_SET_BL failed %d\n",
+				     index, level, ret);
 
 		/* Record Vblank end timestamp and calculate duration */
 		mtk_vblank_config_rec_end_cal(mtk_crtc, cmdq_handle, SET_BL);
@@ -9533,6 +9534,10 @@ static void ddp_cmdq_cb(struct cmdq_cb_data data)
 
 	id = drm_crtc_index(crtc);
 
+	if (!id && !data.err && crtc_state->active && cb_data->pres_fence_idx &&
+	    cb_data->pres_fence_idx != U32_MAX)
+		mtk_rdma_note_primary_commit(cb_data->pres_fence_idx);
+
 	CRTC_MMP_EVENT_START(id, frame_cfg, (unsigned long)cb_data->cmdq_handle,
 		mtk_crtc->skip_check_trigger);
 
@@ -11241,7 +11246,7 @@ long mtk_crtc_wait_status(struct drm_crtc *crtc, bool status, long timeout)
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 
 	ret = wait_event_interruptible_timeout(mtk_crtc->crtc_status_wq,
-				 mtk_crtc->enabled == status, timeout);
+				 smp_load_acquire(&mtk_crtc->enabled) == status, timeout);
 	if (!ret)
 		DDPPR_ERR("wait %s fail, ret=%ld\n", __func__, ret);
 
@@ -11253,7 +11258,8 @@ bool mtk_crtc_set_status(struct drm_crtc *crtc, bool status)
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	bool old_status = mtk_crtc->enabled;
 
-	mtk_crtc->enabled = status;
+	/* First enable publishes its DSI path outside the normal CRTC lock. */
+	smp_store_release(&mtk_crtc->enabled, status);
 	wake_up(&mtk_crtc->crtc_status_wq);
 
 	return old_status;

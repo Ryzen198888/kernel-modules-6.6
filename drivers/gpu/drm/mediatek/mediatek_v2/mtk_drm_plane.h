@@ -132,6 +132,8 @@ struct mtk_crtc_ovl_csc_config {
 struct mtk_drm_plane {
 	struct drm_plane base;
 	struct drm_property *plane_property[PLANE_PROP_MAX];
+	struct drm_property *legacy_alpha_property;
+	struct drm_property *legacy_alpha_enable_property;
 };
 
 #define to_mtk_plane(x) container_of(x, struct mtk_drm_plane, base)
@@ -225,6 +227,9 @@ struct mtk_plane_state {
 	uint64_t prop_val[PLANE_PROP_MAX];
 	enum mml_mode mml_mode;
 	struct mml_submit *mml_cfg;
+	/* The legacy alpha-enable bit controls constant alpha, not pixel blending. */
+	bool legacy_alpha_enable;
+	bool legacy_alpha_enable_set;
 };
 
 #define to_mtk_plane_state(x) container_of(x, struct mtk_plane_state, base)

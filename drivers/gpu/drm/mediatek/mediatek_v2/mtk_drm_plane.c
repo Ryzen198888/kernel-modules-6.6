@@ -195,6 +195,7 @@ static void mtk_plane_reset(struct drm_plane *plane)
 
 	/* Linux alpha property use 16 bit to convey alpha value, so set default to 0xFFFF */
 	plane->state->alpha = DRM_BLEND_ALPHA_OPAQUE;
+	state->legacy_alpha_enable = true;
 #if !IS_ENABLED(CONFIG_DRM_MEDIATEK_AUTO_YCT)
 	plane->state->pixel_blend_mode = DRM_MODE_BLEND_PIXEL_NONE;
 #else
@@ -238,6 +239,8 @@ mtk_plane_duplicate_state(struct drm_plane *plane)
 	}
 
 	state->base.alpha = old_state->base.alpha;
+	state->legacy_alpha_enable = old_state->legacy_alpha_enable;
+	state->legacy_alpha_enable_set = old_state->legacy_alpha_enable_set;
 
 	state->prop_val[PLANE_PROP_OVL_CSC_SET_BRIGHTNESS] =
 		old_state->prop_val[PLANE_PROP_OVL_CSC_SET_BRIGHTNESS];
@@ -275,6 +278,21 @@ static int mtk_plane_atomic_set_property(struct drm_plane *plane,
 		return -EINVAL;
 	}
 
+	if (property == mtk_plane->legacy_alpha_property) {
+		if (val > 0xff)
+			return -EINVAL;
+		/* Preserve both endpoints and every 8-bit alpha after >> 8. */
+		state->alpha = val * 0x101;
+		return 0;
+	}
+	if (property == mtk_plane->legacy_alpha_enable_property) {
+		if (val > 1)
+			return -EINVAL;
+		plane_state->legacy_alpha_enable = val;
+		plane_state->legacy_alpha_enable_set = true;
+		return 0;
+	}
+
 	for (i = 0; i < PLANE_PROP_MAX; i++) {
 		if (mtk_plane->plane_property[i] == property) {
 			plane_state->prop_val[i] = val;
@@ -301,6 +319,15 @@ static int mtk_plane_atomic_get_property(struct drm_plane *plane,
 	if (!mtk_plane) {
 		DDPPR_ERR("%s:%d mtk plane is null\n", __func__, __LINE__);
 		return -EINVAL;
+	}
+
+	if (property == mtk_plane->legacy_alpha_property) {
+		*val = state->alpha >> 8;
+		return 0;
+	}
+	if (property == mtk_plane->legacy_alpha_enable_property) {
+		*val = plane_state->legacy_alpha_enable;
+		return 0;
 	}
 
 	for (i = 0; i < PLANE_PROP_MAX; i++) {
@@ -786,7 +813,7 @@ static const struct drm_plane_helper_funcs mtk_plane_helper_funcs = {
 	.atomic_disable = mtk_plane_atomic_disable,
 };
 
-static void mtk_plane_attach_property(struct mtk_drm_plane *plane)
+static int mtk_plane_attach_property(struct mtk_drm_plane *plane)
 {
 	struct drm_device *dev = plane->base.dev;
 	struct drm_property *prop;
@@ -804,7 +831,7 @@ static void mtk_plane_attach_property(struct mtk_drm_plane *plane)
 			if (!mtk_prop[i]) {
 				DDPPR_ERR("fail to create property:%s\n",
 					  plane_prop->name);
-				return;
+				return -ENOMEM;
 			}
 			DDPINFO("create property:%s, flags:0x%x\n",
 				plane_prop->name, mtk_prop[i]->flags);
@@ -822,6 +849,19 @@ static void mtk_plane_attach_property(struct mtk_drm_plane *plane)
 						   plane_prop->val);
 		}
 	}
+
+	/* Keep the existing vendor property indices and state arrays unchanged. */
+	plane->legacy_alpha_property = drm_property_create_range(dev,
+		DRM_MODE_PROP_ATOMIC, "PLANE_PROP_PLANE_ALPHA", 0, 0xff);
+	plane->legacy_alpha_enable_property = drm_property_create_range(dev,
+		DRM_MODE_PROP_ATOMIC, "PLANE_PROP_ALPHA_CON", 0, 1);
+	if (!plane->legacy_alpha_property || !plane->legacy_alpha_enable_property)
+		return -ENOMEM;
+	drm_object_attach_property(&plane->base.base,
+		plane->legacy_alpha_property, 0xff);
+	drm_object_attach_property(&plane->base.base,
+		plane->legacy_alpha_enable_property, 1);
+	return 0;
 }
 
 int mtk_plane_init(struct drm_device *dev, struct mtk_drm_plane *plane,
@@ -859,7 +899,5 @@ int mtk_plane_init(struct drm_device *dev, struct mtk_drm_plane *plane,
 		return err;
 	}
 
-	mtk_plane_attach_property(plane);
-
-	return 0;
+	return mtk_plane_attach_property(plane);
 }
