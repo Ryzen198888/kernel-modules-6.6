@@ -117,6 +117,18 @@ static bool usb_is_online(struct mtk_extcon_info *extcon)
 
 	ret = power_supply_get_property(extcon->usb_psy,
 				POWER_SUPPLY_PROP_TYPE, &tval);
+	/* Standard supplies expose the detected cable class as USB_TYPE. */
+	if (ret == -EINVAL || ret == -EOPNOTSUPP) {
+		ret = power_supply_get_property(extcon->usb_psy,
+					POWER_SUPPLY_PROP_USB_TYPE, &tval);
+		if (!ret) {
+			dev_info(extcon->dev, "online=%d, usb_type=%d\n",
+				 pval.intval, tval.intval);
+			return pval.intval &&
+				(tval.intval == POWER_SUPPLY_USB_TYPE_SDP ||
+				 tval.intval == POWER_SUPPLY_USB_TYPE_CDP);
+		}
+	}
 	if (ret < 0) {
 		dev_info(extcon->dev, "failed to get usb type\n");
 		return false;

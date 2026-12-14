@@ -693,6 +693,12 @@ static long teei_config_ioctl(struct file *file,
 			TEEI_BOOT_FOOTPRINT(
 				teei_boot_error_to_string(retVal));
 
+			/* A failed framework must not expose readiness or load TAs. */
+			if (retVal != TEEI_BOOT_OK) {
+				retVal = -EIO;
+				goto err;
+			}
+
 			teei_flags = 1;
 
 			TEEI_BOOT_FOOTPRINT("TEEI start to load driver TAs");
