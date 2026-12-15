@@ -1,0 +1,1 @@
+genfscon sysfs /devices/platform/11004000.i2c/i2c-7/7-0055/power_supply/smb1351-usb u:object_r:sysfs_batteryinfo:s0

@@ -1,4 +1,6 @@
 mtk_wdt.ko
+reboot-mode.ko
+syscon-reboot-mode.ko
 i2c_mt65xx.ko
 spi_mt65xx.ko
 device_apc_common_legacy.ko

@@ -1,0 +1,20 @@
+--- a/vendor/etc/init/init.lancelot-k66.rc
++++ b/vendor/etc/init/init.lancelot-k66.rc
+@@ -2,6 +2,8 @@
+ on early-init
+     insmod /vendor/lib/modules/6.6.144-4k-g9e7deb2ef421/lc_evidence.ko run_id=lc37-ed314bc23d1b84481a9b0d4b
+     insmod /vendor/lib/modules/6.6.144-4k-g9e7deb2ef421/mtk_wdt.ko
++    insmod /vendor/lib/modules/6.6.144-4k-g9e7deb2ef421/reboot-mode.ko
++    insmod /vendor/lib/modules/6.6.144-4k-g9e7deb2ef421/syscon-reboot-mode.ko
+     insmod /vendor/lib/modules/6.6.144-4k-g9e7deb2ef421/i2c_mt65xx.ko
+     insmod /vendor/lib/modules/6.6.144-4k-g9e7deb2ef421/spi_mt65xx.ko
+     insmod /vendor/lib/modules/6.6.144-4k-g9e7deb2ef421/device_apc_common_legacy.ko
+--- a/vendor/lib/modules/6.6.144-4k-g9e7deb2ef421/modules.load.later
++++ b/vendor/lib/modules/6.6.144-4k-g9e7deb2ef421/modules.load.later
+@@ -1,4 +1,6 @@
+ mtk_wdt.ko
++reboot-mode.ko
++syscon-reboot-mode.ko
+ i2c_mt65xx.ko
+ spi_mt65xx.ko
+ device_apc_common_legacy.ko
