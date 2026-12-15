@@ -1,2 +1,0 @@
-obj-m += drivers/misc/mediatek/thermal/
-subdir-ccflags-y += -I/home/justablock/Dev/android/lancelot_workspace/ports/6.6-kernel/active/lancelot/kernel_device_modules-6.6/include

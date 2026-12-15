@@ -1,7 +1,0 @@
-obj-m += drivers/video/backlight/lm3697.o
-obj-m += drivers/misc/mediatek/power_throttling/mtk_bp_thl.o
-obj-m += drivers/misc/mediatek/flashlight/flashlight.o
-drivers/misc/mediatek/flashlight/flashlight-y := drivers/misc/mediatek/flashlight/flashlight-core.o drivers/misc/mediatek/flashlight/flashlight-device.o
-obj-m += drivers/misc/mediatek/flashlight/flashlights-led191.o
-subdir-ccflags-y += -I/home/justablock/Dev/android/lancelot_workspace/ports/6.6-kernel/active/lancelot/kernel_device_modules-6.6/include -I/home/justablock/Dev/android/lancelot_workspace/ports/6.6-kernel/active/lancelot/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2
-subdir-ccflags-y += -I/home/justablock/Dev/android/lancelot_workspace/ports/6.6-kernel/scratch/lc39-light-cooling/module/drivers/misc/mediatek/power_throttling -I/home/justablock/Dev/android/lancelot_workspace/ports/6.6-kernel/scratch/lc39-light-cooling/module/drivers/misc/mediatek/pbm

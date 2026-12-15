@@ -1,4 +1,0 @@
-obj-m += drivers/gpu/drm/panel/panel-xiaomi-lancelot-j19.o
-subdir-ccflags-y += -I/home/justablock/Dev/android/lancelot_workspace/ports/6.6-kernel/scratch/lc42-touch-20261213/panel/include
-subdir-ccflags-y += -I/home/justablock/Dev/android/lancelot_workspace/ports/6.6-kernel/active/lancelot/kernel_device_modules-6.6/drivers/gpu/drm/mediatek/mediatek_v2
-subdir-ccflags-y += -I/home/justablock/Dev/android/lancelot_workspace/ports/6.6-kernel/active/lancelot/kernel_device_modules-6.6/include

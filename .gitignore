@@ -162,9 +162,3 @@ x509.genkey
 
 # Documentation toolchain
 sphinx_*/
-
-# LC44 reviewed source patch provenance (not generated quilt state).
-!/lc44/patches/
-!/lc44/integration/patches/
-!/lc44/patches/*.patch
-!/lc44/integration/patches/lancelot/*.patch

@@ -1,4 +1,3 @@
-ccflags-y += -I$(LC42_PANEL)/include
 # SPDX-License-Identifier: GPL-2.0-only
 ccflags-y += -I$(DEVICE_MODULES_PATH)/drivers/input/touchscreen/focaltech_spi/
 ccflags-y += -I$(DEVICE_MODULES_PATH)/include

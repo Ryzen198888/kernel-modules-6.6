@@ -1,4 +1,0 @@
-# Imported system action precedes vendor hardware late-fs.
-# Main init has already started early_hal after genuine manager readiness.
-on late-fs
-    wait_for_prop hwservicemanager.ready true
